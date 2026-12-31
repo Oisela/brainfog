@@ -534,6 +534,18 @@ fn abo_verlauf_mit_datei(
     (verlauf, verlauf_hashes, verlauf_kand)
 }
 
+/// Defensive turn cap for the Claude subscription CLI on conversation turns (Karte 3357):
+/// keeps tool loops bounded while preparation and background builds stay uncapped.
+pub(crate) const ABO_GESPRAECH_MAX_TURNS: u32 = 4;
+
+pub(crate) fn max_turns_fuer(zweck: crate::tutor_frei::Zweck) -> Option<u32> {
+    match zweck {
+        crate::tutor_frei::Zweck::Gespraech => Some(ABO_GESPRAECH_MAX_TURNS),
+        crate::tutor_frei::Zweck::Vorbereiten | crate::tutor_frei::Zweck::Bauen => None,
+    }
+}
+
+#[cfg(test)]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn vorbereitet_mit_bericht(
     modell: &str,
@@ -552,6 +564,56 @@ fn vorbereitet_mit_bericht(
     frage: &str,
     bilder: &[Foto],
     skript_text: &str,
+) -> std::io::Result<(
+    Vec<String>,
+    String,
+    CliDateien,
+    Vec<lern_core::assembler_abgleich::KandidatEintrag>,
+    Vec<lern_core::assembler_abgleich::SteuerungsVerdict>,
+    Vec<lern_core::assembler_abgleich::PraefixAbschnitt>,
+)> {
+    vorbereitet_innen(
+        modell,
+        aufwand,
+        mcp,
+        wahl,
+        ohne_buehne,
+        kein_zeige_pdf,
+        kontext,
+        "",
+        nutzer,
+        redemenge,
+        system_skript_kontext,
+        system_zusatz,
+        didaktik,
+        verlauf,
+        frage,
+        bilder,
+        skript_text,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn vorbereitet_innen(
+    modell: &str,
+    aufwand: &str,
+    mcp: &str,
+    wahl: &[skills::Skill],
+    ohne_buehne: bool,
+    kein_zeige_pdf: bool,
+    kontext: &str,
+    kontext_treffer: &str,
+    nutzer: &skills::NutzerGedaechtnis,
+    redemenge: &str,
+    system_skript_kontext: &str,
+    system_zusatz: &str,
+    didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
+    verlauf: &[Austausch],
+    frage: &str,
+    bilder: &[Foto],
+    skript_text: &str,
+    max_turns: Option<u32>,
 ) -> std::io::Result<(
     Vec<String>,
     String,
@@ -592,6 +654,14 @@ fn vorbereitet_mit_bericht(
     if !kontext.trim().is_empty() {
         frage_voll.push_str(skills::ANSICHT_KOPF);
         frage_voll.push_str(&lern_core::dialog::datenblock("ansicht", kontext.trim()));
+    }
+    // Pre-retrieval hits go exclusively into the volatile user turn on stdin, never into
+    // `--system-prompt-file`, so the cached system prefix stays byte-identical across turns.
+    if !kontext_treffer.trim().is_empty() {
+        if !frage_voll.is_empty() {
+            frage_voll.push_str("\n\n");
+        }
+        frage_voll.push_str(kontext_treffer.trim());
     }
     if let Some(d) = didaktik {
         let regie = d.system_regie();
@@ -654,6 +724,9 @@ fn vorbereitet_mit_bericht(
     let system = TempDatei::schreiben("system", "txt", &anfrage.system)?;
     let mcp = TempDatei::schreiben("mcp", "json", mcp)?;
     let mut args = argumente(modell, aufwand, mcp.pfad(), system.pfad());
+    if let Some(turns) = max_turns {
+        args.extend(["--max-turns".into(), turns.to_string()]);
+    }
     let text = abschrift(&anfrage);
     let eingabe = if bilder.is_empty() {
         text
@@ -1385,8 +1458,10 @@ pub async fn frage(
     let (verlauf_fuer_cli, verlauf_hashes, mut verlauf_kand) =
         abo_verlauf_mit_datei(verlauf, datei_austausch);
     asm_kand.append(&mut verlauf_kand);
+    // shortcut: `lern-mcp --rolle tutor` has no `--max-suche` CLI flag yet; `--max-turns` caps the
+    // subscription loop defensively until `lern-mcp` adds a search-count flag.
     let (argumente, eingabe, dateien, mut skill_kand, mut skill_verdicts, praefix_balken) =
-        vorbereitet_mit_bericht(
+        vorbereitet_innen(
             modell,
             aufwand,
             &mcp_konfig(
@@ -1405,6 +1480,7 @@ pub async fn frage(
             ohne_buehne,
             kein_zeige_pdf,
             &kontext,
+            phasen.pre_retrieval().unwrap_or(""),
             &skills::gemerkt_fuer_kontext(&vault, &kontext),
             &redemenge.abschnitt(false),
             system_skript_kontext,
@@ -1414,6 +1490,7 @@ pub async fn frage(
             &frage_fuer_modell,
             &bilder,
             &vorlauf.skript_text,
+            max_turns_fuer(zweck),
         )
         .map_err(|e| e.to_string())?;
     skill_kand.append(&mut asm_kand);

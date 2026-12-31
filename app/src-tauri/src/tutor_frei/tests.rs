@@ -5521,3 +5521,286 @@ fn sp05_frage_kontext_retains_script_and_notation_for_gemini_live() {
         rk.system_skript_kontext
     );
 }
+
+/// Karte 3357 (IDX-05): `< 10 ms` pre-retrieval via the shared WAL search index injects
+/// `<daten art="kontext_treffer">` exclusively into the volatile API user turn, keeps `system`
+/// 100 % byte-identical across turns, and logs `retrieval=Xms` in `Tutor-Latenz`.
+#[test]
+fn idx05_pre_retrieval_injects_hits_in_user_turn_and_keeps_system_byte_identical() {
+    use std::io::{Read, Write};
+
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::init(dir.path()).unwrap();
+    vault.set_device("pc").unwrap();
+    let fach = objekte::create(&vault, objekte::Typ::Fach, "Optik", None).unwrap();
+    let fach_id = fach.id().unwrap().to_string();
+    let notiz = objekte::create(
+        &vault,
+        objekte::Typ::Notiz,
+        "Snellius Brechungsgesetz",
+        Some(fach.id().unwrap()),
+    )
+    .unwrap();
+    let inhalt = std::fs::read_to_string(&notiz.path).unwrap();
+    std::fs::write(
+        &notiz.path,
+        format!(
+            "{inhalt}\nDas Snelliussche Brechungsgesetz lautet n1 * sin(alpha) = n2 * sin(beta).\n"
+        ),
+    )
+    .unwrap();
+
+    let mut idx = lern_core::index::Index::open(&vault).unwrap();
+    idx.refresh().unwrap();
+    let such_index = std::sync::Mutex::new(Some(idx));
+
+    let k = FreiKontext {
+        ansicht: TUTOR.into(),
+        fach: Some(fach_id),
+        frei: true,
+        ..FreiKontext::default()
+    };
+    let frage = "Wie lautet das Snelliussche Brechungsgesetz?";
+    let (block, ms) = pre_retrieval_laden(
+        &vault,
+        &such_index,
+        &k,
+        Zweck::Gespraech,
+        frage,
+        frage,
+        Local::now().fixed_offset(),
+    );
+    let block = block.expect("subject question must yield pre-retrieval hits");
+    assert!(block.contains("art=\"kontext_treffer\""), "{block}");
+    assert!(block.contains("Snellius"), "{block}");
+
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let adresse = server.local_addr().unwrap();
+    let faden = std::thread::spawn(move || {
+        let mut bodies = Vec::new();
+        for _ in 0..2 {
+            let (mut s, _) = server.accept().unwrap();
+            let mut gelesen = Vec::new();
+            let mut puffer = [0u8; 64 * 1024];
+            let body_start = loop {
+                let n = s.read(&mut puffer).unwrap();
+                gelesen.extend_from_slice(&puffer[..n]);
+                let text = String::from_utf8_lossy(&gelesen).to_ascii_lowercase();
+                let Some((kopf, _)) = text.split_once("\r\n\r\n") else {
+                    continue;
+                };
+                let laenge: usize = kopf
+                    .lines()
+                    .find_map(|z| z.strip_prefix("content-length: "))
+                    .and_then(|z| z.trim().parse().ok())
+                    .unwrap();
+                if gelesen.len() >= kopf.len() + 4 + laenge {
+                    break kopf.len() + 4;
+                }
+            };
+            let body: serde_json::Value = serde_json::from_slice(&gelesen[body_start..]).unwrap();
+            bodies.push(body);
+            let antwort = concat!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+                "data: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n",
+                "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Antwort.\"}}\n\n",
+                "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+                "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}\n\n",
+                "data: {\"type\":\"message_stop\"}\n\n"
+            );
+            s.write_all(antwort.as_bytes()).unwrap();
+            s.flush().unwrap();
+        }
+        bodies
+    });
+
+    let kanal = Channel::new(|_| Ok(()));
+    let client = Client::neu(
+        "test-key",
+        Konfig {
+            basis_url: format!("http://{adresse}"),
+            modell: "claude-opus-5-5".into(),
+            ..Konfig::default()
+        },
+    )
+    .unwrap();
+    let (_tx, mut abbruch) = tokio::sync::watch::channel(());
+    let phasen_mit = Phasen::neu(Instant::now(), 0).mit_retrieval(ms.max(1), Some(block));
+    tauri::async_runtime::block_on(api_frage(
+        &client,
+        &TutorState::default(),
+        &vault,
+        "claude-opus-5-5",
+        "low",
+        &[],
+        frage,
+        frage,
+        &k,
+        &[],
+        None,
+        &kanal,
+        &mut abbruch,
+        &phasen_mit,
+        None,
+        &ErsteKachel::default(),
+        Zweck::Gespraech,
+        false,
+        "",
+        None,
+        None::<fn(&str) -> Result<Client, lern_ki_http::HttpFehler>>,
+    ))
+    .unwrap();
+
+    let phasen_ohne = Phasen::neu(Instant::now(), 0);
+    tauri::async_runtime::block_on(api_frage(
+        &client,
+        &TutorState::default(),
+        &vault,
+        "claude-opus-5-5",
+        "low",
+        &[],
+        frage,
+        frage,
+        &k,
+        &[],
+        None,
+        &kanal,
+        &mut abbruch,
+        &phasen_ohne,
+        None,
+        &ErsteKachel::default(),
+        Zweck::Gespraech,
+        false,
+        "",
+        None,
+        None::<fn(&str) -> Result<Client, lern_ki_http::HttpFehler>>,
+    ))
+    .unwrap();
+
+    let bodies = faden.join().unwrap();
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(
+        bodies[0]["system"], bodies[1]["system"],
+        "system prompt must stay 100 % byte-identical with and without pre-retrieval hits"
+    );
+    let sys_str = bodies[0]["system"].to_string();
+    assert!(!sys_str.contains("<daten"), "{sys_str}");
+    assert!(!sys_str.contains("Snellius"), "{sys_str}");
+    let msg_str = bodies[0]["messages"].to_string();
+    assert!(msg_str.contains("kontext_treffer"), "{msg_str}");
+    assert!(msg_str.contains("Snellius"), "{msg_str}");
+
+    let log = lern_core::applog::letzte(&vault, 20);
+    let latenz: Vec<&String> = log.iter().filter(|z| z.contains("Tutor-Latenz")).collect();
+    assert!(
+        latenz
+            .iter()
+            .any(|z| z.contains(&format!("retrieval={}ms", ms.max(1)))),
+        "{latenz:?}"
+    );
+    assert!(
+        latenz.iter().any(|z| z.contains("retrieval=0ms")),
+        "{latenz:?}"
+    );
+}
+
+/// Karte 3357 (IDX-05): smalltalk, fastpath (`pfad.mini_kontext`), preparation, and background
+/// builds skip pre-retrieval completely and log `retrieval=0ms`.
+#[test]
+fn idx05_smalltalk_and_non_conversation_skip_pre_retrieval_with_zero_ms() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::init(dir.path()).unwrap();
+    let such_index = std::sync::Mutex::new(None);
+    let jetzt = Local::now().fixed_offset();
+
+    let smalltalk = FreiKontext {
+        ansicht: TUTOR.into(),
+        frei: true,
+        schnell: true,
+        ..FreiKontext::default()
+    };
+    assert_eq!(
+        pre_retrieval_laden(
+            &vault,
+            &such_index,
+            &smalltalk,
+            Zweck::Gespraech,
+            "hallo",
+            "hallo",
+            jetzt,
+        ),
+        (None, 0)
+    );
+
+    let fastpath = FreiKontext {
+        ansicht: TUTOR.into(),
+        pfad: Some(lern_agent::aufwand::klassifiziere_pfad(
+            "jo", false, false, false,
+        )),
+        ..FreiKontext::default()
+    };
+    assert!(fastpath.mini_kontext());
+    assert_eq!(
+        pre_retrieval_laden(
+            &vault,
+            &such_index,
+            &fastpath,
+            Zweck::Gespraech,
+            "jo",
+            "jo",
+            jetzt,
+        ),
+        (None, 0)
+    );
+
+    let fach_k = FreiKontext {
+        ansicht: TUTOR.into(),
+        ..FreiKontext::default()
+    };
+    for zweck in [Zweck::Vorbereiten, Zweck::Bauen] {
+        assert_eq!(
+            pre_retrieval_laden(
+                &vault,
+                &such_index,
+                &fach_k,
+                zweck,
+                "Erkläre die Maxwell-Gleichungen",
+                "Erkläre die Maxwell-Gleichungen",
+                jetzt,
+            ),
+            (None, 0)
+        );
+    }
+
+    let zeile = Phasen::neu(Instant::now(), 0).zeile(&Messung::default());
+    assert!(zeile.contains("retrieval=0ms"), "{zeile}");
+}
+
+/// Karte 3357 (IDX-05): `tutor_kasten_mit_index` uses `TutorKasten::mit_werkzeugen` with warm
+/// `index_extern_aktuell` while preserving `.mit_auftrag(auftrag)` (`art` and `genauigkeit`), and
+/// `max_such_runden_fuer` caps search rounds to 1 only on conversation turns with pre-retrieval.
+#[test]
+fn idx05_tutor_kasten_mit_auftrag_preserves_art_and_genauigkeit_and_search_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::init(dir.path()).unwrap();
+    let wahl = skills::waehle(skills::FREI);
+    let jetzt = Local::now().fixed_offset();
+    let auftrag = "Erklär mir kurz die Formel E = Q/(4πε₀r²) für das Feld einer Punktladung.";
+
+    let k = tutor_kasten_mit_index(vault, &wahl, jetzt, auftrag, Zweck::Gespraech, false, true)
+        .unwrap();
+    assert_eq!(
+        k.runde().art,
+        Some(lern_core::bretter::arten::ErklaerArt::FormelLesen)
+    );
+    assert_eq!(
+        k.runde().genauigkeit,
+        Some(lern_core::bretter::arten::Genauigkeit::Kurz)
+    );
+
+    assert_eq!(max_such_runden_fuer(Zweck::Gespraech, true), Some(1));
+    assert_eq!(max_such_runden_fuer(Zweck::Gespraech, false), None);
+    assert_eq!(max_such_runden_fuer(Zweck::Vorbereiten, true), None);
+    assert_eq!(max_such_runden_fuer(Zweck::Bauen, true), None);
+}

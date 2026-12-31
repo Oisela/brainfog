@@ -1554,6 +1554,91 @@ pub(super) fn runden_kontext_mit_skript(
     rk
 }
 
+/// Whether `< 10 ms` pre-retrieval should run before the first LLM call (Karte 3357):
+/// only on full-path conversation turns with a non-empty subject question, never on smalltalk,
+/// fastpath (`pfad.mini_kontext`), preparation, or background builds.
+pub(super) fn pre_retrieval_noetig(k: &FreiKontext, zweck: Zweck, frage: &str) -> bool {
+    zweck == Zweck::Gespraech && !k.mini_kontext() && !k.schnell && !frage.trim().is_empty()
+}
+
+/// Runs `< 10 ms` code-only pre-retrieval via the shared WAL search index (`AppState.such_index`),
+/// returning `(Some(block), elapsed_ms)` when hits were found, `(None, elapsed_ms)` when empty,
+/// and `(None, 0)` when skipped (smalltalk/fastpath/preparation/build).
+pub(super) fn pre_retrieval_laden(
+    vault: &Vault,
+    such_index: &std::sync::Mutex<Option<lern_core::index::Index>>,
+    k: &FreiKontext,
+    zweck: Zweck,
+    frage: &str,
+    auftrag: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> (Option<String>, u32) {
+    if !pre_retrieval_noetig(k, zweck, frage) {
+        return (None, 0);
+    }
+    let start = std::time::Instant::now();
+    let Ok(lage) = lern_core::tutorsicht::Lage::laden(vault, jetzt.date_naive()) else {
+        let ms = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
+        return (None, ms);
+    };
+    let grenze = match &k.grenze {
+        Some(g) => (**g).clone(),
+        None => aktive_grenze(vault, k, jetzt).mit_frage(vault, auftrag),
+    };
+    let offene_datei_pfad: Option<String> = k
+        .begleit
+        .as_ref()
+        .map(|b| b.datei.clone())
+        .or_else(|| {
+            k.datei
+                .as_deref()
+                .and_then(|id| id.parse::<Id>().ok())
+                .and_then(|id| lern_core::dateien::tutor::finde(vault, id).ok())
+                .map(|f| f.datei.pfad)
+        })
+        .or_else(|| offenes_pdf(vault, k, jetzt).map(|p| p.datei));
+    let anfrage = lern_core::pre_retrieval::Anfrage {
+        frage,
+        fach_id: k.fach.as_deref(),
+        cortex_ordner: grenze.aktiv.as_deref(),
+        offene_datei_pfad: offene_datei_pfad.as_deref(),
+        hauptskriptum_quelle: None,
+        grenze: &grenze,
+        lage: &lage,
+        max_treffer: lern_core::pre_retrieval::MAX_TREFFER,
+        // Notation is already placed in the cached system prefix by `frage_kontext_mit_skript`.
+        mit_notation: false,
+    };
+    let ergebnis = {
+        let guard = such_index.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(idx) = guard.as_ref() {
+            lern_core::pre_retrieval::sammle(vault, idx, &anfrage)
+        } else {
+            drop(guard);
+            lern_core::index::Index::open(vault)
+                .map(|idx| lern_core::pre_retrieval::sammle(vault, &idx, &anfrage))
+                .unwrap_or_default()
+        }
+    };
+    let ms = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
+    let block = (!ergebnis.block.is_empty()).then_some(ergebnis.block);
+    (block, ms)
+}
+
+/// Appends pre-retrieval hits to the volatile per-turn view text (API user turn), keeping
+/// `system_skript_kontext` and `system` byte-identical across turns (Karte 3357).
+pub(super) fn haenge_pre_retrieval_an(kontext_text: &mut String, pre_retrieval: Option<&str>) {
+    let Some(block) = pre_retrieval.map(str::trim).filter(|b| !b.is_empty()) else {
+        return;
+    };
+    if !kontext_text.is_empty() && !kontext_text.ends_with('\n') {
+        kontext_text.push('\n');
+    }
+    kontext_text.push('\n');
+    kontext_text.push_str(block);
+    kontext_text.push('\n');
+}
+
 /// The text of the open `.md`/`.tex` file plus whether it was truncated (`gekuerzt`), so the tutor
 /// answers without `datei_lesen` first and Glasbox reports the real truncation status.
 /// In Dateien it always goes along, also with a lesson left open on the board beside it.

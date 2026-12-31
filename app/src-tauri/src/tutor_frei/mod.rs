@@ -61,7 +61,8 @@ use fallback::{bei_limit, ersatz_aus, fallback_kosten_aus, runden_aufwand, vorab
 use kontext::datei_austausch_aus;
 use kontext::{
     begleit_lage_fuer, brett_bilder_laden, datei_inhalt, foto_roh_bytes, freie_lage,
-    runden_kontext_mit_skript, schau_foto_mit_pfad, stift_foto, BrettBildStatus, TUTOR,
+    haenge_pre_retrieval_an, pre_retrieval_laden, runden_kontext_mit_skript, schau_foto_mit_pfad,
+    stift_foto, BrettBildStatus, TUTOR,
 };
 
 /// The `stand` of a round that belongs to no chat (the builds of KW6): never the one that is open.
@@ -415,6 +416,9 @@ pub(crate) fn gemessen(
 pub(crate) struct Phasen {
     pub(crate) beginn: Instant,
     router_ms: u32,
+    retrieval_ms: u32,
+    pre_retrieval: Option<String>,
+    index_extern_aktuell: bool,
     /// The provider answered: head of the response, or first line of the CLI.
     verbunden: std::sync::Arc<std::sync::OnceLock<Instant>>,
     /// Monotonic heartbeat counter shared with `TutorState` (#3090).
@@ -426,9 +430,31 @@ impl Phasen {
         Self {
             beginn,
             router_ms,
+            retrieval_ms: 0,
+            pre_retrieval: None,
+            index_extern_aktuell: false,
             verbunden: Default::default(),
             aktivitaet: None,
         }
+    }
+
+    pub(crate) fn mit_retrieval(
+        mut self,
+        retrieval_ms: u32,
+        pre_retrieval: Option<String>,
+    ) -> Self {
+        self.retrieval_ms = retrieval_ms;
+        self.pre_retrieval = pre_retrieval;
+        self
+    }
+
+    pub(crate) fn mit_index_extern_aktuell(mut self, aktuell: bool) -> Self {
+        self.index_extern_aktuell = aktuell;
+        self
+    }
+
+    pub(crate) fn pre_retrieval(&self) -> Option<&str> {
+        self.pre_retrieval.as_deref()
     }
 
     fn mit_aktivitaet(mut self, aktivitaet: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
@@ -450,9 +476,9 @@ impl Phasen {
         })
     }
 
-    /// `router` and `vorbereitung` are what the app itself takes before the request, `verbindung`
-    /// runs from the request to the provider's first sign (connecting included), `erstes_token`
-    /// and `gesamt` count from the click.
+    /// `router`, `retrieval` and `vorbereitung` are what the app itself takes before the request,
+    /// `verbindung` runs from the request to the provider's first sign (connecting included),
+    /// `erstes_token` and `gesamt` count from the click.
     fn zeile(&self, m: &Messung) -> String {
         let ms = |w: Option<u32>| w.map_or("-".into(), |w| format!("{w}ms"));
         let vorlauf = m.kontext_ms.unwrap_or(0);
@@ -462,9 +488,12 @@ impl Phasen {
                 .saturating_sub(vorlauf)
         });
         format!(
-            "router={}ms vorbereitung={}ms verbindung={} erstes_token={} gesamt={}ms werkzeugrunden={}",
+            "router={}ms retrieval={}ms vorbereitung={}ms verbindung={} erstes_token={} gesamt={}ms werkzeugrunden={}",
             self.router_ms,
-            vorlauf.saturating_sub(self.router_ms),
+            self.retrieval_ms,
+            vorlauf
+                .saturating_sub(self.router_ms)
+                .saturating_sub(self.retrieval_ms),
             ms(verbindung),
             ms(m.erstes_wort_ms),
             m.dauer_ms,
@@ -938,6 +967,12 @@ pub(crate) async fn runde_bauen(
     };
     let nichts = Channel::new(|_| Ok(()));
     let kein_bild = BrettBildStatus::new();
+    let index_extern_aktuell = app.try_state::<AppState>().is_some_and(|s| {
+        s.such_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    });
     let a = Box::pin(runde_frei(
         app,
         &tutor,
@@ -952,7 +987,7 @@ pub(crate) async fn runde_bauen(
         abbruch,
         false,
         None,
-        &Phasen::neu(Instant::now(), 0),
+        &Phasen::neu(Instant::now(), 0).mit_index_extern_aktuell(index_extern_aktuell),
         #[cfg(feature = "abo-motor")]
         Some(abo),
     ))
@@ -1159,6 +1194,20 @@ pub(crate) async fn frage_runde_mit_bildern(
         kontext.vorlage_empfehlung = lern_core::decision_router::empfehlung_text(&entscheidung);
         kontext.router_entscheidung = Some(Box::new(entscheidung));
     }
+    let (pre_retrieval, retrieval_ms) = pre_retrieval_laden(
+        &vault,
+        &state.such_index,
+        &kontext,
+        zweck,
+        &frage,
+        kontext::getippt(&frage, getippt),
+        Local::now().fixed_offset(),
+    );
+    let index_extern_aktuell = state
+        .such_index
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some();
     let mut ergebnis = loop {
         if abbruch.has_changed().unwrap_or(false) {
             break Err(ABGEBROCHEN.into());
@@ -1178,6 +1227,8 @@ pub(crate) async fn frage_runde_mit_bildern(
             vorige_abgebrochen,
             ersatz.as_ref().map(|e| e.id.as_str()),
             &Phasen::neu(beginn, router_ms)
+                .mit_retrieval(retrieval_ms, pre_retrieval.clone())
+                .mit_index_extern_aktuell(index_extern_aktuell)
                 .mit_aktivitaet(std::sync::Arc::clone(&tutor.aktivitaet)),
             #[cfg(feature = "abo-motor")]
             None,
@@ -1193,7 +1244,7 @@ pub(crate) async fn frage_runde_mit_bildern(
             &vault,
             "Tutor-Latenz",
             &format!(
-                "router={router_ms}ms gesamt={}ms fehler={}",
+                "router={router_ms}ms retrieval={retrieval_ms}ms gesamt={}ms fehler={}",
                 beginn.elapsed().as_millis(),
                 lern_core::absturz::redaktiere(&fehler)
             ),
@@ -1820,6 +1871,29 @@ fn fachgrenze(vault: &Vault, k: &FreiKontext, auftrag: &str) -> Fachgrenze {
 
 /// Builds the tool box for a turn: preparation and background builds run without the stage (T6a);
 /// an active whiteboard without an explicit PDF request blocks `zeige_pdf` and QP1 auto-open (#2453).
+/// Reuses the shared WAL search index warm-path when `index_extern_aktuell` is true while keeping
+/// `.mit_auftrag(auftrag)` active so `ErklaerArt` and `Genauigkeit` stay enforced (Karte 3357).
+fn tutor_kasten_mit_index(
+    vault: Vault,
+    wahl: &[skills::Skill],
+    jetzt: DateTime<FixedOffset>,
+    auftrag: &str,
+    zweck: Zweck,
+    kein_zeige_pdf: bool,
+    index_extern_aktuell: bool,
+) -> Result<TutorKasten, String> {
+    let werkzeuge = lern_mcp::Werkzeuge::new(vault).mit_index_extern_aktuell(index_extern_aktuell);
+    let k = TutorKasten::mit_werkzeugen(werkzeuge, wahl, jetzt)?.mit_auftrag(auftrag);
+    Ok(if zweck != Zweck::Gespraech {
+        k.ohne_buehne()
+    } else if kein_zeige_pdf {
+        k.ohne_pdf_buehne()
+    } else {
+        k
+    })
+}
+
+#[cfg(test)]
 fn tutor_kasten(
     vault: Vault,
     wahl: &[skills::Skill],
@@ -1828,14 +1902,13 @@ fn tutor_kasten(
     zweck: Zweck,
     kein_zeige_pdf: bool,
 ) -> Result<TutorKasten, String> {
-    let k = TutorKasten::neu(vault, wahl, jetzt)?.mit_auftrag(auftrag);
-    Ok(if zweck != Zweck::Gespraech {
-        k.ohne_buehne()
-    } else if kein_zeige_pdf {
-        k.ohne_pdf_buehne()
-    } else {
-        k
-    })
+    tutor_kasten_mit_index(vault, wahl, jetzt, auftrag, zweck, kein_zeige_pdf, false)
+}
+
+/// Search-round budget for the API loop (Karte 3357): capped to 1 when pre-retrieval already
+/// delivered hits on a conversation turn; uncapped for preparation and background builds.
+pub(crate) fn max_such_runden_fuer(zweck: Zweck, mit_pre_retrieval: bool) -> Option<usize> {
+    (zweck == Zweck::Gespraech && mit_pre_retrieval).then_some(1)
 }
 
 /// Runs one free-tutor turn on any API provider, updates the in-memory chat log and collects
@@ -1884,11 +1957,19 @@ where
     ));
     let jetzt = Local::now().fixed_offset();
     let mut kasten = MeldenderKasten {
-        innen: tutor_kasten(vault.clone(), &wahl, jetzt, auftrag, zweck, kein_zeige_pdf)?
-            .mit_begleit(kontext.begleit.as_deref().cloned())
-            .mit_offener_datei(kontext.datei.clone())
-            .mit_offenem_brett(kontext.brett.as_ref().map(|b| b.id.clone()))
-            .mit_grenze(fachgrenze(vault, kontext, auftrag)),
+        innen: tutor_kasten_mit_index(
+            vault.clone(),
+            &wahl,
+            jetzt,
+            auftrag,
+            zweck,
+            kein_zeige_pdf,
+            phasen.index_extern_aktuell,
+        )?
+        .mit_begleit(kontext.begleit.as_deref().cloned())
+        .mit_offener_datei(kontext.datei.clone())
+        .mit_offenem_brett(kontext.brett.as_ref().map(|b| b.id.clone()))
+        .mit_grenze(fachgrenze(vault, kontext, auftrag)),
         kanal,
         kachel_nr: 0,
         live,
@@ -1929,6 +2010,7 @@ where
     if let Some((datei_text, _)) = &datei {
         rk.text.push_str(datei_text);
     }
+    haenge_pre_retrieval_an(&mut rk.text, phasen.pre_retrieval());
     if let Some(l) = live {
         l.merke_kontext();
     }
@@ -1976,6 +2058,7 @@ where
         asm_kand,
         asm_verdicts,
     );
+    let max_such_runden = max_such_runden_fuer(zweck, phasen.pre_retrieval().is_some());
     let mut a = bis_abbruch(abbruch, async {
         let optionen = FreiOptionen {
             aufwand: Some(aufwand),
@@ -1986,7 +2069,7 @@ where
                 .map(|d| d as &mut (dyn ZusatzWerkzeug + Send)),
             didaktik: didaktik.as_ref(),
             assembler_vorlauf: Some(&assembler_vorlauf),
-            ..FreiOptionen::default()
+            max_such_runden,
         };
         let r = if plan_pflicht {
             Box::pin(vorbereiten_zug_mit_optionen(
