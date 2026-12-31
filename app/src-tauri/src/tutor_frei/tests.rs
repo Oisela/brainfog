@@ -349,11 +349,11 @@ fn the_fast_path_runs_only_in_the_free_chat() {
             ..k.clone()
         },
         FreiKontext {
-            karte: Some(OffeneKarte::default()),
+            karte: Some(Box::new(OffeneKarte::default())),
             ..k.clone()
         },
         FreiKontext {
-            uebung_liveblick: Some(UebungLiveBlickKontext::default()),
+            uebung_liveblick: Some(Box::new(UebungLiveBlickKontext::default())),
             ..k.clone()
         },
         FreiKontext {
@@ -2326,13 +2326,13 @@ fn kontext_text_includes_sanitized_uebung_liveblick_only_when_active_and_matchin
                 schritte: 0,
                 kisten: Default::default(),
             }),
-            uebung_liveblick: Some(UebungLiveBlickKontext {
+            uebung_liveblick: Some(Box::new(UebungLiveBlickKontext {
                 brett: kopf.id.clone(),
                 aufgabe: Some("2\n\x07".into()),
                 titel: Some("Aufgabe 2: Reflexionsgrad\t".into()),
                 quelle: Some(crate::liveblick::Quelle::Blatt),
                 seite: Some(2),
-            }),
+            })),
             ..Default::default()
         },
     );
@@ -2356,13 +2356,13 @@ fn kontext_text_includes_sanitized_uebung_liveblick_only_when_active_and_matchin
                 schritte: 0,
                 kisten: Default::default(),
             }),
-            uebung_liveblick: Some(UebungLiveBlickKontext {
+            uebung_liveblick: Some(Box::new(UebungLiveBlickKontext {
                 brett: kopf.id.clone(),
                 aufgabe: Some("2".into()),
                 titel: None,
                 quelle: Some(crate::liveblick::Quelle::Blatt),
                 seite: Some(0),
-            }),
+            })),
             ..Default::default()
         },
     );
@@ -2379,13 +2379,13 @@ fn kontext_text_includes_sanitized_uebung_liveblick_only_when_active_and_matchin
         &vault,
         &FreiKontext {
             ansicht: "tutor".into(),
-            uebung_liveblick: Some(UebungLiveBlickKontext {
+            uebung_liveblick: Some(Box::new(UebungLiveBlickKontext {
                 brett: kopf.id.clone(),
                 aufgabe: Some("2".into()),
                 titel: None,
                 quelle: None,
                 seite: None,
-            }),
+            })),
             ..Default::default()
         },
     );
@@ -2395,13 +2395,13 @@ fn kontext_text_includes_sanitized_uebung_liveblick_only_when_active_and_matchin
         &vault,
         &FreiKontext {
             ansicht: "dateien".into(),
-            uebung_liveblick: Some(UebungLiveBlickKontext {
+            uebung_liveblick: Some(Box::new(UebungLiveBlickKontext {
                 brett: kopf.id.clone(),
                 aufgabe: Some("2".into()),
                 titel: None,
                 quelle: Some(crate::liveblick::Quelle::Boox),
                 seite: None,
-            }),
+            })),
             ..Default::default()
         },
     );
@@ -2415,13 +2415,13 @@ fn kontext_text_includes_sanitized_uebung_liveblick_only_when_active_and_matchin
         &FreiKontext {
             ansicht: "tutor".into(),
             brett: None,
-            uebung_liveblick: Some(UebungLiveBlickKontext {
+            uebung_liveblick: Some(Box::new(UebungLiveBlickKontext {
                 brett: kopf.id.clone(),
                 aufgabe: Some("2".into()),
                 titel: None,
                 quelle: Some(crate::liveblick::Quelle::Boox),
                 seite: None,
-            }),
+            })),
             ..Default::default()
         },
     );
@@ -2437,13 +2437,13 @@ fn kontext_text_includes_sanitized_uebung_liveblick_only_when_active_and_matchin
                 schritte: 0,
                 kisten: Default::default(),
             }),
-            uebung_liveblick: Some(UebungLiveBlickKontext {
+            uebung_liveblick: Some(Box::new(UebungLiveBlickKontext {
                 brett: kopf.id,
                 aufgabe: Some("2".into()),
                 titel: None,
                 quelle: Some(crate::liveblick::Quelle::Boox),
                 seite: None,
-            }),
+            })),
             ..Default::default()
         },
     );
@@ -2462,13 +2462,13 @@ fn kontext_text_includes_sanitized_uebung_liveblick_only_when_active_and_matchin
                 schritte: 0,
                 kisten: Default::default(),
             }),
-            uebung_liveblick: Some(UebungLiveBlickKontext {
+            uebung_liveblick: Some(Box::new(UebungLiveBlickKontext {
                 brett: "nicht-vorhanden".into(),
                 aufgabe: Some("2".into()),
                 titel: None,
                 quelle: Some(crate::liveblick::Quelle::Boox),
                 seite: None,
-            }),
+            })),
             ..Default::default()
         },
     );
@@ -2504,7 +2504,7 @@ fn kontext_text_includes_sanitized_wiederholen_card_only_in_wiederholen() {
     };
     let k = FreiKontext {
         ansicht: "wiederholen".into(),
-        karte: Some(karte.clone()),
+        karte: Some(Box::new(karte.clone())),
         ..Default::default()
     };
     let text = kontext_text(&vault, &k);
@@ -2521,17 +2521,17 @@ fn kontext_text_includes_sanitized_wiederholen_card_only_in_wiederholen() {
 
     let aufgedeckt = FreiKontext {
         ansicht: "wiederholen".into(),
-        karte: Some(OffeneKarte {
+        karte: Some(Box::new(OffeneKarte {
             aufgedeckt: true,
             ..karte.clone()
-        }),
+        })),
         ..Default::default()
     };
     assert!(kontext_text(&vault, &aufgedeckt).contains("(Formel, Antwort aufgedeckt)"));
 
     let woanders = FreiKontext {
         ansicht: "tutor".into(),
-        karte: Some(karte),
+        karte: Some(Box::new(karte)),
         ..Default::default()
     };
     assert!(!kontext_text(&vault, &woanders).contains("Offene Karte im Wiederholen"));

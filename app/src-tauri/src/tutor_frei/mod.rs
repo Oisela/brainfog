@@ -1157,7 +1157,7 @@ pub(crate) async fn frage_runde_mit_bildern(
             .await?;
         router_ms = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
         kontext.vorlage_empfehlung = lern_core::decision_router::empfehlung_text(&entscheidung);
-        kontext.router_entscheidung = Some(entscheidung);
+        kontext.router_entscheidung = Some(Box::new(entscheidung));
     }
     let mut ergebnis = loop {
         if abbruch.has_changed().unwrap_or(false) {

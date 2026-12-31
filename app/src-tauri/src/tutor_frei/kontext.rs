@@ -111,15 +111,15 @@ pub struct FreiKontext {
     pub vorlage_empfehlung: Option<String>,
     /// Productive Decision-Model Router result for live Glasbox telemetry (0.8.90, GB-02). Set here, never by the window.
     #[serde(skip)]
-    pub router_entscheidung: Option<lern_core::decision_router::Entscheidung>,
+    pub router_entscheidung: Option<Box<lern_core::decision_router::Entscheidung>>,
     /// Whether the temporary Tafel at the top of the Tutor column is currently open or closed.
     pub tafel_offen: Option<bool>,
     /// Whether Vorlesen (voice/live mode) is currently active so the tutor places formulas on the Tafel.
     pub vorlesen_an: Option<bool>,
     /// Active flashcard in "Wiederholen".
-    pub karte: Option<OffeneKarte>,
+    pub karte: Option<Box<OffeneKarte>>,
     /// Active exercise bound to a running Live-Blick session (0.9, SW1889).
-    pub uebung_liveblick: Option<UebungLiveBlickKontext>,
+    pub uebung_liveblick: Option<Box<UebungLiveBlickKontext>>,
     /// The file open beside the board and the place he asks about (0.9, WBB3). Kept only where
     /// [`begleit_lage`] finds a free question.
     /// Boxed: the future of a round carries this struct and must stay small on the stack.
@@ -1759,7 +1759,7 @@ pub(crate) fn baue_assembler_vorlauf(
     };
     use lern_core::tutor_eval::Modus;
 
-    if let Some(e) = &kontext.router_entscheidung {
+    if let Some(e) = kontext.router_entscheidung.as_deref() {
         verdicts.push(verdict_aus_router(e));
         if let Some(empf) = &kontext.vorlage_empfehlung {
             kandidaten.push(KandidatEintrag {
