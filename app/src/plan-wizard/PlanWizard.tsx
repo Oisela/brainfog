@@ -9,9 +9,11 @@ import { tagAusEingabe } from "../cortex/darstellung";
 import type { Entscheidung, LernmittelZeile } from "../cortex/fachApi";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
+import { Haken } from "../design/Tinte";
 import { formatiereZahl, pl, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { ARTEN } from "../explorer/abgleich";
+import { useStatusPlatz } from "../layout/statusPlatz";
 import { istImeKomposition } from "../layout/tastatur";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { Markdown } from "../markdown/Markdown";
@@ -192,10 +194,10 @@ export function PlanWizard({
   const [feinschliffe, setFeinschliffe] = useState<string[]>([]);
   const feinschliffFeldRef = useRef<HTMLInputElement>(null);
   const inhaltRef = useRef<HTMLDivElement>(null);
-  const abbruchRef = useRef(false);
   const budgetModusRef = useRef<Modus | null>(startModus);
   const [laeuft, setLaeuft] = useState(false);
   const [minimiert, setMinimiert] = useState(false);
+  const statusZiel = useStatusPlatz();
   const [zuletzt] = useState(() => bekannteIds(lies(ABGLEICH_KEY)));
   const [regelCortex, setRegelCortex] = useState("");
   const [neueRegel, setNeueRegel] = useState("");
@@ -218,6 +220,10 @@ export function PlanWizard({
   const quellenSeqRef = useRef<Record<string, number>>({});
   const dateienSeqRef = useRef(0);
   const laeuftRef = useRef(false);
+  const tueSeqRef = useRef(0);
+  const planLaeuftRef = useRef(false);
+  const planSeqRef = useRef(0);
+  const tutorFrageAktivRef = useRef(false);
   const tutorLaeuftRef = useRef(false);
   const tutorSeqRef = useRef(0);
   const aufgabenSeqRef = useRef<Record<string, number>>({});
@@ -335,19 +341,22 @@ export function PlanWizard({
   /** Runs one existing command, then reads everything anew. */
   async function tue(befehl: () => Promise<unknown>) {
     if (laeuftRef.current) return;
+    const seq = ++tueSeqRef.current;
     laeuftRef.current = true;
     setLaeuft(true);
     try {
       await befehl();
-      if (!montiertRef.current) return;
+      if (!montiertRef.current || seq !== tueSeqRef.current) return;
       await laden();
-      if (!montiertRef.current) return;
+      if (!montiertRef.current || seq !== tueSeqRef.current) return;
       setFehler(null);
     } catch (e) {
-      if (montiertRef.current) setFehler(String(e));
+      if (montiertRef.current && seq === tueSeqRef.current) setFehler(String(e));
     } finally {
-      laeuftRef.current = false;
-      if (montiertRef.current) setLaeuft(false);
+      if (seq === tueSeqRef.current) {
+        laeuftRef.current = false;
+        if (montiertRef.current) setLaeuft(false);
+      }
     }
   }
 
@@ -357,6 +366,7 @@ export function PlanWizard({
     setSchritt(0);
     setMaxSchritt(0);
     setFachIndex(0);
+    setAbgebrochen(false);
     budgetVorgefuellt.current = true;
     // Going back to this choice and taking the same way again keeps what was typed.
     if (budgetModusRef.current !== m) setBudget(m === "update" ? aktuelleBudgets(daten.seite) : {});
@@ -368,6 +378,7 @@ export function PlanWizard({
     const naechster = Math.max(0, Math.min(SCHRITTE.length - 1, ziel));
     setSchritt(naechster);
     setMaxSchritt((m) => Math.max(m, naechster));
+    setAbgebrochen(false);
   }
 
   function schrittWeiter() {
@@ -376,6 +387,7 @@ export function PlanWizard({
 
   function schrittZurueck() {
     if (laeuftRef.current) return;
+    setAbgebrochen(false);
     if (schritt === 0) {
       setModus(null);
       setMaxSchritt(0);
@@ -424,6 +436,7 @@ export function PlanWizard({
     const seq = ++tutorSeqRef.current;
     if (quelleFeld === "chat") setChatEingabe("");
     else setTutorEingabe("");
+    setAbgebrochen(false);
     setTutorLaeuft(true);
     setTutorVerlauf((alt) => [...alt, { von: "ich", text: frage }]);
     try {
@@ -1355,13 +1368,15 @@ export function PlanWizard({
   /** Asks the tutor for a proposal, or with `wunsch` for a changed version of the one on show. */
   async function vorschlagHolen(wunsch?: string) {
     const bisher = vorschlag;
-    abbruchRef.current = false;
+    const seq = ++planSeqRef.current;
+    planLaeuftRef.current = true;
+    setPlanLaeuft(true);
     setAbgebrochen(false);
     setOhneNeuen(false);
     setAntwort(null);
     try {
       const [alle, gelesen] = await Promise.all([alleQuellenLaden(), zeitLesen()]);
-      if (!montiertRef.current) return;
+      if (!montiertRef.current || seq !== planSeqRef.current) return;
       const z = gelesen ?? zeit;
       setZeit(z);
       const angaben = auftrag("update", alle, z, feinschliffe);
@@ -1369,13 +1384,19 @@ export function PlanWizard({
         wunsch && bisher
           ? feinschliffAuftrag(auftrag("feinschliff", alle, z, feinschliffe), bisher, wunsch, daten!.faecher, daten!.seite.titel)
           : auftrag(modus!, alle, z, feinschliffe);
-      // "Abbrechen" shows only while the question runs: without one the shell would end background preparations instead.
-      setPlanLaeuft(true);
-      const antwortText = await api.tutorFragen(text);
-      abbruchRef.current = false; // the answer was faster than "Abbrechen"
-      if (montiertRef.current) setPlanLaeuft(false);
+      // Only call backend tutorAbbrechen while tutorFragen is actually in flight so unrelated background preparations stay untouched.
+      tutorFrageAktivRef.current = true;
+      let antwortText: string;
+      try {
+        antwortText = await api.tutorFragen(text);
+      } finally {
+        if (seq === planSeqRef.current) tutorFrageAktivRef.current = false;
+      }
+      if (!montiertRef.current || seq !== planSeqRef.current) return;
+      planLaeuftRef.current = false;
+      setPlanLaeuft(false);
       const neu = (await api.plan()).vorschlaege.at(-1);
-      if (!montiertRef.current) return;
+      if (!montiertRef.current || seq !== planSeqRef.current) return;
       setAntwort(antwortText);
       if (inhaltRef.current) inhaltRef.current.scrollTop = 0; // answer and new proposal start at the top
       if (!neu || neu.id === bisher?.id) {
@@ -1390,21 +1411,42 @@ export function PlanWizard({
       // Replaced by its own successor; left open it would come back as a proposal after this one is taken.
       if (bisher && (wunsch || bisher.id === geholt?.id)) await api.entscheiden(bisher.id, false).catch(() => {});
     } catch (e) {
-      if (!abbruchRef.current) throw e;
+      if (seq !== planSeqRef.current) return;
+      throw e;
     } finally {
-      if (montiertRef.current) {
-        setPlanLaeuft(false);
-        setAbgebrochen(abbruchRef.current);
+      if (seq === planSeqRef.current) {
+        planLaeuftRef.current = false;
+        tutorFrageAktivRef.current = false;
+        if (montiertRef.current) setPlanLaeuft(false);
       }
     }
   }
 
-  function planAbbrechen() {
-    abbruchRef.current = true;
-    api.tutorAbbrechen().catch((e) => {
-      abbruchRef.current = false;
-      if (montiertRef.current) setFehler(String(e));
-    });
+  function planungAbbrechen() {
+    let etwasAbgebrochen = false;
+    if (planLaeuftRef.current) {
+      const frageLief = tutorFrageAktivRef.current;
+      planSeqRef.current += 1;
+      tueSeqRef.current += 1;
+      planLaeuftRef.current = false;
+      tutorFrageAktivRef.current = false;
+      laeuftRef.current = false;
+      setPlanLaeuft(false);
+      setLaeuft(false);
+      etwasAbgebrochen = true;
+      if (frageLief) {
+        void api.tutorAbbrechen().catch((e) => {
+          if (montiertRef.current) setFehler(String(e));
+        });
+      }
+    }
+    if (tutorLaeuftRef.current) {
+      tutorSeqRef.current += 1;
+      tutorLaeuftRef.current = false;
+      setTutorLaeuft(false);
+      etwasAbgebrochen = true;
+    }
+    if (etwasAbgebrochen) setAbgebrochen(true);
   }
 
   function schrittVorschau() {
@@ -1745,19 +1787,30 @@ export function PlanWizard({
   if (!offen) return null;
 
   const beschaeftigt = laeuft || tutorLaeuft;
+  const kannAbbrechen = planLaeuft || tutorLaeuft;
   const istBeschaeftigt = () => laeuftRef.current || tutorLaeuftRef.current;
   const hatTutorAntwort = tutorVerlauf.some((n) => n.von === "tutor");
-  const chipStand = beschaeftigt ? "laeuft" : fehler ? "fehler" : vorschlag || antwort || hatTutorAntwort ? "bereit" : "offen";
+  const chipStand = beschaeftigt
+    ? "laeuft"
+    : fehler
+      ? "fehler"
+      : abgebrochen
+        ? "abgebrochen"
+        : vorschlag || antwort || hatTutorAntwort
+          ? "bereit"
+          : "offen";
   const chipText = beschaeftigt
     ? t("Plan-Assistent denkt …", "Plan assistant is thinking …")
     : fehler
       ? t("Plan-Assistent: Fehler", "Plan assistant: error")
-      : vorschlag || antwort
-        ? t("Plan-Vorschlag bereit", "Plan proposal ready")
-        : hatTutorAntwort
-          ? t("Plan-Assistent bereit", "Plan assistant ready")
-          : t("Plan-Assistent öffnen", "Open plan assistant");
-  const chipZeichen = chipStand === "fehler" ? "!" : chipStand === "bereit" ? "✓" : null;
+      : abgebrochen
+        ? t("Planung abgebrochen", "Planning cancelled")
+        : vorschlag || antwort
+          ? t("Plan-Vorschlag bereit", "Plan proposal ready")
+          : hatTutorAntwort
+            ? t("Plan-Assistent bereit", "Plan assistant ready")
+            : t("Plan-Assistent öffnen", "Open plan assistant");
+  const chipArt = chipStand === "bereit" ? "bereit" : chipStand === "fehler" || chipStand === "abgebrochen" ? "wartet" : undefined;
 
   return (
     <>
@@ -1800,16 +1853,18 @@ export function PlanWizard({
             {fehler}
           </p>
         )}
-        {/* Outside the scrolling part, so it also shows when the wish was sent from the end of a long proposal. */}
-        {modus && schritt === 3 && (planLaeuft || abgebrochen) && (
+        {/* Outside the scrolling part, so it also shows when a request was sent from the end of a long list or proposal. */}
+        {modus && (kannAbbrechen || abgebrochen) && (
           <div className="plan-wizard-zeile" role="status">
             <span className="klein gedaempft">
               {planLaeuft
                 ? t("Der Tutor plant …", "The tutor is planning …")
-                : t("Abgebrochen. Deine Angaben sind alle noch da.", "Cancelled. All your settings are still here.")}
+                : tutorLaeuft
+                  ? t("Plan-Assistent denkt …", "Plan assistant is thinking …")
+                  : t("Abgebrochen. Deine Angaben sind alle noch da.", "Cancelled. All your settings are still here.")}
             </span>
-            {planLaeuft && (
-              <button type="button" className="verweis" data-testid="plan-wizard-abbrechen" onClick={planAbbrechen}>
+            {kannAbbrechen && (
+              <button type="button" className="verweis" data-testid="plan-wizard-abbrechen" onClick={planungAbbrechen}>
                 {t("Abbrechen", "Cancel")}
               </button>
             )}
@@ -1842,26 +1897,45 @@ export function PlanWizard({
       </Dialog>
       {minimiert &&
         createPortal(
-          <div className="plan-wizard-chip-wrap" role="status" aria-live="polite">
+          <span className="kopf-lauf" data-art={chipArt} role="group" aria-label={t("Plan-Assistent", "Plan assistant")}>
             <button
               type="button"
-              className="plan-wizard-chip"
+              className="kopf-knopf"
               data-testid="plan-wizard-chip"
               data-stand={chipStand}
               aria-label={`${chipText} – ${t("Dialog wieder öffnen", "reopen dialog")}`}
-              onClick={() => setMinimiert(false)}
+              title={`${chipText} – ${t("Dialog wieder öffnen", "reopen dialog")}`}
+              onClick={(e) => {
+                setMinimiert(false);
+                if (e.detail > 0) e.currentTarget.blur();
+              }}
             >
               {beschaeftigt ? (
                 <span className="dreht" aria-hidden="true" />
-              ) : chipZeichen ? (
-                <span className="plan-wizard-chip-zeichen" aria-hidden="true">
-                  {chipZeichen}
-                </span>
+              ) : chipStand === "bereit" ? (
+                <Haken />
+              ) : chipStand === "fehler" ? (
+                <span className="kopf-fehler" aria-hidden="true" />
               ) : null}
-              <span className="plan-wizard-chip-text">{chipText}</span>
+              <span role="status">{chipText}</span>
             </button>
-          </div>,
-          document.body,
+            {kannAbbrechen && (
+              <button
+                type="button"
+                className="kopf-knopf"
+                data-testid="plan-wizard-status-abbrechen"
+                aria-label={t("Planung abbrechen", "Cancel planning")}
+                title={t("Planung abbrechen", "Cancel planning")}
+                onClick={(e) => {
+                  planungAbbrechen();
+                  if (e.detail > 0) e.currentTarget.blur();
+                }}
+              >
+                ×
+              </button>
+            )}
+          </span>,
+          statusZiel ?? document.body,
         )}
     </>
   );

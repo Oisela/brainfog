@@ -571,6 +571,8 @@ pub struct Runde {
     pub grenze: Fachgrenze,
     /// Open file ID (`kennung`) in the Explorer, if any (#2769).
     pub offene_datei: Option<String>,
+    /// Open whiteboard ID from the active window context, if any (Karte 3453).
+    pub offenes_brett: Option<String>,
 }
 
 /// The tools of one turn.
@@ -695,6 +697,24 @@ impl TutorKasten {
     pub fn mit_offener_datei(mut self, datei: Option<String>) -> Self {
         self.runde.offene_datei = datei;
         self
+    }
+
+    /// Carries the currently open whiteboard ID from the window context so `zeige_tafel` is
+    /// blocked on open whiteboards (Karte 3453).
+    pub fn mit_offenem_brett(mut self, brett: Option<String>) -> Self {
+        self.runde.offenes_brett = brett;
+        self
+    }
+
+    /// True when the learner is on any open whiteboard (free, lesson, or exercise), unless beside
+    /// a file in Begleit mode.
+    fn auf_offenem_whiteboard(&self) -> bool {
+        if self.runde.begleit.is_some() {
+            return false;
+        }
+        self.runde.offenes_brett.is_some()
+            || !self.runde.angelegt.is_empty()
+            || crate::tafeln::offenes_whiteboard(self.w.vault(), self.jetzt)
     }
 
     fn ergaenze_offene_datei(&self, ziel: &mut lern_core::datei_edit::Ziel) {
@@ -1265,6 +1285,9 @@ impl TutorKasten {
 
     /// Reuse the tafel write and stage command used by the bridge.
     fn zeige_tafel(&self, e: &Value) -> ToolResult {
+        if self.auf_offenem_whiteboard() {
+            return Err(crate::tafeln::TAFEL_AUF_WHITEBOARD.into());
+        }
         let id = e["id"].as_str();
         let titel = e["titel"].as_str();
         let inhalt = e["inhalt"].as_str();

@@ -36,6 +36,7 @@ import {
 import { notizWechsler, Schnellwechsler } from "../notizen/Schnellwechsler";
 import { notizTabs } from "../notizen/tabs";
 import { GedankeLeiste } from "../sprache/GedankeLeiste";
+import { GlobalDiktat } from "../sprache/GlobalDiktat";
 import { PodcastMiniLeiste } from "../podcast/PodcastMiniLeiste";
 import { oeffneLektionEinstieg, oeffneUebungEinstieg } from "../tutor/einstieg";
 import { HansLeiste } from "../tutor/frei/HansLeiste";
@@ -333,6 +334,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
         fallbackFokus={() => hauptRef.current}
       />
       <GedankeLeiste onOeffne={notizNavigation.oeffneNotiz} />
+      <GlobalDiktat />
       {!z.fokus && (
         <PodcastMiniLeiste
           onOeffne={(fach, slug) => {

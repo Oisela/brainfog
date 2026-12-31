@@ -7,9 +7,10 @@ import { SeiteSprache } from "../einstellungen/SeiteSprache";
 import type { AufnahmeApi, SpracheStand } from "./api";
 import { MAX_MS, neueAufnahme, type Aufnahme } from "./aufnahme";
 import { DiktatKnopf, FeldDiktat, istDiktatTaste, schreibtText } from "./DiktatKnopf";
-import { fuegeEin, mitAbstand } from "./einfuegen";
+import { fuegeEin, fuegeInDomFeldEin, mitAbstand } from "./einfuegen";
 import { GEDANKE, neueGedanken } from "./gedanke";
 import { GedankeLeiste, istGedankeTaste } from "./GedankeLeiste";
+import { GlobalDiktat } from "./GlobalDiktat";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -56,9 +57,14 @@ describe("the shortcuts", () => {
   const t = { altKey: true, ctrlKey: false, metaKey: false, repeat: false };
   it("are plain Alt keys, AltGr and held keys do not count", () => {
     expect(istDiktatTaste({ ...t, key: "d" })).toBe(true);
+    expect(istDiktatTaste({ ...t, key: "∂", code: "KeyD" })).toBe(true);
     expect(istGedankeTaste({ ...t, key: "G" })).toBe(true);
-    // AltGr arrives as Ctrl+Alt on Windows.
+    // AltGr arrives as Ctrl+Alt on Windows or AltGraph on Linux.
     expect(istDiktatTaste({ ...t, key: "d", ctrlKey: true })).toBe(false);
+    expect(istDiktatTaste({ ...t, key: "d", altKey: false, getModifierState: (m) => m === "AltGraph" })).toBe(false);
+    expect(istDiktatTaste({ ...t, key: "d", shiftKey: true })).toBe(false);
+    expect(istDiktatTaste({ ...t, key: "d", isComposing: true })).toBe(false);
+    expect(istDiktatTaste({ ...t, key: "d", keyCode: 229 })).toBe(false);
     expect(istGedankeTaste({ ...t, key: "g", repeat: true })).toBe(false);
     expect(istDiktatTaste({ ...t, key: "d", altKey: false })).toBe(false);
   });
@@ -765,3 +771,208 @@ describe("on screen", () => {
     expect(baseKnopf.disabled).toBe(true);
   });
 });
+
+describe("GlobalDiktat (FB3460)", () => {
+  let ziel: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    ziel = document.createElement("div");
+    document.body.appendChild(ziel);
+    root = createRoot(ziel);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    ziel.remove();
+  });
+
+  it("dictates via Alt+D into any focused textarea/input without a FeldDiktat, even inside a stopPropagation container", async () => {
+    const api = attrappe();
+    const a = neueAufnahme(api);
+    let gesehen = "";
+    function FreieFelder() {
+      const [notiz, setNotiz] = useState("Hallo");
+      gesehen = notiz;
+      return (
+        <div onKeyDown={(e) => e.stopPropagation()}>
+          <textarea data-testid="frei-ta" value={notiz} onChange={(e) => setNotiz(e.target.value)} />
+          <GlobalDiktat aufnahme={a} />
+        </div>
+      );
+    }
+    await act(async () => root.render(<FreieFelder />));
+    const ta = ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-ta"]')!;
+    ta.focus();
+    ta.setSelectionRange(5, 5);
+
+    // AltGr (Ctrl+Alt+D) must NOT start dictation.
+    await act(async () => {
+      ta.dispatchEvent(new KeyboardEvent("keydown", { key: "d", altKey: true, ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(api.start).not.toHaveBeenCalled();
+
+    // Alt+D starts dictation even though the parent calls stopPropagation().
+    const startEv = new KeyboardEvent("keydown", { key: "d", altKey: true, bubbles: true, cancelable: true });
+    await act(async () => {
+      ta.dispatchEvent(startEv);
+    });
+    expect(startEv.defaultPrevented).toBe(true);
+    expect(api.start).toHaveBeenCalledOnce();
+    expect(ziel.querySelector('[data-testid="global-diktat-leiste"]')).not.toBeNull();
+
+    // Second Alt+D stops and inserts into the React-controlled textarea.
+    await act(async () => {
+      ta.dispatchEvent(new KeyboardEvent("keydown", { key: "d", altKey: true, bubbles: true, cancelable: true }));
+    });
+    await act(async () => api.sage("Welt"));
+    expect(ta.value).toBe("Hallo Welt");
+    expect(gesehen).toBe("Hallo Welt");
+    expect(ziel.querySelector('[data-testid="global-diktat-leiste"]')).toBeNull();
+  });
+
+  it("dictates via Alt+D into contentEditable, cancels on Esc, and ignores non-editable targets", async () => {
+    const api = attrappe();
+    const a = neueAufnahme(api);
+    await act(async () =>
+      root.render(
+        <div>
+          <input data-testid="check" type="checkbox" />
+          <input data-testid="readonly" readOnly value="fest" />
+          <div data-testid="ce" contentEditable suppressContentEditableWarning>
+            Start
+          </div>
+          <GlobalDiktat aufnahme={a} />
+        </div>,
+      ),
+    );
+
+    // Non-text checkbox, readOnly input, and body must not start dictation.
+    for (const el of [
+      ziel.querySelector<HTMLElement>('[data-testid="check"]')!,
+      ziel.querySelector<HTMLElement>('[data-testid="readonly"]')!,
+      document.body,
+    ]) {
+      el.focus();
+      await act(async () => {
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: "d", altKey: true, bubbles: true, cancelable: true }));
+      });
+    }
+    expect(api.start).not.toHaveBeenCalled();
+
+    // ContentEditable starts with Alt+D and cancels with Escape.
+    const ce = ziel.querySelector<HTMLElement>('[data-testid="ce"]')!;
+    ce.focus();
+    await act(async () => {
+      ce.dispatchEvent(new KeyboardEvent("keydown", { key: "d", altKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(api.start).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      ce.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(api.abbruch).toHaveBeenCalledOnce();
+    expect(a.zustand().phase).toBe("ruhe");
+  });
+
+  it("yields to a dedicated FeldDiktat even when GlobalDiktat mounts first, and Alt+D works when focus is on DiktatKnopf itself", async () => {
+    const api = attrappe();
+    const a = neueAufnahme(api);
+    function Kombi() {
+      const [wert, setWert] = useState("");
+      const ref = useRef<HTMLInputElement>(null);
+      return (
+        <div>
+          <GlobalDiktat aufnahme={a} />
+          <input data-testid="eigen-feld" ref={ref} value={wert} onChange={(e) => setWert(e.target.value)} />
+          <FeldDiktat feld={ref} wert={wert} onWert={setWert} aufnahme={a} />
+        </div>
+      );
+    }
+    await act(async () => root.render(<Kombi />));
+    const knopf = ziel.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!;
+    knopf.focus();
+
+    await act(async () => {
+      knopf.dispatchEvent(new KeyboardEvent("keydown", { key: "d", altKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(api.start).toHaveBeenCalledOnce();
+    // Owned by DiktatKnopf, NOT GlobalDiktat.
+    expect(ziel.querySelector('[data-testid="global-diktat-leiste"]')).toBeNull();
+    expect(knopf.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => {
+      knopf.dispatchEvent(new KeyboardEvent("keydown", { key: "d", altKey: true, bubbles: true, cancelable: true }));
+    });
+    await act(async () => api.sage("Direkt"));
+    expect(ziel.querySelector<HTMLInputElement>('[data-testid="eigen-feld"]')!.value).toBe("Direkt");
+  });
+
+  it("rejects password, checkbox, and file inputs in both GlobalDiktat and fuegeInDomFeldEin", async () => {
+    const api = attrappe();
+    const a = neueAufnahme(api);
+    await act(async () =>
+      root.render(
+        <div>
+          <input data-testid="pw" type="password" defaultValue="geheim" />
+          <input data-testid="cb" type="checkbox" />
+          <input data-testid="datei" type="file" />
+          <GlobalDiktat aufnahme={a} />
+        </div>,
+      ),
+    );
+    const pw = ziel.querySelector<HTMLInputElement>('[data-testid="pw"]')!;
+    const cb = ziel.querySelector<HTMLInputElement>('[data-testid="cb"]')!;
+    const datei = ziel.querySelector<HTMLInputElement>('[data-testid="datei"]')!;
+
+    for (const el of [pw, cb, datei]) {
+      el.focus();
+      await act(async () => {
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: "d", altKey: true, bubbles: true, cancelable: true }));
+      });
+      expect(fuegeInDomFeldEin(el, "Hallo")).toBe(false);
+    }
+    expect(api.start).not.toHaveBeenCalled();
+    expect(pw.value).toBe("geheim");
+  });
+
+  it("stops an active GlobalDiktat via Alt+D even after focus moves into a field with an earlier-mounted FeldDiktat", async () => {
+    const api = attrappe();
+    const a = neueAufnahme(api);
+    function Reihenfolge() {
+      const [eigen, setEigen] = useState("");
+      const [frei, setFrei] = useState("");
+      const ref = useRef<HTMLInputElement>(null);
+      return (
+        <div>
+          <input data-testid="eigen-feld" ref={ref} value={eigen} onChange={(e) => setEigen(e.target.value)} />
+          <FeldDiktat feld={ref} wert={eigen} onWert={setEigen} aufnahme={a} />
+          <textarea data-testid="frei-ta" value={frei} onChange={(e) => setFrei(e.target.value)} />
+          <GlobalDiktat aufnahme={a} />
+        </div>
+      );
+    }
+    await act(async () => root.render(<Reihenfolge />));
+    const ta = ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-ta"]')!;
+    const eigenFeld = ziel.querySelector<HTMLInputElement>('[data-testid="eigen-feld"]')!;
+
+    // Start GlobalDiktat in the free textarea.
+    ta.focus();
+    await act(async () => {
+      ta.dispatchEvent(new KeyboardEvent("keydown", { key: "d", altKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(a.zustand().phase).toBe("hoert");
+
+    // Move focus into the field owned by the earlier-mounted FeldDiktat, then press Alt+D.
+    eigenFeld.focus();
+    await act(async () => {
+      eigenFeld.dispatchEvent(new KeyboardEvent("keydown", { key: "d", altKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(a.zustand().phase).toBe("schreibt");
+    await act(async () => api.sage("Fertig"));
+    expect(ta.value).toBe("Fertig");
+    expect(eigenFeld.value).toBe("");
+    expect(a.zustand().phase).toBe("ruhe");
+  });
+});
+

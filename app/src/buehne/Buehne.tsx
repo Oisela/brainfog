@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { obersterDialog } from "../design/Dialog";
 import { NavigationKontext, useNavigation, type LernZiel, type Navigation } from "../layout/navigation";
-import { aktionFuer, istAltGr, istTutorTaste, istZeigenTaste, verlaufSchritt, type Taste } from "../layout/tastatur";
+import { aktionFuer, istAltGr, istDiktatTaste, istGedankeTaste, istMarkeTaste, istTutorTaste, istZeigenTaste, verlaufSchritt, type Taste } from "../layout/tastatur";
 import { AppletFlaeche } from "../lernen/AppletBuehne";
 import { lies, schreib } from "../einstellungen/speicher";
 import { useZiehBreite } from "../layout/ziehbreite";
@@ -44,10 +44,16 @@ export const RECHTS_MAX = 75;
 /** Whether the one history is open; folded by default, so the content has the full width. */
 export const VERLAUF_KEY = "lern.buehneVerlauf";
 
-/** Shortcuts of the whole app (views, sidebar, tutor) keep working above the stage. */
-function shellKuerzel(e: Taste): boolean {
+/** Shortcuts of the whole app (views, sidebar, tutor, dictation, voice-feedback mark) keep working above the stage. */
+function shellKuerzel(e: Taste & { code?: string; repeat?: boolean; isComposing?: boolean; keyCode?: number }): boolean {
   const a = aktionFuer(e);
-  return (a !== null && a.art !== "fokusEnde") || istTutorTaste(e);
+  return (
+    (a !== null && a.art !== "fokusEnde") ||
+    istTutorTaste(e) ||
+    istDiktatTaste(e) ||
+    istMarkeTaste(e) ||
+    istGedankeTaste(e)
+  );
 }
 
 function istTextfeld(el: EventTarget | null): boolean {

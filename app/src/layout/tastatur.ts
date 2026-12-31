@@ -82,6 +82,40 @@ export function istMarkeTaste(e: Taste & { code?: string }): boolean {
   return !istAltGr(e) && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && istBuchstabeTaste(e, "k", "KeyK");
 }
 
+type SpracheTaste = Pick<Taste, "key" | "altKey" | "ctrlKey" | "metaKey" | "getModifierState"> & {
+  shiftKey?: boolean;
+  repeat?: boolean;
+  code?: string;
+  isComposing?: boolean;
+  keyCode?: number;
+};
+
+/** Alt+D starts or ends dictation in the active text field (FB3460: AltGr-, IME- and Option-key-safe). */
+export function istDiktatTaste(e: SpracheTaste): boolean {
+  if (e.isComposing || e.keyCode === 229 || e.repeat) return false;
+  return (
+    !istAltGr(e) &&
+    e.altKey &&
+    !e.shiftKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    istBuchstabeTaste({ ...e, shiftKey: !!e.shiftKey }, "d", "KeyD")
+  );
+}
+
+/** Alt+G collects a spoken thought from anywhere in the app. */
+export function istGedankeTaste(e: SpracheTaste): boolean {
+  if (e.isComposing || e.keyCode === 229 || e.repeat) return false;
+  return (
+    !istAltGr(e) &&
+    e.altKey &&
+    !e.shiftKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    istBuchstabeTaste({ ...e, shiftKey: !!e.shiftKey }, "g", "KeyG")
+  );
+}
+
 /** Alt+C opens a margin comment on the selected text (#2437; AltGr-safe, #2466). */
 export function istKommentarTaste(
   e: Taste & { code?: string; isComposing?: boolean; defaultPrevented?: boolean },

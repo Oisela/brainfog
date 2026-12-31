@@ -268,16 +268,34 @@ pub fn baum_von(v: &Vault, vault: Id) -> lern_core::Result<Baum> {
             verschieben.push(o.to_string());
         }
     }
+    let dateien = dateien::dateien(v, vault)?;
     let mut quellen_rang = std::collections::BTreeMap::new();
     for c in &cortex {
         if let Some(fach) = lern_core::bretter::protokoll::fach_des_cortex(v, c)? {
             if let Ok(rang) = lern_core::quellenrang::lesen(v, &fach.to_string()) {
                 quellen_rang.insert(c.clone(), rang);
+                continue;
             }
         }
+        // Cortex without a matching `Fach` (FB3468): read `hauptskriptum` from its Cortex entry
+        // so every PDF inside an active Cortex can still be pinned as Prio 1 in the Explorer.
+        let haupt = lern_core::cortex::lesen(v, vault, c)?
+            .and_then(|eintrag| eintrag.angaben.hauptskriptum)
+            .and_then(|id| dateien.iter().find(|d| d.kennung == id))
+            .map(|d| d.pfad.clone());
+        let quellen = haupt.clone().into_iter().collect();
+        quellen_rang.insert(
+            c.clone(),
+            lern_core::quellenrang::QuellenRang {
+                fach: String::new(),
+                hauptskriptum: haupt,
+                hat_leseplan: false,
+                quellen,
+            },
+        );
     }
     Ok(Baum {
-        dateien: dateien::dateien(v, vault)?,
+        dateien,
         ordner,
         cortex,
         verschieben,
@@ -1332,6 +1350,120 @@ mod tests {
     }
 
     #[test]
+    fn baum_includes_cortex_hauptskriptum_without_matching_fach_and_updates_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gedaechtnis = tmp.path().join("vault");
+        let v = Vault::init(&gedaechtnis).unwrap();
+        v.set_device("pc").unwrap();
+        let ordner = tmp.path().join("uni");
+        std::fs::create_dir_all(ordner.join("09-Theoretische Physik III/Vorlesungsskript"))
+            .unwrap();
+        std::fs::write(
+            ordner.join("09-Theoretische Physik III/Vorlesungsskript/TIII__Quantenmechanik.pdf"),
+            b"%PDF",
+        )
+        .unwrap();
+        std::fs::write(
+            ordner.join("09-Theoretische Physik III/Backup.original.pdf"),
+            b"%PDF",
+        )
+        .unwrap();
+        std::fs::create_dir_all(ordner.join("00_Inbox")).unwrap();
+        std::fs::write(ordner.join("00_Inbox/Lose.pdf"), b"%PDF").unwrap();
+        let vault = dateien::einrichten(&v, &ordner).unwrap().id;
+        dateien::schalter_setzen(
+            &v,
+            vault,
+            "09-Theoretische Physik III",
+            Schalter::Cortex,
+            true,
+        )
+        .unwrap();
+        dateien::einlesen(&v, vault).unwrap();
+
+        let start = baum_von(&v, vault).unwrap();
+        let rang = start
+            .quellen_rang
+            .get("09-Theoretische Physik III")
+            .expect("active Cortex without Fach must still appear in quellen_rang");
+        assert_eq!(rang.fach, "");
+        assert_eq!(rang.hauptskriptum, None);
+        assert!(rang.quellen.is_empty());
+
+        let skript = start
+            .dateien
+            .iter()
+            .find(|d| d.pfad.ends_with("TIII__Quantenmechanik.pdf"))
+            .unwrap();
+        let gesetzt = cortex_hauptskriptum_setzen_von(
+            &v,
+            vault,
+            "09-Theoretische Physik III",
+            Some(skript.kennung),
+        )
+        .unwrap();
+        assert_eq!(
+            gesetzt.hauptskriptum.as_deref(),
+            Some("09-Theoretische Physik III/Vorlesungsskript/TIII__Quantenmechanik.pdf")
+        );
+        assert_eq!(
+            gesetzt.quellen,
+            ["09-Theoretische Physik III/Vorlesungsskript/TIII__Quantenmechanik.pdf"]
+        );
+
+        let nachher = baum_von(&v, vault).unwrap();
+        let rang_nach = nachher
+            .quellen_rang
+            .get("09-Theoretische Physik III")
+            .unwrap();
+        assert_eq!(rang_nach.hauptskriptum, gesetzt.hauptskriptum);
+        assert_eq!(rang_nach.quellen, gesetzt.quellen);
+
+        let backup = start
+            .dateien
+            .iter()
+            .find(|d| d.pfad.ends_with("Backup.original.pdf"))
+            .unwrap();
+        assert!(cortex_hauptskriptum_setzen_von(
+            &v,
+            vault,
+            "09-Theoretische Physik III",
+            Some(backup.kennung)
+        )
+        .is_err());
+
+        // Subfolder paths (inheriting the Cortex switch) and path traversal must be rejected.
+        assert!(cortex_hauptskriptum_setzen_von(
+            &v,
+            vault,
+            "09-Theoretische Physik III/Vorlesungsskript",
+            Some(skript.kennung)
+        )
+        .is_err());
+        assert!(cortex_hauptskriptum_setzen_von(&v, vault, "..", Some(skript.kennung)).is_err());
+        assert!(cortex_hauptskriptum_setzen_von(&v, vault, "", Some(skript.kennung)).is_err());
+
+        // PDFs outside this Cortex folder (e.g. `00_Inbox/`) must be rejected.
+        let lose = start
+            .dateien
+            .iter()
+            .find(|d| d.pfad == "00_Inbox/Lose.pdf")
+            .unwrap();
+        assert!(cortex_hauptskriptum_setzen_von(
+            &v,
+            vault,
+            "09-Theoretische Physik III",
+            Some(lose.kennung)
+        )
+        .is_err());
+
+        let geleert =
+            cortex_hauptskriptum_setzen_von(&v, vault, "09-Theoretische Physik III", None).unwrap();
+        assert_eq!(geleert.hauptskriptum, None);
+        assert!(geleert.quellen.is_empty());
+    }
+
+    #[test]
     fn cortex_auffrischen_discovers_new_file_on_disk_and_keeps_manual_settings() {
         let tmp = tempfile::tempdir().unwrap();
         let gedaechtnis = tmp.path().join("vault");
@@ -1604,6 +1736,88 @@ pub async fn cortex_einrichten(
     let res = with_vault(&state, |v| {
         lern_core::cortex::einrichten(v, vault, &ordner, angaben)
     })?;
+    if let Ok(v) = aktueller_vault(&state) {
+        crate::index_pfad_aktualisieren(
+            &state,
+            v,
+            std::path::PathBuf::from(lern_core::cortex::ORDNER),
+        );
+    }
+    Ok(res)
+}
+
+/// Sets or clears `hauptskriptum` on an active Cortex without requiring a matching `Fach` (FB3468).
+pub fn cortex_hauptskriptum_setzen_von(
+    v: &Vault,
+    vault: Id,
+    ordner: &str,
+    datei: Option<Id>,
+) -> lern_core::Result<lern_core::quellenrang::QuellenRang> {
+    if ordner.is_empty()
+        || ordner.contains('/')
+        || ordner.contains('\\')
+        || ordner == "."
+        || ordner == ".."
+        || !dateien::schalter(v, vault, ordner)?.cortex
+    {
+        return Err(lern_core::Error::Rejected(format!(
+            "Kein aktiver Cortex für `{ordner}`."
+        )));
+    }
+    let pfad = match datei {
+        Some(id) => {
+            let liste = dateien::dateien(v, vault)?;
+            let gefunden = liste
+                .into_iter()
+                .find(|d| d.kennung == id)
+                .ok_or_else(|| lern_core::Error::Rejected("Diese Datei gibt es nicht.".into()))?;
+            if !gefunden
+                .pfad
+                .strip_prefix(ordner)
+                .is_some_and(|rest| rest.starts_with('/'))
+            {
+                return Err(lern_core::Error::Rejected(
+                    "Das Hauptskriptum muss innerhalb dieses Cortex-Ordners liegen.".into(),
+                ));
+            }
+            let klein = gefunden.pfad.to_lowercase();
+            if !gefunden.da || !klein.ends_with(".pdf") || klein.ends_with(".original.pdf") {
+                return Err(lern_core::Error::Rejected(
+                    "Als Hauptskriptum sind nur vorhandene PDF-Dateien möglich.".into(),
+                ));
+            }
+            Some(gefunden.pfad)
+        }
+        None => None,
+    };
+    let mut angaben = lern_core::cortex::lesen(v, vault, ordner)?
+        .map(|c| c.angaben)
+        .unwrap_or_default();
+    angaben.hauptskriptum = datei;
+    if let Some(id) = datei {
+        angaben.zweitskript.retain(|x| *x != id);
+    }
+    lern_core::cortex::einrichten(v, vault, ordner, angaben)?;
+    Ok(lern_core::quellenrang::QuellenRang {
+        fach: String::new(),
+        hauptskriptum: pfad.clone(),
+        hat_leseplan: false,
+        quellen: pfad.into_iter().collect(),
+    })
+}
+
+/// Sets or clears `hauptskriptum` on an active Cortex without a matching `Fach` (FB3468).
+#[tauri::command]
+pub async fn cortex_hauptskriptum_setzen(
+    state: State<'_, AppState>,
+    vault: Id,
+    ordner: String,
+    datei: Option<Id>,
+) -> Result<lern_core::quellenrang::QuellenRang, String> {
+    let res = with_vault_blocking(&state, move |v| {
+        cortex_hauptskriptum_setzen_von(v, vault, &ordner, datei).map_err(core_err)
+    })
+    .await?;
     if let Ok(v) = aktueller_vault(&state) {
         crate::index_pfad_aktualisieren(
             &state,

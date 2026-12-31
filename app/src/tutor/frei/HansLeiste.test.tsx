@@ -167,6 +167,14 @@ describe("short status line", () => {
     expect(kurzeZeile("Bereit, über Claude-Abo · Opus.")).toBe("Bereit, über Claude-Abo · Opus.");
     expect(kurzeZeile("(nur Klammer)")).toBe("(nur Klammer)");
   });
+
+  it("keeps the full error message when earlier brackets precede a trailing bracketed hint (FB3449)", () => {
+    const fehler =
+      "Gewählte Verbindung (Claude-Abo 2) nicht verfügbar: Ihr Limit war vor Kurzem erreicht, sie wird noch übersprungen. Ausweichen auf ChatGPT-Abo 3 ebenfalls fehlgeschlagen: Bitte unter Einstellungen › Verbindungen neu mit ChatGPT anmelden. Kostenpflichtiger API-Fallback ist durch den Kostenschutz gesperrt (Einstellungen › Verbindungen & MCP).";
+    expect(kurzeZeile(fehler)).toBe(
+      "Gewählte Verbindung (Claude-Abo 2) nicht verfügbar: Ihr Limit war vor Kurzem erreicht, sie wird noch übersprungen. Ausweichen auf ChatGPT-Abo 3 ebenfalls fehlgeschlagen: Bitte unter Einstellungen › Verbindungen neu mit ChatGPT anmelden. Kostenpflichtiger API-Fallback ist durch den Kostenschutz gesperrt.",
+    );
+  });
 });
 
 describe("sign of the tutor window (0.7, G3, test point 39)", () => {
@@ -3787,5 +3795,55 @@ describe("Hans' bar", () => {
         await act(async () => setzeAppSprache("de"));
       }
     });
+
+    it("unfolds a collapsed tutor column and renders the full error as an alert when a turn fails (FB3449)", async () => {
+      const fehler =
+        "Gewählte Verbindung (Claude-Abo 2) nicht verfügbar: Ihr Limit war vor Kurzem erreicht, sie wird noch übersprungen. Ausweichen auf ChatGPT-Abo 3 ebenfalls fehlgeschlagen: Bitte unter Einstellungen › Verbindungen neu mit ChatGPT anmelden. Kostenpflichtiger API-Fallback ist durch den Kostenschutz gesperrt (Einstellungen › Verbindungen & MCP).";
+      localStorage.setItem("lern.dateienTutorZu.tutor", "1");
+      zustand = { ...LEER, stand: STAND, zeile: null, hinweis: false };
+      await zeige(null, "tutor");
+      expect(box.querySelector(".hans-unten")!.classList.contains("hans-spalte-zu")).toBe(true);
+
+      zustand = { ...LEER, stand: STAND, zeile: fehler, hinweis: false };
+      await zeige(null, "tutor");
+
+      expect(box.querySelector(".hans-unten")!.classList.contains("hans-spalte-zu")).toBe(false);
+      const statusEl = box.querySelector<HTMLElement>(".hans-status-text");
+      expect(statusEl).not.toBeNull();
+      expect(statusEl!.getAttribute("role")).toBe("alert");
+      expect(statusEl!.classList.contains("fehler")).toBe(true);
+      expect(statusEl!.textContent).toContain("Gewählte Verbindung (Claude-Abo 2) nicht verfügbar");
+      expect(statusEl!.textContent).toContain("Kostenschutz gesperrt");
+    });
+  });
+
+  it("moves tutor to the bottom even when the Tafel is open, hides the Tafel, and re-docks if Tafel opens again (FB3452)", async () => {
+    hansKachelBus.zuruecksetzen();
+    localStorage.removeItem("lern.tutorSeite.tutor");
+    try {
+      await zeige(null, "tutor");
+      const unten = () => box.querySelector<HTMLElement>(".hans-unten")!;
+      expect(unten().classList.contains("hans-seite")).toBe(true);
+
+      await act(async () => hansKachelBus.oeffne(0, { kontext: "tutor" }));
+      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).not.toBeNull();
+
+      const nachUnten = box.querySelector<HTMLButtonElement>('button[aria-label="Tutor in die Mitte"]')!;
+      expect(nachUnten).not.toBeNull();
+      await act(async () => nachUnten.click());
+
+      expect(unten().classList.contains("hans-seite")).toBe(false);
+      expect(localStorage.getItem("lern.tutorSeite.tutor")).toBe("unten");
+      expect(hansKachelBus.standFuer("tutor").offen).toBe(false);
+      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).toBeNull();
+
+      // Opening the Tafel again later re-docks the tutor to the side.
+      await act(async () => hansKachelBus.oeffne(0, { kontext: "tutor" }));
+      expect(unten().classList.contains("hans-seite")).toBe(true);
+      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).not.toBeNull();
+    } finally {
+      hansKachelBus.zuruecksetzen();
+      localStorage.removeItem("lern.tutorSeite.tutor");
+    }
   });
 });

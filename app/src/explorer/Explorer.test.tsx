@@ -189,6 +189,12 @@ function api(texte: Record<string, string> = {}) {
       }
       return stand;
     }),
+    cortexHauptskriptumSetzen: vi.fn(async (_v: string, ordner: string, datei: string | null) => {
+      const pfad = datei ? (baum.dateien.find((d) => d.kennung === datei)?.pfad ?? null) : null;
+      const stand = { fach: "", hauptskriptum: pfad, hat_leseplan: false, quellen: pfad ? [pfad] : [] };
+      baum.quellen_rang = { ...(baum.quellen_rang ?? {}), [ordner]: stand };
+      return stand;
+    }),
     hineinlegen: vi.fn(async (_v: string, quelle: string, ordner: string) => {
       const pfad = `${ordner ? `${ordner}/` : ""}${quelle.slice(quelle.lastIndexOf("/") + 1)}`;
       baum.dateien = [...baum.dateien, datei(pfad)];
@@ -1301,6 +1307,68 @@ describe("Explorer", () => {
     )!;
     await klick(loeschKnopf);
     expect(a.quellenRangSetzen).toHaveBeenLastCalledWith("fach-b", [], null);
+  });
+
+  it("allows setting and clearing Hauptskriptum for PDFs in a Cortex without matching Fach and in subfolders (FB3468)", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.ordner = ["09-Theoretische Physik III", "09-Theoretische Physik III/Vorlesungsskript", "10-Theoretische Physik IV"];
+    b.cortex = ["09-Theoretische Physik III", "10-Theoretische Physik IV"];
+    b.dateien = [
+      { ...datei("09-Theoretische Physik III/Vorlesungsskript/TIII__Quantenmechanik.pdf"), art: "skript", cortex: "09-Theoretische Physik III" },
+      { ...datei("10-Theoretische Physik IV/Skriptum Dellago (Version 2026-03-16).pdf"), art: "skript", cortex: "10-Theoretische Physik IV" },
+    ];
+    b.quellen_rang = {
+      "09-Theoretische Physik III": { fach: "", hauptskriptum: null, hat_leseplan: false, quellen: [] },
+    };
+    a.baum.mockResolvedValue(b);
+
+    await render(a);
+    await klick(knopf("09-Theoretische Physik III"));
+    await klick(knopf("Vorlesungsskript"));
+    const m1 = await rechtsklick("TIII__Quantenmechanik.pdf");
+    const hauptKnopf = [...m1.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((x) =>
+      x.textContent?.includes("Als Hauptskriptum (Prio 1)"),
+    )!;
+    expect(hauptKnopf).toBeTruthy();
+    await klick(hauptKnopf);
+    expect(a.cortexHauptskriptumSetzen).toHaveBeenCalledWith(
+      "a",
+      "09-Theoretische Physik III",
+      "id-09-Theoretische Physik III/Vorlesungsskript/TIII__Quantenmechanik.pdf",
+    );
+    expect(a.quellenRangSetzen).not.toHaveBeenCalled();
+    expect(knopf("TIII__Quantenmechanik.pdf").closest(".baum-zeile")?.querySelector(".explorer-prio-badge")?.textContent).toBe("Prio 1 · Haupt");
+
+    // Re-opening context menu clearly marks it as ✓ Hauptskriptum (Prio 1) and offers clearing it.
+    const m2 = await rechtsklick("TIII__Quantenmechanik.pdf");
+    const aktivKnopf = [...m2.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) =>
+      x.textContent?.includes("Hauptskriptum (Prio 1)"),
+    )!;
+    expect(aktivKnopf).toBeTruthy();
+    expect(aktivKnopf.getAttribute("aria-checked")).toBe("true");
+    expect(aktivKnopf.disabled).toBe(true);
+    expect(aktivKnopf.textContent).toContain("✓");
+    const loeschKnopf = [...m2.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((x) =>
+      x.textContent?.includes("Hauptskriptum entfernen"),
+    )!;
+    await klick(loeschKnopf);
+    expect(a.cortexHauptskriptumSetzen).toHaveBeenLastCalledWith("a", "09-Theoretische Physik III", null);
+    expect(knopf("TIII__Quantenmechanik.pdf").closest(".baum-zeile")?.querySelector(".explorer-prio-badge")).toBeNull();
+
+    // Even when `quellen_rang` has no entry for an active Cortex at all, fallback still offers Prio 1.
+    await klick(knopf("10-Theoretische Physik IV"));
+    const m3 = await rechtsklick("Skriptum Dellago (Version 2026-03-16).pdf");
+    const t4Knopf = [...m3.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((x) =>
+      x.textContent?.includes("Als Hauptskriptum (Prio 1)"),
+    )!;
+    expect(t4Knopf).toBeTruthy();
+    await klick(t4Knopf);
+    expect(a.cortexHauptskriptumSetzen).toHaveBeenLastCalledWith(
+      "a",
+      "10-Theoretische Physik IV",
+      "id-10-Theoretische Physik IV/Skriptum Dellago (Version 2026-03-16).pdf",
+    );
   });
 
   it("rolls back quellen_rang when saving fails and keeps a newer change intact (FB3102)", async () => {

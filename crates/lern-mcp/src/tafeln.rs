@@ -3,9 +3,11 @@
 //! in `lern_core::tafeln`; this guards the write like every other write tool (release, lock,
 //! trail) and shapes JSON.
 
+use chrono::{DateTime, FixedOffset};
 use lern_core::bruecke::{self, SpurNeu};
 use lern_core::buehne;
 use lern_core::tafeln::{self, Aenderung, Quelle};
+use lern_core::Vault;
 use serde_json::{json, Value};
 
 use crate::schreiben::Wunsch;
@@ -16,6 +18,21 @@ fn fehler(e: lern_core::Error) -> String {
 }
 
 const FALSCH: &str = "Fehler: Entweder nur `id` (eine vorhandene Tafel wieder zeigen), oder `id` mit `html`, `anhaengen`, `ersetze` oder `vorlage` und `daten` (die Tafel fortschreiben, `titel` optional), oder `titel` mit `html` (neue freie Seite), oder `titel` mit `vorlage` und `daten` (neu aus einer Vorlage).";
+
+/// Returned when `zeige_tafel` is called while a whiteboard is open (Karte 3453).
+pub(crate) const TAFEL_AUF_WHITEBOARD: &str = "Fehler: Du bist auf einem offenen Whiteboard — nutze `zeige_tafel` hier nicht, sondern lege Inhalte direkt als Whiteboard-Kachel (`brett_block` oder `brett_lege`) aufs Brett.";
+
+/// True when the fresh app stage state shows any open whiteboard (free, lesson, or exercise).
+pub(crate) fn offenes_whiteboard(vault: &Vault, jetzt: DateTime<FixedOffset>) -> bool {
+    let Some(z) = buehne::zustand_frisch(vault, jetzt) else {
+        return false;
+    };
+    matches!(z.buehne, Some(buehne::Befehl::Brett { .. }))
+        || z.brett.is_some()
+        || z.links.as_ref().is_some_and(|l| {
+            matches!(l.buehne, Some(buehne::Befehl::Brett { .. })) || l.brett.is_some()
+        })
+}
 
 /// What `zeige_tafel` is asked to do, as the client sent it.
 #[derive(Debug, Default)]

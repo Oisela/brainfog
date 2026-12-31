@@ -198,8 +198,16 @@ export function schildVon(z: FreiZustand, c: ChatStand): keyof typeof SCHILD | n
 
 /** The line without a raw system text in brackets at its end; the tooltip keeps all of it. */
 export function kurzeZeile(t: string): string {
-  const i = t.indexOf(" (");
-  return i > 0 && /\)\.?$/.test(t) ? t.slice(0, i) + (t.endsWith(".") ? "." : "") : t;
+  if (!/\)\.?$/.test(t)) return t;
+  const ende = t.endsWith(".") ? t.length - 1 : t.length;
+  let tiefe = 0;
+  for (let i = ende - 1; i >= 0; i--) {
+    if (t[i] === ")") tiefe++;
+    else if (t[i] === "(" && --tiefe === 0) {
+      return i > 1 && t[i - 1] === " " ? t.slice(0, i - 1) + (t.endsWith(".") ? "." : "") : t;
+    }
+  }
+  return t;
 }
 
 /** Marks a line cut off at two lines (test Z1b: it ended mid-sentence without a sign); scrolled to its end, the mark goes. */
@@ -767,6 +775,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   }, [voll, zeigeKarte]);
 
   const zeile = hinweis ?? statusZeile(z, c.satz, sprache);
+  const fehlerZeile = !hinweis && !z.hinweis && z.zeile ? z.zeile : null;
+  useEffect(() => {
+    if (fehlerZeile && ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
+  }, [fehlerZeile]);
   const schild = schildVon(z, c);
   const zeigeStatusText =
     !pruefungGesperrt && ((!imVerlauf && !(zeigeKarte && schild === "denkt")) || !hatKarte || !!hinweis || !!z.zeile || !bereit);
@@ -1758,7 +1770,13 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           <div className="hans-status">
             {/* Unfolded, what he says stands in the talk above (and thinking is shown once in `.hans-karte-kopf`, #2006); only a notice stays here. */}
             {zeigeStatusText && (
-              <span className="hans-status-text" role="status" title={zeile} ref={statusTextRef} onScroll={(e) => mehrDa(e.currentTarget)}>
+              <span
+                className={`hans-status-text${fehlerZeile ? " fehler" : ""}`}
+                role={fehlerZeile ? "alert" : "status"}
+                title={zeile}
+                ref={statusTextRef}
+                onScroll={(e) => mehrDa(e.currentTarget)}
+              >
                 <Zeile text={kurzeZeile(zeile)} />
               </span>
             )}
@@ -2158,6 +2176,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   `Move tutor ${WOHIN_EN[naechste]} (remembered ${ueberall ? "for all pages" : "for this page"})`,
                 )}
                 onClick={() => {
+                  // An open Tafel docks the bar to the side, so moving below hides it first (FB3452).
+                  if (naechste === "unten" && kachelStand.offen) {
+                    hansKachelBus.schliesse(ansicht);
+                  }
                   schreib(platzKey, naechste === "unten" ? "unten" : "seite");
                   window.dispatchEvent(new Event("brainfog:tutor-platz"));
                   neuLesen((n) => n + 1);

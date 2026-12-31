@@ -3177,6 +3177,7 @@ pub fn run() {
             dateien::cortex_lage,
             dateien::cortex_durchsehen,
             dateien::cortex_einrichten,
+            dateien::cortex_hauptskriptum_setzen,
             dateien::cortex_entfernen,
             dateien::cortex_auffrischen,
             dateien::cortex_lernregeln,

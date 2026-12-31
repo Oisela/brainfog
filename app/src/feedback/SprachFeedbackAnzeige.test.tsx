@@ -56,7 +56,7 @@ describe("SprachFeedbackAnzeige (#2251)", () => {
     expect(knopf?.textContent).toContain("Marke (1)");
   });
 
-  it("triggers marke() via Alt+K while recording, ignores inputs/textareas/non-recording and Alt+Shift+M (#2466)", async () => {
+  it("triggers marke() via Alt+K everywhere while recording (incl. inputs, textareas, contenteditable and stopPropagation containers), while rejecting AltGr, IME and non-recording (#2466, FB3460)", async () => {
     const sf = erstelleSf();
     const markeSpy = vi.spyOn(sf, "marke");
     await act(async () => root.render(<SprachFeedbackAnzeige sf={sf} />));
@@ -77,30 +77,38 @@ describe("SprachFeedbackAnzeige (#2251)", () => {
     expect(markeSpy).toHaveBeenCalledTimes(1);
     expect(ev.defaultPrevented).toBe(true);
 
-    // Must NOT trigger inside <input>, <textarea>, or contenteditable.
+    // Must ALSO trigger inside <input>, <textarea>, contenteditable, and inside a container calling stopPropagation().
+    const sperre = document.createElement("div");
+    sperre.addEventListener("keydown", (e) => e.stopPropagation());
     const input = document.createElement("input");
     const textarea = document.createElement("textarea");
     const editable = document.createElement("div");
     editable.contentEditable = "true";
-    box.append(input, textarea, editable);
+    sperre.append(input, textarea, editable);
+    box.append(sperre);
 
     for (const el of [input, textarea, editable]) {
       const feldEv = new KeyboardEvent("keydown", { key: "k", altKey: true, bubbles: true, cancelable: true });
       await act(async () => {
         el.dispatchEvent(feldEv);
       });
-      expect(feldEv.defaultPrevented).toBe(false);
+      expect(feldEv.defaultPrevented).toBe(true);
     }
-    expect(markeSpy).toHaveBeenCalledTimes(1);
+    expect(markeSpy).toHaveBeenCalledTimes(4);
 
-    // Alt+Shift+M (Windows layout switch), Alt+M, Ctrl+Shift+M, and Windows AltGr (Ctrl+Alt+K) must NOT trigger marke().
+    // Alt+Shift+M (Windows layout switch), Alt+M, Ctrl+Shift+M, Windows AltGr (Ctrl+Alt+K),
+    // Linux AltGraph, and IME composition must NOT trigger marke().
+    const altGraphEv = new KeyboardEvent("keydown", { key: "k", altKey: false, bubbles: true, cancelable: true });
+    Object.defineProperty(altGraphEv, "getModifierState", { value: (m: string) => m === "AltGraph" });
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "M", altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "m", altKey: true, bubbles: true, cancelable: true }));
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+      window.dispatchEvent(altGraphEv);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", altKey: true, isComposing: true, bubbles: true, cancelable: true }));
     });
-    expect(markeSpy).toHaveBeenCalledTimes(1);
+    expect(markeSpy).toHaveBeenCalledTimes(4);
   });
 
   it("hides the floating corner banner for all phases when the header status bar is mounted (#3046)", async () => {
