@@ -1200,7 +1200,7 @@ pub(crate) async fn frage_runde_mit_bildern(
         &kontext,
         zweck,
         &frage,
-        getippt(&frage, getippt),
+        kontext::getippt(&frage, getippt),
         Local::now().fixed_offset(),
     );
     let index_extern_aktuell = state
