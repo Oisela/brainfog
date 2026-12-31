@@ -42,6 +42,7 @@
   pointer-events: none;
 }
 .wb-kopf:has(.wb-kopf-menue),
+.wb-kopf:has(.plan-menue),
 .wb-kopf:has(.hilfe-text:not([hidden])) {
   z-index: var(--z-schwebend);
 }

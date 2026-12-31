@@ -47,11 +47,14 @@ export function PunkteUebersicht({
   titel,
   cortex,
   brett,
+  imKopf = false,
 }: {
   stand: PlanStand;
   titel?: string | null;
   cortex?: string | null;
   brett?: string | null;
+  /** Compact inline mode inside `.wb-kopf`: omits duplicate title/Cortex and skips `--plan-h` offset (Karte 3505). */
+  imKopf?: boolean;
 }) {
   const leiste = useRef<HTMLDivElement>(null);
   const schrittBox = useRef<HTMLDivElement>(null);
@@ -110,8 +113,9 @@ export function PunkteUebersicht({
       .finally(() => void plan.lies(brett));
   };
 
-  // If the bar wraps on a narrow window (800 × 600), push `.tutor-whiteboard` down by its real height.
+  // If the standalone bar wraps on a narrow window (800 × 600), push `.tutor-whiteboard` down by its real height.
   useLayoutEffect(() => {
+    if (imKopf) return;
     const el = leiste.current;
     const seite = el?.parentElement;
     if (!el || !seite) return;
@@ -125,7 +129,7 @@ export function PunkteUebersicht({
       beobachter?.disconnect();
       seite.style.removeProperty("--plan-h");
     };
-  }, []);
+  }, [imKopf]);
 
   const name = titel?.trim() || (stand.ablauf === "uebung" ? "Übung" : "Lektion");
   const theoriePunkte = stand.theorie ?? [];
@@ -157,11 +161,20 @@ export function PunkteUebersicht({
           )
         : null;
   return (
-    <div className="plan-uebersicht" ref={leiste} role="group" aria-label={wo(stand)} title={wo(stand)} data-testid="plan-uebersicht">
-      <span className="plan-ort" title={cortex ? `${name} · ${cortex}` : name}>
-        <span className="plan-titel">{name}</span>
-        {cortex && <span className="plan-cortex">{cortex}</span>}
-      </span>
+    <div
+      className={imKopf ? "plan-uebersicht im-kopf" : "plan-uebersicht"}
+      ref={leiste}
+      role="group"
+      aria-label={wo(stand)}
+      title={wo(stand)}
+      data-testid="plan-uebersicht"
+    >
+      {!imKopf && (
+        <span className="plan-ort" title={cortex ? `${name} · ${cortex}` : name}>
+          <span className="plan-titel">{name}</span>
+          {cortex && <span className="plan-cortex">{cortex}</span>}
+        </span>
+      )}
       <div className="plan-schritte" ref={schrittBox}>
         {stand.schritte.length === 0 && theorieInLeiste}
         {stand.schritte.map((p, j) => {

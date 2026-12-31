@@ -162,7 +162,6 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   const zeigeStartKarte = !neues && !brett && !whiteboardManuellOffen && !pdf.offen;
   return (
     <section className={`tutor-whiteboard pdf-${pdf.rand}${pdf.offen ? " pdf-offen" : ""}${uebersicht ? " mit-plan" : ""}`} aria-label="Whiteboard">
-      {uebersicht && <PunkteUebersicht stand={uebersicht} titel={brett?.titel} cortex={cortex} brett={brett?.brett ?? null} />}
       {neues ? <BrettAbspielen stand={neues.stand} /> : brett ? <BrettFenster key={brett.brett} id={brett.brett} api={api} /> : <BrettFlaeche stand={LEER} />}
       {zeigeStartKarte && (
         <TutorStartKarte
@@ -176,6 +175,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
         api={api}
         uebersichtOeffnen={uebersichtOeffnen}
         onUebersichtOeffnenVerbraucht={verbraucheUebersichtOeffnen}
+        plan={uebersicht ? <PunkteUebersicht stand={uebersicht} titel={brett?.titel} cortex={cortex} brett={brett?.brett ?? null} imKopf /> : null}
         mitte={
       <div className="wb-werkzeuge" role="toolbar" aria-label={t("Werkzeuge", "Tools")} aria-orientation="horizontal">
         {WERKZEUGE.map(({ w, name, nameEn, symbol, tipp, tippEn }) => {

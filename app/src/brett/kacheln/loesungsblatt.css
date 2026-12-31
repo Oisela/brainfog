@@ -30,13 +30,8 @@
 .lb-druck .lb-punkt {
   display: none;
 }
-/* Style switcher and „Als PDF speichern“ above the top right edge, never rendered in the PDF itself
-   and never covering the sheet title or first line. */
-.brett-loesungsblatt > .lb-pdf {
-  position: absolute;
-  top: var(--s2);
-  right: var(--s2);
-}
+/* Consolidated tile menu (Dichte/Stil, Handschrift-Blatt, conditional Handballenschutz, PDF)
+   above the top right edge, never rendered in the PDF itself and never covering the sheet title. */
 .lb-kopf {
   position: absolute;
   bottom: 100%;
@@ -44,12 +39,17 @@
   right: 0;
   max-width: 100%;
   box-sizing: border-box;
+  padding-top: var(--s-fein);
+  padding-inline: var(--s1);
   padding-bottom: var(--s1);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--s2);
+  gap: var(--s1);
 }
 .lb-stilwahl {
   flex-wrap: wrap;

@@ -707,7 +707,13 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       onPointerCancel={schuetzeVorHandballen}
       onPointerLeave={beimBlattVerlassen}
     >
-      <div className="lb-kopf" onPointerDown={(e) => e.stopPropagation()}>
+      <div
+        className="lb-kopf"
+        role="toolbar"
+        aria-label={uebersetze(sprache, "Kachel-Menü", "Tile menu")}
+        data-testid="lb-kachel-menue"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
         <div className="auswahl lb-stilwahl" role="group" aria-label={uebersetze(sprache, "Stil des Lösungsblatts", "Solution sheet style")}>
           {LOESUNG_STILE.map((opt) => (
             <button
@@ -721,15 +727,17 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          className="lb-nur-stift"
-          aria-pressed={handballen.nurStift}
-          title={nurStiftTooltip(handballen, sprache)}
-          onClick={() => setzeNurStift(!handballen.nurStift)}
-        >
-          {uebersetze(sprache, "Handballenschutz", "Palm rejection")}
-        </button>
+        {schreibOffen && (
+          <button
+            type="button"
+            className="lb-nur-stift"
+            aria-pressed={handballen.nurStift}
+            title={nurStiftTooltip(handballen, sprache)}
+            onClick={() => setzeNurStift(!handballen.nurStift)}
+          >
+            {uebersetze(sprache, "Handballenschutz", "Palm rejection")}
+          </button>
+        )}
         <button
           type="button"
           className="lb-schreibblatt-knopf"

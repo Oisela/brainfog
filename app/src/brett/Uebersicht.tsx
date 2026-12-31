@@ -537,11 +537,14 @@ function UebersichtDialog({
 export function WhiteboardKopf({
   api = tauriBrettApi,
   mitte,
+  plan,
   uebersichtOeffnen = false,
   onUebersichtOeffnenVerbraucht,
 }: {
   api?: BrettApi;
   mitte?: ReactNode;
+  /** Compact lesson/exercise status (Theorie, Schritte, Fragen, Übung) unified into the top bar (Karte 3505). */
+  plan?: ReactNode;
   /** Opens the Whiteboard-Liste dialog directly once and resets via `onUebersichtOeffnenVerbraucht`. */
   uebersichtOeffnen?: boolean;
   onUebersichtOeffnenVerbraucht?: () => void;
@@ -897,6 +900,12 @@ export function WhiteboardKopf({
               </>
             )}
           </span>
+          {plan && (
+            <>
+              <span className="wb-kopf-trenner wb-kopf-plan-trenner" aria-hidden="true" />
+              {plan}
+            </>
+          )}
         </div>
         {mitte}
         {/* The right end of the row: what fills the slot, then the view. */}
