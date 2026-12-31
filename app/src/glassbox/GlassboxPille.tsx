@@ -4,8 +4,15 @@ import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { fordereFeedbackAn } from "../feedback/anfrage";
 import { useInspektorAktiv } from "../inspektor/aktiv";
 import { ampelVon, nichtErfasst, ZEICHEN } from "./ampel";
-import { glassboxOeffnen, letzterZug, type Zug } from "./api";
-import { ASSEMBLER_WARTEZEIT_MS, glasboxBetreff, meldeGlasboxAnomalien } from "./autoFeedback";
+import { blobLaden, glassboxOeffnen, letzterZug, type Zug } from "./api";
+import {
+  ASSEMBLER_WARTEZEIT_MS,
+  cacheAusHttpAntwort,
+  cacheQuoteVon,
+  glasboxBetreff,
+  istRegulaererTutorZugOhneAssembler,
+  meldeGlasboxAnomalien,
+} from "./autoFeedback";
 import "./pille.css";
 
 /** Like `listen`, but usable as an effect: the listener is gone even if it was not there yet. Quiet outside Tauri. */
@@ -42,6 +49,25 @@ function Pille() {
     const ab = hoere<{ zug: Zug; dropped_total: number }>("inspektor:glasbox", (e) => {
       setStand({ zug: e.zug, dropped: e.dropped_total });
       void meldeGlasboxAnomalien(e.zug, e.dropped_total, { mitKeinAssembler: false });
+
+      // Live HTTP events omit `cache`; resolve real usage from the response blob only on a red prefix diff.
+      const cd = e.zug.assembler?.cache_diff;
+      if (
+        cd?.diagnose === "rot" &&
+        cd.modell_gleich &&
+        cd.abstand_ms <= cd.ttl_ms &&
+        cacheQuoteVon(e.zug) === null &&
+        e.zug.ausgabe?.blob_id
+      ) {
+        void blobLaden(e.zug.ausgabe.blob_id)
+          .then((buf) => {
+            if (aus) return;
+            const cache = cacheAusHttpAntwort(new TextDecoder().decode(buf));
+            if (cache) void meldeGlasboxAnomalien({ ...e.zug, cache }, e.dropped_total, { mitKeinAssembler: false });
+          })
+          .catch(() => {});
+      }
+
       const seq = e.zug.seq;
       if (e.zug.assembler) {
         const timer = offenOhneAssembler.get(seq);
@@ -49,7 +75,7 @@ function Pille() {
           clearTimeout(timer);
           offenOhneAssembler.delete(seq);
         }
-      } else if (e.zug.status === "ok" && e.zug.eingabe && !offenOhneAssembler.has(seq)) {
+      } else if (istRegulaererTutorZugOhneAssembler(e.zug) && !offenOhneAssembler.has(seq)) {
         const timer = setTimeout(() => {
           offenOhneAssembler.delete(seq);
           if (!aus) void meldeGlasboxAnomalien(e.zug, e.dropped_total, { mitKeinAssembler: true });

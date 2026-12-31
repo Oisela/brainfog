@@ -106,19 +106,64 @@ describe("erkenneGlasboxAnomalien", () => {
         },
       },
     });
-    expect(erkenneGlasboxAnomalien(mitAllen, 3).map((a) => a.muster)).toEqual([
+    expect(erkenneGlasboxAnomalien(mitAllen, 3, true, "tutor").map((a) => a.muster)).toEqual([
       "drops",
       "cache_bruch",
       "zug_dauer",
       "g5_verworfen",
     ]);
 
-    const ohneAssembler = zug(20, { assembler: undefined });
-    expect(erkenneGlasboxAnomalien(ohneAssembler, 0).map((a) => a.muster)).toEqual(["kein_assembler"]);
-    expect(erkenneGlasboxAnomalien(ohneAssembler, 0, false)).toEqual([]);
+    const cliOhneAssembler = zug(20, { wahrheits_grenze: "cli_subprocess_stdio", assembler: undefined });
+    expect(erkenneGlasboxAnomalien(cliOhneAssembler, 0, true, "tutor").map((a) => a.muster)).toEqual(["kein_assembler"]);
+    expect(erkenneGlasboxAnomalien(cliOhneAssembler, 0, false, "tutor")).toEqual([]);
+    expect(erkenneGlasboxAnomalien(cliOhneAssembler, 0, true, "plan")).toEqual([]);
+
+    // HTTP wiretap calls (cortex/plan/lesson/router helpers) must not trigger kein_assembler.
+    const httpOhneAssembler = zug(21, { wahrheits_grenze: "http_wire_bytes", assembler: undefined });
+    expect(erkenneGlasboxAnomalien(httpOhneAssembler, 0, true, "tutor")).toEqual([]);
+
+    // CLI cache usage (< 50 % hit rate) also triggers cache_bruch on red diff.
+    const cliCacheBruch = zug(22, {
+      wahrheits_grenze: "cli_subprocess_stdio",
+      cli_usage: { tokens_ein: 1000, tokens_aus: 100, cache_treffer: 200 },
+      assembler: {
+        gedaechtnisse: [],
+        praefix_balken: [],
+        verdicts: [],
+        cache_diff: {
+          vorher_seq: 21,
+          diagnose: "rot",
+          erster_bruch: "system",
+          abstand_ms: 5_000,
+          ttl_ms: 300_000,
+          modell_gleich: true,
+          bloecke: [],
+        },
+      },
+    });
+    expect(erkenneGlasboxAnomalien(cliCacheBruch, 0, true, "tutor").map((a) => a.muster)).toEqual(["cache_bruch"]);
   });
 
-  it("erzeugt keinen Fehlalarm bei Cache-Hit >= 50 %, normaler Dauer oder Fehlerzug ohne Assembler", () => {
+  it("erzeugt keinen Fehlalarm bei fehlender Cache-Quote, Cache-Hit >= 50 %, normaler Dauer oder Fehlerzug ohne Assembler", () => {
+    const ohneCacheMessung = zug(1, {
+      cache: null,
+      assembler: {
+        gedaechtnisse: [],
+        praefix_balken: [],
+        verdicts: [],
+        cache_diff: {
+          vorher_seq: 0,
+          diagnose: "rot",
+          erster_bruch: "system",
+          abstand_ms: 5_000,
+          ttl_ms: 300_000,
+          modell_gleich: true,
+          bloecke: [],
+        },
+      },
+    });
+    expect(erkenneGlasboxAnomalien(ohneCacheMessung, 0, true, "tutor")).toEqual([]);
+
     const guterCache = zug(2, {
       dauer_ms: 30_000,
       cache: { treffer: 500, eingabe: 1000 },
@@ -137,10 +182,14 @@ describe("erkenneGlasboxAnomalien", () => {
         },
       },
     });
-    expect(erkenneGlasboxAnomalien(guterCache, 0)).toEqual([]);
+    expect(erkenneGlasboxAnomalien(guterCache, 0, true, "tutor")).toEqual([]);
 
-    const fehlerOhneAssembler = zug(3, { status: "fehler", assembler: undefined });
-    expect(erkenneGlasboxAnomalien(fehlerOhneAssembler, 0)).toEqual([]);
+    const fehlerOhneAssembler = zug(3, {
+      wahrheits_grenze: "cli_subprocess_stdio",
+      status: "fehler",
+      assembler: undefined,
+    });
+    expect(erkenneGlasboxAnomalien(fehlerOhneAssembler, 0, true, "tutor")).toEqual([]);
   });
 });
 

@@ -3,9 +3,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hoereFeedbackAnfragen, setzeAnfragenZurueck, type FeedbackAnfrage } from "../feedback/anfrage";
-import { setzeInspektorAktiv } from "../inspektor/aktiv";
+import { setzeKontext, setzeKontextZurueck } from "../feedback/kontext";
+import { setzeGlasboxAutoFeedback, setzeInspektorAktiv } from "../inspektor/aktiv";
 import { ampelVon } from "./ampel";
 import { mische, type Payload, type Zug } from "./api";
+import { ASSEMBLER_WARTEZEIT_MS, setzeAutoFeedbackZurueck } from "./autoFeedback";
 import { GlassboxFenster, strukturVon } from "./GlassboxFenster";
 import { GlassboxPille, useGlassboxFeedback } from "./GlassboxPille";
 
@@ -350,5 +352,133 @@ describe("GlassboxPille", () => {
       absturzDiagnose: g5Auszug,
       mitLog: true,
     });
+  });
+
+  it("cancels the missing-assembler timer when the assembler report arrives and fires only for regular CLI tutor turns", async () => {
+    vi.useFakeTimers();
+    try {
+      setzeAutoFeedbackZurueck();
+      setzeGlasboxAutoFeedback(true);
+      setzeKontextZurueck();
+      setzeKontext({ ansicht: "tutor" });
+      h.invoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "inspektor_glasbox_lesen") return { statistik: { dropped_total: 0 }, zuege: [] };
+        if (cmd === "feedback_senden") return "eingang/feedback/auto.md";
+        return undefined;
+      });
+      await act(async () => root.render(<GlassboxPille />));
+      await act(async () => setzeInspektorAktiv(true));
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const sendeAufrufe = () => h.invoke.mock.calls.filter((c) => c[0] === "feedback_senden");
+
+      // Non-tutor / HTTP wiretap call without assembler must never fire kein_assembler.
+      await act(async () =>
+        h.hoerer.get("inspektor:glasbox")!({
+          payload: { zug: zug(1, { wahrheits_grenze: "http_wire_bytes", assembler: undefined }), dropped_total: 0 },
+        }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ASSEMBLER_WARTEZEIT_MS + 100);
+      });
+      expect(sendeAufrufe()).toHaveLength(0);
+
+      // CLI tutor turn without assembler followed by its assembler report: timer gets cancelled.
+      await act(async () =>
+        h.hoerer.get("inspektor:glasbox")!({
+          payload: { zug: zug(2, { wahrheits_grenze: "cli_subprocess_stdio", assembler: undefined }), dropped_total: 0 },
+        }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      await act(async () =>
+        h.hoerer.get("inspektor:glasbox")!({
+          payload: { zug: zug(2, { wahrheits_grenze: "cli_subprocess_stdio", assembler: ASSEMBLER }), dropped_total: 0 },
+        }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ASSEMBLER_WARTEZEIT_MS + 100);
+      });
+      expect(sendeAufrufe()).toHaveLength(0);
+
+      // CLI tutor turn that stays without assembler past the grace period fires kein_assembler once.
+      await act(async () =>
+        h.hoerer.get("inspektor:glasbox")!({
+          payload: { zug: zug(3, { wahrheits_grenze: "cli_subprocess_stdio", assembler: undefined }), dropped_total: 0 },
+        }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ASSEMBLER_WARTEZEIT_MS + 100);
+      });
+      expect(sendeAufrufe()).toHaveLength(1);
+      expect(String((sendeAufrufe()[0][1] as { text: string }).text)).toContain("kein_assembler");
+    } finally {
+      vi.useRealTimers();
+      setzeKontextZurueck();
+      setzeAutoFeedbackZurueck();
+    }
+  });
+
+  it("resolves real HTTP cache usage via blob before reporting cache_bruch and skips high cache hits", async () => {
+    setzeAutoFeedbackZurueck();
+    setzeGlasboxAutoFeedback(true);
+    const enc = new TextEncoder();
+    const rotAssembler: NonNullable<Zug["assembler"]> = {
+      ...ASSEMBLER,
+      cache_diff: {
+        vorher_seq: 1,
+        diagnose: "rot",
+        erster_bruch: "system",
+        abstand_ms: 5_000,
+        ttl_ms: 300_000,
+        modell_gleich: true,
+        bloecke: [],
+      },
+    };
+    h.invoke.mockImplementation(async (cmd: string, args?: { blobId?: string }) => {
+      if (cmd === "inspektor_glasbox_lesen") return { statistik: { dropped_total: 0 }, zuege: [] };
+      if (cmd === "inspektor_glasbox_blob" && args?.blobId === "resp-high") {
+        return enc.encode(JSON.stringify({ usage: { input_tokens: 200, cache_read_input_tokens: 800 } })).buffer;
+      }
+      if (cmd === "inspektor_glasbox_blob" && args?.blobId === "resp-low") {
+        return enc.encode(JSON.stringify({ usage: { input_tokens: 900, cache_read_input_tokens: 100 } })).buffer;
+      }
+      if (cmd === "feedback_senden") return "eingang/feedback/auto.md";
+      return undefined;
+    });
+    await act(async () => root.render(<GlassboxPille />));
+    await act(async () => setzeInspektorAktiv(true));
+    await warte();
+
+    const sendeAufrufe = () => h.invoke.mock.calls.filter((c) => c[0] === "feedback_senden");
+
+    // High actual cache hit (80 %): must NOT fire cache_bruch even on red diff.
+    await act(async () =>
+      h.hoerer.get("inspektor:glasbox")!({
+        payload: {
+          zug: zug(10, { ausgabe: payload("resp-high"), assembler: rotAssembler, cache: undefined }),
+          dropped_total: 0,
+        },
+      }),
+    );
+    await warte();
+    expect(sendeAufrufe()).toHaveLength(0);
+
+    // Low actual cache hit (10 %): MUST fire cache_bruch.
+    await act(async () =>
+      h.hoerer.get("inspektor:glasbox")!({
+        payload: {
+          zug: zug(11, { ausgabe: payload("resp-low"), assembler: rotAssembler, cache: undefined }),
+          dropped_total: 0,
+        },
+      }),
+    );
+    await warte();
+    expect(sendeAufrufe()).toHaveLength(1);
+    expect(String((sendeAufrufe()[0][1] as { text: string }).text)).toContain("cache_bruch");
+    setzeAutoFeedbackZurueck();
   });
 });

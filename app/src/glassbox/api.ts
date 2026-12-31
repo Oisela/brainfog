@@ -85,7 +85,7 @@ export interface Zug {
   eingabe?: Payload;
   ausgabe?: Payload;
   cli_flags?: Payload;
-  cli_usage?: { tokens_ein: number; tokens_aus: number };
+  cli_usage?: { tokens_ein: number; tokens_aus: number; cache_treffer?: number };
   ausgabe_gekappt: boolean;
   assembler?: { gedaechtnisse: Gedaechtnis[]; praefix_balken: Abschnitt[]; verdicts: Verdict[]; cache_diff?: CacheDiff };
   /** Only in the window's stream; null when the provider reported no cache usage. */

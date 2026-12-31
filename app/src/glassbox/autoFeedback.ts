@@ -21,11 +21,13 @@ const GEDAECHTNIS_NAME: Record<GedaechtnisId, string> = {
 
 interface AuszugDaten {
   schritt?: string;
-  auszug?: {
-    verworfen?: number;
-    gekuerzt?: number;
-    vergleich?: { diagnose?: string; erster_bruch?: string };
-  } | Array<{ aktion?: string }>;
+  auszug?:
+    | {
+        verworfen?: number;
+        gekuerzt?: number;
+        vergleich?: { diagnose?: string; erster_bruch?: string };
+      }
+    | Array<{ aktion?: string }>;
   zug?: {
     seq?: number;
     status?: string;
@@ -90,11 +92,91 @@ export interface GlasboxAnomalie {
   detail: string;
 }
 
+/** Real measured cache hit ratio from `zug.cache` or `zug.cli_usage`, or `null` if unknown. */
+export function cacheQuoteVon(zug: Zug): number | null {
+  if (zug.cache && zug.cache.eingabe > 0 && zug.cache.treffer <= zug.cache.eingabe) {
+    return zug.cache.treffer / zug.cache.eingabe;
+  }
+  if (
+    zug.cli_usage &&
+    typeof zug.cli_usage.cache_treffer === "number" &&
+    zug.cli_usage.tokens_ein > 0 &&
+    zug.cli_usage.cache_treffer <= zug.cli_usage.tokens_ein
+  ) {
+    return zug.cli_usage.cache_treffer / zug.cli_usage.tokens_ein;
+  }
+  return null;
+}
+
+/** Parses provider cache usage from a captured HTTP JSON or SSE answer (mirrors `glassbox.rs::cache_messung`). */
+export function cacheAusHttpAntwort(text: string): { treffer: number; eingabe: number } | null {
+  const messung = (treffer: unknown, eingabe: unknown) =>
+    typeof treffer === "number" && typeof eingabe === "number" && eingabe > 0 && treffer >= 0 && treffer <= eingabe
+      ? { treffer, eingabe }
+      : null;
+
+  const ausObjekt = (v: Record<string, unknown>): { treffer: number; eingabe: number } | null => {
+    const msg = v.message as Record<string, unknown> | undefined;
+    const res = v.response as Record<string, unknown> | undefined;
+    const u = [v.usage, msg?.usage, res?.usage, v.usageMetadata].find(
+      (x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x),
+    );
+    if (!u) return null;
+    if (typeof u.cache_read_input_tokens === "number" && typeof u.input_tokens === "number") {
+      const geschrieben = typeof u.cache_creation_input_tokens === "number" ? u.cache_creation_input_tokens : 0;
+      return messung(u.cache_read_input_tokens, u.input_tokens + u.cache_read_input_tokens + geschrieben);
+    }
+    const details = u.input_tokens_details as Record<string, unknown> | undefined;
+    if (typeof details?.cached_tokens === "number") {
+      return messung(details.cached_tokens, u.input_tokens);
+    }
+    return messung(u.cachedContentTokenCount, u.promptTokenCount);
+  };
+
+  try {
+    const v = JSON.parse(text);
+    if (v && typeof v === "object" && !Array.isArray(v)) return ausObjekt(v as Record<string, unknown>);
+  } catch {
+    // SSE stream: inspect `data:` lines from the end so the final usage report wins.
+  }
+  const zeilen = text.split("\n");
+  for (let i = zeilen.length - 1; i >= 0; i--) {
+    const z = zeilen[i].trim();
+    if (!z.startsWith("data:") || !z.includes('"usage')) continue;
+    try {
+      const v = JSON.parse(z.slice(5).trim());
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        const treffer = ausObjekt(v as Record<string, unknown>);
+        if (treffer) return treffer;
+      }
+    } catch {
+      // ignore non-JSON SSE lines
+    }
+  }
+  return null;
+}
+
+/**
+ * True only for turns proven to be regular tutor turns that must carry an assembler report.
+ * shortcut: HTTP wiretap also captures cortex/plan/lesson/router helper calls without a caller tag,
+ * so `kein_assembler` is scoped to `cli_subprocess_stdio` in the tutor view; upgrade once `GlasboxZug` carries a caller tag.
+ */
+export function istRegulaererTutorZugOhneAssembler(zug: Zug, ansicht = leseKontext().ansicht): boolean {
+  return (
+    zug.status === "ok" &&
+    Boolean(zug.eingabe) &&
+    !zug.assembler &&
+    zug.wahrheits_grenze === "cli_subprocess_stdio" &&
+    ansicht === "tutor"
+  );
+}
+
 /** Pure detector for hard technical anomalies in a recorded Glasbox turn. */
 export function erkenneGlasboxAnomalien(
   zug: Zug,
   dropped: number,
   mitKeinAssembler = true,
+  ansicht = leseKontext().ansicht,
 ): GlasboxAnomalie[] {
   const funde: GlasboxAnomalie[] = [];
 
@@ -107,9 +189,15 @@ export function erkenneGlasboxAnomalien(
   }
 
   const cd = zug.assembler?.cache_diff;
-  const cacheQuote = zug.cache && zug.cache.eingabe > 0 ? zug.cache.treffer / zug.cache.eingabe : null;
-  if (cd?.diagnose === "rot" && cd.modell_gleich && (cacheQuote === null || cacheQuote < CACHE_HIT_GRENZE)) {
-    const prozent = cacheQuote !== null ? `${Math.round(cacheQuote * 100)} %` : "unbekannt";
+  const cacheQuote = cacheQuoteVon(zug);
+  if (
+    cd?.diagnose === "rot" &&
+    cd.modell_gleich &&
+    cd.abstand_ms <= cd.ttl_ms &&
+    cacheQuote !== null &&
+    cacheQuote < CACHE_HIT_GRENZE
+  ) {
+    const prozent = `${Math.round(cacheQuote * 100)} %`;
     funde.push({
       muster: "cache_bruch",
       betreff: `Glasbox Zug ${zug.seq}: Präfix-Bruch (Cache-Hit ${prozent})`,
@@ -135,7 +223,7 @@ export function erkenneGlasboxAnomalien(
     });
   }
 
-  if (mitKeinAssembler && zug.status === "ok" && Boolean(zug.eingabe) && !zug.assembler) {
+  if (mitKeinAssembler && istRegulaererTutorZugOhneAssembler(zug, ansicht)) {
     funde.push({
       muster: "kein_assembler",
       betreff: `Glasbox Zug ${zug.seq}: Fehlender Assembler-Bericht`,
@@ -228,6 +316,7 @@ function baueAutoFeedbackText(anomalie: GlasboxAnomalie, zug: Zug, version: stri
 
 export interface AutoFeedbackOptionen {
   mitKeinAssembler?: boolean;
+  ansicht?: string;
   version?: string;
   heute?: string;
   sende?: typeof feedbackSenden;
@@ -246,13 +335,13 @@ export function meldeGlasboxAnomalien(
   const version = optionen.version ?? APP_VERSION;
   const heute = optionen.heute ?? tagHeute();
   const sende = optionen.sende ?? feedbackSenden;
-  const funde = erkenneGlasboxAnomalien(zug, dropped, optionen.mitKeinAssembler ?? true);
-  const fällig = funde.filter((a) => darfAutoFeedbackMelden(a.muster, version, heute));
-  if (fällig.length === 0) return Promise.resolve([]);
+  const aktuelleAnsicht = optionen.ansicht ?? leseKontext().ansicht;
+  const funde = erkenneGlasboxAnomalien(zug, dropped, optionen.mitKeinAssembler ?? true, aktuelleAnsicht);
+  const faellig = funde.filter((a) => darfAutoFeedbackMelden(a.muster, version, heute));
+  if (faellig.length === 0) return Promise.resolve([]);
 
-  const ansicht = leseKontext().ansicht || "glasbox";
   const kontext = {
-    ansicht,
+    ansicht: aktuelleAnsicht || "glasbox",
     lektion: null,
     schritt: null,
     stufe: null,
@@ -260,7 +349,7 @@ export function meldeGlasboxAnomalien(
   };
 
   return Promise.all(
-    fällig.map(async (anomalie) => {
+    faellig.map(async (anomalie) => {
       // Mark immediately so concurrent events cannot double-send.
       merkeAutoFeedbackGemeldet(anomalie.muster, version, heute);
       try {
