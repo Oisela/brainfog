@@ -3047,11 +3047,17 @@ describe("Lektion-Kachel statt leerem Platzhalter (Karte 3478)", () => {
         zeile: 0,
       });
 
-      // VERLAUF_EREIGNIS delivers wb_befehl via erklaer_proben_offen({ plan }) exactly once.
-      const befehl = { zeige: { art: "kreis", teil: "feld" } };
+      // VERLAUF_EREIGNIS delivers wb_befehl via erklaer_proben_offen({ plan }) exactly once,
+      // including two events logged within the same second (append-only index in dedup key).
+      const befehl1 = { zeige: { art: "kreis", teil: "feld" } };
+      const befehl2 = { weg: true };
+      const gleicheSekunde = "2026-12-31T23:00:00Z";
       befehle.erklaer_proben_offen = (args) => {
         if ((args as { plan?: string } | undefined)?.plan === planId) {
-          return [{ art: "wb_befehl", plan: planId, punkt: 0, zeile: 0, tafel, befehle: [befehl], t: "2026-12-31T23:00:00Z" }];
+          return [
+            { art: "wb_befehl", plan: planId, punkt: 0, zeile: 0, tafel, befehle: [befehl1], t: gleicheSekunde },
+            { art: "wb_befehl", plan: planId, punkt: 0, zeile: 0, tafel, befehle: [befehl2], t: gleicheSekunde },
+          ];
         }
         return [];
       };
@@ -3068,8 +3074,9 @@ describe("Lektion-Kachel statt leerem Platzhalter (Karte 3478)", () => {
         await Promise.resolve();
       });
 
-      expect(bruecke.befehl).toHaveBeenCalledTimes(1);
-      expect(bruecke.befehl).toHaveBeenCalledWith(befehl);
+      expect(bruecke.befehl).toHaveBeenCalledTimes(2);
+      expect(bruecke.befehl).toHaveBeenNthCalledWith(1, befehl1);
+      expect(bruecke.befehl).toHaveBeenNthCalledWith(2, befehl2);
     } finally {
       act(() => root.unmount());
       ziel.remove();

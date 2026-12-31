@@ -5812,6 +5812,7 @@ fn idx05_tutor_kasten_mit_auftrag_preserves_art_and_genauigkeit_and_search_budge
 /// plan IDs.
 #[test]
 fn bf_t18_erklaer_ort_injects_context_slim_tool_and_persists_wb_befehl() {
+    use lern_core::dialog::{WerkzeugAufruf, Werkzeugkasten};
     let dir = tempfile::tempdir().unwrap();
     let v = Vault::init(dir.path()).unwrap();
     v.set_device("test").unwrap();

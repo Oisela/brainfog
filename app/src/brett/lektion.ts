@@ -1085,9 +1085,7 @@ const befehlLaufend = new Map<string, boolean>();
 const befehlNochmal = new Map<string, boolean>();
 
 function befehlSchluessel(ev: ErklaerBefehlEvent, idx: number): string {
-  return ev.t
-    ? `${ev.plan}|${ev.tafel}|${ev.punkt ?? ""}|${ev.zeile ?? ""}|${ev.t}`
-    : `${ev.plan}|${ev.tafel}|${ev.punkt ?? ""}|${ev.zeile ?? ""}|#${idx}|${JSON.stringify(ev.befehle)}`;
+  return `${ev.plan}|${ev.tafel}|${ev.punkt ?? ""}|${ev.zeile ?? ""}|#${idx}|${ev.t ?? JSON.stringify(ev.befehle)}`;
 }
 
 /** Fetches `wb_befehl` events for the active prepared lesson on `brett` and forwards each new one once via `abspiel.sende` (Karte 3323). */
