@@ -82,6 +82,9 @@ struct Cli {
     /// Aktiver Skill des Tutors, mehrfach möglich; weggelassen = voller Satz `FREI` (nur mit `--rolle`)
     #[arg(long = "skill", requires = "rolle", value_name = "NAME")]
     skills: Vec<String>,
+    /// Höchstzahl reiner Such-/Lese-Aufrufe pro Antwort; weggelassen = unbegrenzt (nur mit `--rolle`)
+    #[arg(long, requires = "rolle", value_name = "ANZAHL")]
+    max_suche: Option<usize>,
 }
 
 /// The open file from the app: without a name it is a mistake of the caller, not „no file“.
@@ -133,6 +136,7 @@ fn main() -> ExitCode {
                     streng: cli.cortex_streng,
                 },
                 offene_datei: cli.offene_datei,
+                max_suche: cli.max_suche,
                 ..Runde::default()
             },
             cli.skills,
@@ -316,5 +320,29 @@ mod tests {
 
         // Without `--rolle`, `--skill` is rejected.
         assert!(Cli::try_parse_from(["lern-mcp", "--vault", "/tmp/v", "--skill", "frei"]).is_err());
+    }
+
+    #[test]
+    fn cli_parses_max_suche_with_tutor_role() {
+        let cli = Cli::try_parse_from([
+            "lern-mcp",
+            "--vault",
+            "/tmp/v",
+            "--rolle",
+            "tutor",
+            "--max-suche",
+            "1",
+        ])
+        .unwrap();
+        assert_eq!(cli.max_suche, Some(1));
+
+        let ohne =
+            Cli::try_parse_from(["lern-mcp", "--vault", "/tmp/v", "--rolle", "tutor"]).unwrap();
+        assert_eq!(ohne.max_suche, None);
+
+        // Without `--rolle`, `--max-suche` is rejected.
+        assert!(
+            Cli::try_parse_from(["lern-mcp", "--vault", "/tmp/v", "--max-suche", "1"]).is_err()
+        );
     }
 }
