@@ -1,0 +1,354 @@
+/* Whiteboard two-column split mode (Karte 3506):
+   Left: interactive whiteboard (task/theory/tiles) with pinnable theory card.
+   Right: exclusive toggle between scratchpad (Schreibblatt) and solution sheet (Lösungsblatt).
+   Stacks cleanly below 1024 px without clipping or horizontal overflow. */
+
+.brett.brett-split-aktiv {
+  display: grid;
+  grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+  grid-template-rows: minmax(0, 1fr);
+  container: brett-split / inline-size;
+}
+
+.brett.brett-split-aktiv > .brett-raum {
+  position: relative;
+  inset: auto;
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Pinned theory overlay inside the left column: clears .wb-kopf and .wb-werkzeuge. */
+.wb-split-theorie-pin {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: start;
+  justify-self: stretch;
+  z-index: var(--z-leiste);
+  margin-top: calc(var(--s3) + var(--wb-kopf-h, var(--s8)) + var(--s2));
+  margin-left: calc(var(--s4) + var(--knopf-h) + var(--s5));
+  margin-right: var(--s3);
+  max-height: 46%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  pointer-events: none;
+  min-width: 0;
+}
+
+.wb-split-theorie-leiste,
+.wb-split-theorie-karte {
+  pointer-events: auto;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  min-width: 0;
+}
+
+.wb-split-theorie-leiste {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1) var(--s2);
+}
+
+.wb-split-theorie-etikett {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.wb-split-theorie-chip {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.wb-split-theorie-chip[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.wb-split-theorie-chip:focus-visible,
+.wb-split-tab:focus-visible,
+.wb-split-klein-knopf:focus-visible,
+.wb-split-blatt-wahl:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.wb-split-theorie-karte {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 3px solid var(--accent);
+}
+
+.wb-split-theorie-karte-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.wb-split-theorie-karte-titel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font-size: var(--t-s);
+  color: var(--ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-split-theorie-karte-aktionen {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  flex: none;
+}
+
+.wb-split-theorie-karte-inhalt {
+  padding: var(--s2) var(--s3);
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--ink);
+  min-height: 0;
+}
+
+.wb-split-theorie-text p {
+  margin: 0 0 var(--s1);
+  overflow-wrap: anywhere;
+}
+
+.wb-split-theorie-text p:last-child {
+  margin-bottom: 0;
+}
+
+.wb-split-theorie-warum {
+  color: var(--muted);
+  font-size: var(--t-xs);
+}
+
+.wb-split-theorie-gruppe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.wb-split-theorie-leer {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--t-xs);
+}
+
+/* Right worksheet column */
+.wb-split-rechts {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--sheet);
+  border-left: 1px solid var(--rule);
+  padding-top: calc(var(--s3) + var(--wb-kopf-h, var(--s8)) + var(--s2));
+  overflow: hidden;
+}
+
+.wb-split-kopf {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+  min-width: 0;
+}
+
+.wb-split-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s-fein);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  min-width: 0;
+}
+
+.wb-split-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s3);
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-s);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.wb-split-tab[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--rule));
+  font-weight: 600;
+}
+
+.wb-split-kopf-aktionen {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.wb-split-klein-knopf {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wb-split-klein-knopf[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
+}
+
+.wb-split-blatt-wahl {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  max-width: 100%;
+}
+
+.wb-split-koerper {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--s3);
+}
+
+.wb-split-schreibblatt,
+.wb-split-loesungsblatt {
+  width: 100%;
+  min-width: 0;
+}
+
+.wb-split-leer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s3);
+  padding: var(--s4);
+  color: var(--muted);
+  font-size: var(--t-s);
+}
+
+.wb-split-leer p {
+  margin: 0;
+}
+
+/* Solution sheet rendered inside the right split column: flow-based, no absolute tile box. */
+.brett-el.brett-loesungsblatt.im-split {
+  position: relative;
+  left: auto;
+  top: auto;
+  width: 100%;
+  height: auto;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  padding: var(--s2);
+  font-size: var(--t-s);
+}
+
+.brett-el.brett-loesungsblatt.im-split .lb-kopf {
+  position: static;
+  margin-bottom: var(--s3);
+  justify-content: flex-start;
+}
+
+.brett-split-schalter[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Narrow screens (< 1024px, e.g. 800x720): stack columns vertically without clipping or overflow. */
+@media (max-width: 1023px) {
+  .brett.brett-split-aktiv {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(180px, 42%) minmax(0, 1fr);
+  }
+
+  .wb-split-rechts {
+    grid-column: 1;
+    grid-row: 2;
+    border-left: 0;
+    border-top: 1px solid var(--rule);
+    padding-top: 0;
+  }
+
+  .wb-split-theorie-pin {
+    max-height: 55%;
+    margin-left: var(--s3);
+    margin-right: var(--s3);
+  }
+}
+
+:root[data-anim="aus"] .wb-split-theorie-chip,
+:root[data-anim="aus"] .wb-split-tab {
+  transition: none;
+}

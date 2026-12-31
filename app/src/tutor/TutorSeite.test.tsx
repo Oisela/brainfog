@@ -112,6 +112,7 @@ describe("Seite Tutor (0.6, A1)", () => {
       "Zum Schritt Z",
       "Abdecken",
       "Erklärung zu „Abdeck-Modus“",
+      "2-Spalten-Ansicht",
     ]);
     expect(ziel.querySelector(".brett-unten .brett-steuerung")).toBeNull();
     expect(ziel.querySelectorAll(".brett-steuerung")).toHaveLength(1);
