@@ -305,6 +305,7 @@ export function BrettAbspielen({
   const { ansatz: ansatzStand } = useAnsatzMitTheorie(stand.id);
   const ansatzOffen = !!ansatzStand?.offen && !ansatzStand.lesen;
   const fragtAnsatz = useSyncExternalStore(plan.abonniere, () => !plan.nochmal(stand.id)) && ansatzOffen;
+  const vorwissenOffen = useSyncExternalStore(chat.abonniere, () => !!chat.zustand().vorwissenOffen);
   // The block that plays is what the round prepared, though it may still run (finding 6).
   // While it prepares in the background the frame on the board says so, not the bar below (BG1).
   const legt = fragtWeiter && !spieltKachel && !gehalten;
@@ -324,7 +325,7 @@ export function BrettAbspielen({
   }, [pos, lauft, angehalten, halt, akt?.id, spiel.n]);
   const zentriereAktiv = () => document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: null }));
   const weiter = (vonTaste = false) => {
-    if (schrittSperre.current) return;
+    if (schrittSperre.current || vorwissenOffen) return;
     // BG1: Enter at the frame is its „Start“; while it prepares nothing goes on.
     // T6d, point 7: an open question comes first, the frame waits for its answer.
     if (gehalten) {
@@ -488,7 +489,7 @@ export function BrettAbspielen({
   useEffect(() => {
     const titel = angehalten && !fertig ? "Weiter abspielen" : !fertig ? "Der Tutor zeigt noch" : hoert ? "Der Tutor zeigt den nächsten Block" : "Kein Tutor verbunden";
     chat.setze({
-      weiter: fragtAnsatz
+      weiter: fragtAnsatz || vorwissenOffen
         ? null
         : planFertig
         ? nurFrage
@@ -504,7 +505,7 @@ export function BrettAbspielen({
               ? { frei: true, titel: "Die Frage auslassen", los }
               : null,
     });
-  }, [!block, frei, fertig, hoert, planDa, planFertig, laeuft, nurFrage, fragtAnsatz, halt, angehalten, lauft]);
+  }, [!block, frei, fertig, hoert, planDa, planFertig, laeuft, nurFrage, fragtAnsatz, vorwissenOffen, halt, angehalten, lauft]);
   // Keep the tutor's pointer visible and gliding to newly laid/updated/revealed tutor tiles even without an active block.
   const [tutorMaus, setTutorMaus] = useState<{ kachel: string; aktiv: boolean } | null>(null);
   const bekannteTutorRef = useRef<{ brett: string; map: Map<string, string> } | null>(null);

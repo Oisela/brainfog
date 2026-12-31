@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { chat } from "../brett/chat";
 import { KACHEL_ZEIGEN } from "../brett/geometrie";
 import { plan } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
@@ -197,7 +198,7 @@ describe("Zettel am Rand (0.8, I1)", () => {
     await zeige(<ZettelKnoepfe ansicht="tutor" />);
     expect(wo.querySelectorAll("button")).toHaveLength(0);
 
-    // At the start of a lesson (all steps `kommend`): „Sagen“, „Stimmt so“, „Überspringen ›“.
+    // At the start of a lesson (all steps `kommend`): one clear primary button + quiet „Überspringen“, no „Sagen“.
     ruf.mockImplementation(async (cmd) => {
       if (cmd === "zettel_stand") return stand;
       if (cmd === "tutor_lektion_stand") return planStand("lektion", "kommend");
@@ -208,23 +209,20 @@ describe("Zettel am Rand (0.8, I1)", () => {
       await plan.lies("B1");
     });
     await zeige(<ZettelKnoepfe ansicht="tutor" />);
-    const texte = [...wo.querySelectorAll("button")].map((b) => b.textContent);
-    expect(texte).toEqual(["Sagen", "Stimmt so", "Überspringen ›"]);
-    // „Sagen“ starts dictation like „Frage sagen“.
-    const mik = document.createElement("button");
-    mik.dataset.testid = "diktat-knopf";
-    const diktat = vi.fn();
-    mik.addEventListener("click", diktat);
-    document.body.append(mik);
-    await act(async () => wo.querySelector<HTMLButtonElement>("button")!.click());
-    expect(diktat).toHaveBeenCalledOnce();
-    mik.remove();
+    const knoepfe = [...wo.querySelectorAll("button")];
+    expect(knoepfe.map((b) => b.textContent)).toEqual(["Stimmt so · Loslegen", "Überspringen"]);
+    expect(knoepfe.filter((b) => b.classList.contains("primaer"))).toHaveLength(1);
+    expect(knoepfe[0].classList.contains("primaer")).toBe(true);
+    expect(knoepfe[1].classList.contains("hans-knopf-leise")).toBe(true);
+    expect(chat.zustand().vorwissenOffen).toBe(true);
+
     await act(async () =>
       wo.querySelector<HTMLButtonElement>(".hans-knopf-leise")!.click(),
     );
     expect(ruf).toHaveBeenCalledWith("zettel_vorwissen_ueberspringen", {
       brett: "B1",
     });
+    expect(chat.zustand().vorwissenOffen).toBe(false);
     tutorBrett.setze(null);
     plan.leere();
   });
@@ -456,6 +454,55 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
+  it("hides filter bar and search for prior-knowledge slips with fewer than 5 entries and shows clear 1-line instruction (Karte 3475)", async () => {
+    stand = {
+      zettelart: "vorwissen",
+      offen: true,
+      eintraege: [eintrag(1, "Brennweite", { stand: "unsicher" })],
+    };
+    tutorBrett.setze({ brett: "B" } as never);
+    await zeige(<ZettelImTutor ansicht="tutor" />);
+    const imTutor1 = wo.querySelector("[data-testid=zettel-tutor]")!;
+    expect(imTutor1.querySelector(".zettel-hinweis")?.textContent).toBe(
+      "Tippe an, was du schon kannst — dann starten",
+    );
+    expect(imTutor1.querySelector("[data-testid=zettel-suche]")).toBeNull();
+    expect(imTutor1.querySelector("[data-testid=zettel-filter-alle]")).toBeNull();
+    expect(imTutor1.querySelectorAll("ul > li")).toHaveLength(1);
+
+    // Still hidden at 4 entries.
+    stand = {
+      zettelart: "vorwissen",
+      offen: true,
+      eintraege: [
+        eintrag(1, "Eintrag 1", { stand: "neu" }),
+        eintrag(2, "Eintrag 2", { stand: "neu" }),
+        eintrag(3, "Eintrag 3", { stand: "unsicher" }),
+        eintrag(4, "Eintrag 4", { stand: "sitzt", abgehakt: true }),
+      ],
+    };
+    await zeige(<ZettelImTutor key="vier" ansicht="tutor" />);
+    const imTutor4 = wo.querySelector("[data-testid=zettel-tutor]")!;
+    expect(imTutor4.querySelector("[data-testid=zettel-suche]")).toBeNull();
+    expect(imTutor4.querySelector("[data-testid=zettel-filter-alle]")).toBeNull();
+    expect(imTutor4.querySelectorAll("ul > li")).toHaveLength(4);
+
+    // Visible from 5 entries on.
+    stand = {
+      zettelart: "vorwissen",
+      offen: true,
+      eintraege: [
+        ...stand.eintraege,
+        eintrag(5, "Eintrag 5", { stand: "neu" }),
+      ],
+    };
+    await zeige(<ZettelImTutor key="fuenf" ansicht="tutor" />);
+    const imTutor5 = wo.querySelector("[data-testid=zettel-tutor]")!;
+    expect(imTutor5.querySelector("[data-testid=zettel-suche]")).not.toBeNull();
+    expect(imTutor5.querySelector("[data-testid=zettel-filter-alle]")).not.toBeNull();
+    expect(imTutor5.querySelectorAll("ul > li")).toHaveLength(5);
+  });
+
   it("filters by status pills (Alle/Offen/Erledigt) with counts and aria-pressed", async () => {
     stand = {
       zettelart: "vorwissen",
@@ -464,6 +511,8 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
         eintrag(1, "Brechungsgesetz", { stand: "sitzt", abgehakt: true }),
         eintrag(2, "Brennweite", { stand: "unsicher" }),
         eintrag(3, "Linsengleichung", { stand: "neu" }),
+        eintrag(4, "Totalreflexion", { stand: "neu" }),
+        eintrag(5, "Dispersion", { stand: "sitzt", abgehakt: true }),
       ],
     };
     await zeige(<ZettelRand brett="B" />);
@@ -473,22 +522,22 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
     const pillErledigt = z.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-erledigt]")!;
 
     expect(pillAlle.textContent).toContain("Alle");
-    expect(pillAlle.textContent).toContain("3");
+    expect(pillAlle.textContent).toContain("5");
     expect(pillOffen.textContent).toContain("Offen");
-    expect(pillOffen.textContent).toContain("2");
+    expect(pillOffen.textContent).toContain("3");
     expect(pillErledigt.textContent).toContain("Erledigt");
-    expect(pillErledigt.textContent).toContain("1");
+    expect(pillErledigt.textContent).toContain("2");
 
     expect(pillAlle.getAttribute("aria-pressed")).toBe("true");
     expect(pillOffen.getAttribute("aria-pressed")).toBe("false");
     expect(pillErledigt.getAttribute("aria-pressed")).toBe("false");
-    expect(z.querySelectorAll("ul > li")).toHaveLength(3);
+    expect(z.querySelectorAll("ul > li")).toHaveLength(5);
 
     await act(async () => pillOffen.click());
     expect(pillOffen.getAttribute("aria-pressed")).toBe("true");
     expect(pillAlle.getAttribute("aria-pressed")).toBe("false");
     const offenTexte = [...z.querySelectorAll("ul > li")].map((li) => li.textContent);
-    expect(offenTexte).toHaveLength(2);
+    expect(offenTexte).toHaveLength(3);
     expect(offenTexte.join(" ")).toContain("Brennweite");
     expect(offenTexte.join(" ")).toContain("Linsengleichung");
     expect(offenTexte.join(" ")).not.toContain("Brechungsgesetz");
@@ -496,12 +545,12 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
     await act(async () => pillErledigt.click());
     expect(pillErledigt.getAttribute("aria-pressed")).toBe("true");
     const erledigtTexte = [...z.querySelectorAll("ul > li")].map((li) => li.textContent);
-    expect(erledigtTexte).toHaveLength(1);
-    expect(erledigtTexte[0]).toContain("Brechungsgesetz");
+    expect(erledigtTexte).toHaveLength(2);
+    expect(erledigtTexte.join(" ")).toContain("Brechungsgesetz");
 
     await act(async () => pillAlle.click());
     expect(pillAlle.getAttribute("aria-pressed")).toBe("true");
-    expect(z.querySelectorAll("ul > li")).toHaveLength(3);
+    expect(z.querySelectorAll("ul > li")).toHaveLength(5);
   });
 
   it("filters case-insensitively via live search and combines with status filter", async () => {
@@ -512,6 +561,8 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
         eintrag(1, "Brechungsgesetz", { stand: "sitzt", abgehakt: true }),
         eintrag(2, "Brennweite", { stand: "unsicher", hinweis: "Sammellinse" }),
         eintrag(3, "Linsengleichung", { stand: "neu" }),
+        eintrag(4, "Totalreflexion", { stand: "neu" }),
+        eintrag(5, "Dispersion", { stand: "neu" }),
       ],
     };
     await zeige(<ZettelRand brett="B" />);
@@ -550,6 +601,8 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
         eintrag(1, "Übung zur Brechung", { stand: "neu" }),
         eintrag(2, "Größe des Bildes", { stand: "neu" }),
         eintrag(3, "Linsengleichung", { stand: "unsicher", hinweis: "Schärfe" }),
+        eintrag(4, "Totalreflexion", { stand: "neu" }),
+        eintrag(5, "Dispersion", { stand: "neu" }),
       ],
     };
     await zeige(<ZettelRand brett="B" />);
@@ -630,6 +683,9 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
       eintraege: [
         eintrag(1, "Brennweite", { stand: "unsicher" }),
         eintrag(2, "Linsengleichung", { stand: "neu" }),
+        eintrag(3, "Totalreflexion", { stand: "neu" }),
+        eintrag(4, "Dispersion", { stand: "neu" }),
+        eintrag(5, "Beugung", { stand: "neu" }),
       ],
     };
     await zeige(<ZettelRand brett="B" />);
@@ -653,7 +709,7 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
       z.querySelector("[data-testid=zettel-filter-alle]")?.getAttribute("aria-pressed"),
     ).toBe("true");
     expect(z.querySelector("[data-testid=zettel-filter-leer]")).toBeNull();
-    expect(z.querySelectorAll("ul > li")).toHaveLength(2);
+    expect(z.querySelectorAll("ul > li")).toHaveLength(5);
 
     // Status filter alone with 0 matches (no done entries).
     await act(async () =>
@@ -671,23 +727,26 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
     expect(zLeer.querySelector("[data-testid=zettel-filter-leer]")).toBeNull();
   });
 
-  it("also provides filter pills and live search inside ZettelImTutor", async () => {
+  it("also provides filter pills and live search inside ZettelImTutor from 5 entries on", async () => {
     stand = {
       zettelart: "vorwissen",
       offen: true,
       eintraege: [
         eintrag(1, "Brechungsgesetz", { stand: "sitzt", abgehakt: true }),
         eintrag(2, "Brennweite", { stand: "unsicher" }),
+        eintrag(3, "Linsengleichung", { stand: "neu" }),
+        eintrag(4, "Totalreflexion", { stand: "neu" }),
+        eintrag(5, "Dispersion", { stand: "sitzt", abgehakt: true }),
       ],
     };
     tutorBrett.setze({ brett: "B" } as never);
     await zeige(<ZettelImTutor ansicht="tutor" />);
     const imTutor = wo.querySelector("[data-testid=zettel-tutor]")!;
-    expect(imTutor.querySelectorAll("ul > li")).toHaveLength(2);
+    expect(imTutor.querySelectorAll("ul > li")).toHaveLength(5);
     await act(async () =>
       imTutor.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-offen]")!.click(),
     );
-    expect(imTutor.querySelectorAll("ul > li")).toHaveLength(1);
+    expect(imTutor.querySelectorAll("ul > li")).toHaveLength(3);
     expect(imTutor.querySelector("ul > li")?.textContent).toContain("Brennweite");
   });
 });
