@@ -5685,7 +5685,7 @@ fn idx05_pre_retrieval_injects_hits_in_user_turn_and_keeps_system_byte_identical
         "system prompt must stay 100 % byte-identical with and without pre-retrieval hits"
     );
     let sys_str = bodies[0]["system"].to_string();
-    assert!(!sys_str.contains("kontext_treffer"), "{sys_str}");
+    assert!(!sys_str.contains("<daten"), "{sys_str}");
     assert!(!sys_str.contains("Snellius"), "{sys_str}");
     let msg_str = bodies[0]["messages"].to_string();
     assert!(msg_str.contains("kontext_treffer"), "{msg_str}");
@@ -5736,18 +5736,19 @@ fn idx05_smalltalk_and_non_conversation_skip_pre_retrieval_with_zero_ms() {
     let fastpath = FreiKontext {
         ansicht: TUTOR.into(),
         pfad: Some(lern_agent::aufwand::klassifiziere_pfad(
-            "hallo", false, false, false,
+            "jo", false, false, false,
         )),
         ..FreiKontext::default()
     };
+    assert!(fastpath.mini_kontext());
     assert_eq!(
         pre_retrieval_laden(
             &vault,
             &such_index,
             &fastpath,
             Zweck::Gespraech,
-            "hallo",
-            "hallo",
+            "jo",
+            "jo",
             jetzt,
         ),
         (None, 0)

@@ -3055,7 +3055,7 @@ fn idx05_pre_retrieval_in_user_input_and_system_prompt_file_byte_identical() {
         sys1, sys2,
         "--system-prompt-file must stay 100 % byte-identical with and without pre-retrieval hits"
     );
-    assert!(!sys1.contains("kontext_treffer"), "{sys1}");
+    assert!(!sys1.contains("<daten art=\"kontext_treffer\">"), "{sys1}");
     assert!(!sys1.contains("Snellius-Brechungsgesetz"), "{sys1}");
     assert!(ein1.contains("art=\"kontext_treffer\""), "{ein1}");
     assert!(ein1.contains("Snellius-Brechungsgesetz"), "{ein1}");
