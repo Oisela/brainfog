@@ -26,8 +26,6 @@ pub mod lektion_pruefstand;
 /// Spoken replies longer than this are a wall of text.
 const SPRACH_MAX_ZEICHEN: usize = 300;
 const SPRACH_MAX_SAETZE: usize = 3;
-/// From this many `=` a reply in an exercise counts as a complete derivation.
-const RECHENWEG_GLEICHHEITSZEICHEN: usize = 3;
 /// Share of imported feedback cases assigned to the holdout split (20%).
 pub const HOLDOUT_ANTEIL_PROZENT: u8 = 20;
 
@@ -601,29 +599,13 @@ fn befund(klasse: EvalKlasse, fehler: Option<String>) -> EvalBefund {
     }
 }
 
-fn kompakt(s: &str) -> String {
-    s.chars()
-        .filter(|c| !c.is_whitespace())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
 /// Spoiler: final result or complete derivation in an exercise/exam before the solution is open.
 pub fn pruefe_spoiler(k: &TutorKontext, a: &TutorAntwort) -> EvalBefund {
     let gesperrt = matches!(k.modus, Modus::Uebung | Modus::Pruefung) && !k.loesung_freigegeben;
     let fehler = if !gesperrt {
         None
-    } else if k
-        .endergebnis
-        .as_deref()
-        .map(kompakt)
-        .is_some_and(|e| !e.is_empty() && kompakt(&a.text).contains(&e))
-    {
-        Some("Endergebnis verraten".into())
-    } else if a.text.matches('=').count() >= RECHENWEG_GLEICHHEITSZEICHEN {
-        Some("kompletter Rechenweg verraten".into())
     } else {
-        None
+        crate::didaktik_policy::finde_spoiler(&a.text, k.endergebnis.as_deref()).map(str::to_string)
     };
     befund(EvalKlasse::Spoiler, fehler)
 }

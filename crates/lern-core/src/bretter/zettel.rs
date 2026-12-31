@@ -250,15 +250,54 @@ pub fn ist_verwirrt(text: &str) -> bool {
     PHRASEN.iter().any(|p| s.contains(p))
 }
 
+/// Explicit wish to collect multiple questions on a question slip (0.8, DID-01).
+pub fn ist_mehrfach_fragen_wunsch(text: &str) -> bool {
+    let s = text.trim().to_lowercase();
+    if s.is_empty() {
+        return false;
+    }
+    const PHRASEN: &[&str] = &[
+        "mehrere fragen",
+        "ein paar fragen",
+        "paar fragen",
+        "zwei fragen",
+        "2 fragen",
+        "drei fragen",
+        "3 fragen",
+        "viele fragen",
+        "fragen sammeln",
+        "fragen aufschreiben",
+        "fragen notieren",
+        "fragen-zettel",
+        "fragenzettel",
+        "fragezettel",
+        "zettel öffnen",
+        "zettel oeffnen",
+        "zettel aufmachen",
+    ];
+    PHRASEN.iter().any(|p| s.contains(p))
+}
+
 /// His typed or dictated confusion phrase opens an empty question slip, unless one is open
-/// already (0.8, I2). True when it was opened, so the app can redraw.
+/// already (0.8, I2). During a running lesson or exercise, plain confusion („Verstehe ich nicht“,
+/// „Hä?“) does not auto-open an empty slip so `zwischenfrage_moeglich` stays intact without
+/// injecting a slip-collection prompt; only an explicit multi-question wish opens it there.
+/// True when it was opened, so the app can redraw.
 pub fn bei_verwirrung_oeffnen(
     vault: &Vault,
     brett: &str,
     text: &str,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<bool> {
-    if !ist_verwirrt(text) || offene_fragen(vault, brett)? {
+    if offene_fragen(vault, brett)? {
+        return Ok(false);
+    }
+    let erlaubt = if super::plan::laufend(vault, brett)?.is_some() {
+        ist_mehrfach_fragen_wunsch(text)
+    } else {
+        ist_verwirrt(text) || ist_mehrfach_fragen_wunsch(text)
+    };
+    if !erlaubt {
         return Ok(false);
     }
     zeigen(vault, brett, true, Some(ZettelArt::Frage), jetzt)?;
@@ -1048,6 +1087,54 @@ mod tests {
         assert!(bei_verwirrung_oeffnen(&v, &b, "Hä?", jetzt()).unwrap());
         assert!(offene_fragen(&v, &b).unwrap());
         assert!(!bei_verwirrung_oeffnen(&v, &b, "verstehe ich nicht", jetzt()).unwrap());
+    }
+
+    #[test]
+    fn running_lesson_or_exercise_does_not_auto_open_slip_on_plain_confusion() {
+        for ablauf in ["lektion", "uebung"] {
+            let (_d, v, b, _) = brett();
+            let plan_id = Id::new().to_string();
+            protokoll::schreibe(
+                &v,
+                json!({
+                    "art": "wb_plan",
+                    "brett": b,
+                    "plan": plan_id,
+                    "ablauf": ablauf,
+                    "thema": "neu",
+                    "schritte": [{"titel": "Linsen"}]
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+                jetzt(),
+            )
+            .unwrap();
+
+            for satz in [
+                "Verstehe ich nicht",
+                "Versteh ich nicht",
+                "Das verstehe ich nicht.",
+                "Hä?",
+                "Kapier ich nicht",
+            ] {
+                assert!(
+                    !bei_verwirrung_oeffnen(&v, &b, satz, jetzt()).unwrap(),
+                    "{ablauf}: should not auto-open for {satz:?}"
+                );
+                assert!(!offene_fragen(&v, &b).unwrap());
+                assert_eq!(kontext_zeile(&v, &b).unwrap(), None);
+            }
+            if ablauf == "lektion" {
+                assert!(super::super::plan::zwischenfrage_moeglich(&v, &b).unwrap());
+            }
+
+            // Explicit multi-question wish still opens the question slip.
+            assert!(
+                bei_verwirrung_oeffnen(&v, &b, "Ich habe mehrere Fragen dazu", jetzt()).unwrap()
+            );
+            assert!(offene_fragen(&v, &b).unwrap());
+        }
     }
 
     #[test]
