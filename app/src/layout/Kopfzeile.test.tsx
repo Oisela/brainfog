@@ -10,6 +10,7 @@ import { setzeDevBadgeFuerTest, setzeDevBadgeZurueck } from "../feedback/threadB
 import { lektionFenster } from "../brett/lektion";
 import { messen } from "../brett/messen/messen";
 import { tafelReiter } from "../buehne/tafelReiter";
+import { setzeInspektorAktiv } from "../inspektor/aktiv";
 import { schlussSignal } from "../tag/schlussSignal";
 import { ORTE, type AnsichtId } from "./ansichten";
 import { Kopfzeile } from "./Kopfzeile";
@@ -30,6 +31,7 @@ describe("Kopfzeile", () => {
     setzeAntwortenZurueck();
     setzeDevBadgeZurueck();
     setzeEntwicklerModus(false);
+    setzeInspektorAktiv(false);
     tafelReiter.leere();
     onWaehle.mockClear();
     onFokus.mockClear();
@@ -526,6 +528,53 @@ describe("Kopfzeile", () => {
       expect(document.activeElement, `${label} keyboard`).toBe(btn);
       await act(async () => btn.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
       expect(document.activeElement, `${label} mouse`).not.toBe(btn);
+    }
+  });
+
+  it("keeps .kopf-mitte in flex flow so minimized preparations cannot overlap the Glasbox pill (Karte 3495)", async () => {
+    const css = readFileSync("src/layout/layout.css", "utf8");
+    const stil = document.createElement("style");
+    stil.textContent =
+      readFileSync("src/design/tokens.css", "utf8") +
+      "\n" +
+      readFileSync("src/design/base.css", "utf8") +
+      "\n" +
+      css +
+      "\n" +
+      readFileSync("src/glassbox/pille.css", "utf8");
+    document.head.appendChild(stil);
+    try {
+      setzeInspektorAktiv(true);
+      await zeige("heute");
+      const kopfMitte = ziel.querySelector<HTMLElement>(".kopf-mitte")!;
+      const kopfRechts = ziel.querySelector<HTMLElement>(".kopf-rechts")!;
+      const pille = ziel.querySelector<HTMLButtonElement>('[data-testid="glassbox-pille"]')!;
+      expect(pille).not.toBeNull();
+      expect(kopfRechts.contains(pille)).toBe(true);
+
+      let id = "";
+      act(() => {
+        id = lektionFenster.oeffne({});
+        lektionFenster.melde({ was: "Lektion", art: "laeuft" }, id);
+        lektionFenster.setzeKlein(true, id);
+      });
+
+      const csMitte = getComputedStyle(kopfMitte);
+      expect(csMitte.position).not.toBe("absolute");
+      expect(csMitte.transform).not.toContain("translate");
+      expect(csMitte.minWidth).toMatch(/^0(px)?$/);
+      expect(csMitte.overflow).toBe("hidden");
+
+      const csRechts = getComputedStyle(kopfRechts);
+      expect(csRechts.flexGrow).toBe("0");
+      expect(csRechts.flexShrink).toBe("0");
+
+      // When .kopf-mitte holds a visible chip, it centers itself with margin auto and resets .kopf-rechts margin-left.
+      expect(css).toMatch(/\.kopf-mitte:has\(> :not\(\.kopf-marken:empty\)\)\s*\+\s*\.kopf-rechts\s*\{[^}]*margin-left:\s*0/);
+
+      act(() => lektionFenster.leere());
+    } finally {
+      stil.remove();
     }
   });
 });
