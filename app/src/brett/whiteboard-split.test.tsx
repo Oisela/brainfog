@@ -284,6 +284,12 @@ describe("Karte 3506: Whiteboard Zwei-Spalten-Split (Theorie anpinnen links, Sch
     // Respects reduced/disabled animations and uses no raw hex colors
     expect(css).toContain(':root[data-anim="aus"]');
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+
+    // Narrow .wb-kopf (e.g. 1024px with PDF + Tutor open) stacks rows and allows .brett-steuerung to wrap without clipping
+    const tutorCss = lies("../tutor/tutor-seite.css");
+    const brettCss = lies("./brett.css");
+    expect(tutorCss).toContain("@container wb-kopf (max-width: 440px)");
+    expect(brettCss).toMatch(/\.brett-steuerung\s*\{[^}]*flex-wrap:\s*wrap;/);
   });
 
   it("5. keeps touch interactive and preserves .im-split during loading in split solution sheet, and scopes theory pins per board", async () => {

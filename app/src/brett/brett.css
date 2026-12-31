@@ -328,8 +328,11 @@
   flex-shrink: 0;
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s2);
+  max-width: 100%;
+  box-sizing: border-box;
   padding: var(--s1);
   background: var(--sheet);
   border: 1px solid var(--rule);
