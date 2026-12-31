@@ -12,6 +12,7 @@
 //! The functions expect the events in log order, as `log::read_all` returns them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use chrono::{DateTime, Duration, FixedOffset, Local, SecondsFormat};
 use serde::{Deserialize, Serialize};
@@ -224,7 +225,7 @@ pub fn aktive_schriftliche_pruefung_in(events: &[Event]) -> Option<Id> {
 
 /// Vault helper for [`aktive_schriftliche_pruefung_in`].
 pub fn aktive_schriftliche_pruefung(vault: &Vault) -> Result<Option<Id>> {
-    Ok(aktive_schriftliche_pruefung_in(&lade(vault)?))
+    Ok(aktive_schriftliche_pruefung_in(&lade(vault)?.events))
 }
 
 // ---------------------------------------------------------------------------
@@ -628,8 +629,8 @@ fn jetzt() -> DateTime<FixedOffset> {
     Local::now().fixed_offset()
 }
 
-fn lade(vault: &Vault) -> Result<Vec<Event>> {
-    Ok(log::read_all(&vault.path("sitzungen"))?.events)
+fn lade(vault: &Vault) -> Result<Arc<log::LogRead>> {
+    log::read_shared(&vault.path("sitzungen"))
 }
 
 pub(crate) fn anhaengen(
@@ -796,7 +797,7 @@ fn nach(v: &Verlauf, t: DateTime<FixedOffset>) -> DateTime<FixedOffset> {
 }
 
 fn pausiere_at(vault: &Vault, probe: Id, t: DateTime<FixedOffset>) -> Result<()> {
-    let v = bekannte_probe(&lade(vault)?, probe)?;
+    let v = bekannte_probe(&lade(vault)?.events, probe)?;
     if v.phase != Phase::Laeuft {
         return Err(wrong_phase(probe, "running"));
     }
@@ -813,7 +814,7 @@ pub fn weiter(vault: &Vault, probe: Id) -> Result<()> {
 }
 
 fn weiter_at(vault: &Vault, probe: Id, t: DateTime<FixedOffset>) -> Result<()> {
-    let v = bekannte_probe(&lade(vault)?, probe)?;
+    let v = bekannte_probe(&lade(vault)?.events, probe)?;
     if v.phase != Phase::Pausiert {
         return Err(wrong_phase(probe, "paused"));
     }
@@ -831,7 +832,7 @@ pub fn gib_ab(vault: &Vault, probe: Id) -> Result<()> {
 }
 
 fn gib_ab_at(vault: &Vault, probe: Id, t: DateTime<FixedOffset>) -> Result<()> {
-    let v = bekannte_probe(&lade(vault)?, probe)?;
+    let v = bekannte_probe(&lade(vault)?.events, probe)?;
     if v.phase == Phase::Abgegeben {
         return Err(wrong_phase(probe, "not handed in yet"));
     }
@@ -863,7 +864,7 @@ fn erwarte_at(
     nr: Option<&str>,
     t: DateTime<FixedOffset>,
 ) -> Result<()> {
-    let v = bekannte_probe(&lade(vault)?, probe)?;
+    let v = bekannte_probe(&lade(vault)?.events, probe)?;
     check_probe(&v, pruefung)?;
     if v.phase != Phase::Abgegeben {
         return Err(wrong_phase(probe, "handed in"));
@@ -963,7 +964,7 @@ fn korrigiere_mit(
     vorschlag: Option<(&str, Option<f64>)>,
     t: DateTime<FixedOffset>,
 ) -> Result<()> {
-    let v = bekannte_probe(&lade(vault)?, probe)?;
+    let v = bekannte_probe(&lade(vault)?.events, probe)?;
     check_probe(&v, pruefung)?;
     if v.phase != Phase::Abgegeben {
         return Err(Error::InvalidEvent(
@@ -1616,7 +1617,7 @@ mod tests {
     }
 
     fn events_of(vault: &Vault) -> Vec<Event> {
-        lade(vault).unwrap()
+        lade(vault).unwrap().events.clone()
     }
 
     #[test]
