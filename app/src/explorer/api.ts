@@ -113,6 +113,9 @@ export const explorerApi = {
   /** Updates a subject's PDF source order and optional `hauptskriptum` (`lern_core::quellenrang`). */
   quellenRangSetzen: (fach: string, quellen: string[], hauptskriptum: string | null) =>
     quellenRangSetzen(fach, quellen, hauptskriptum),
+  /** Sets or clears `hauptskriptum` directly on a Cortex that has no matching `Fach` (FB3468). */
+  cortexHauptskriptumSetzen: (vault: string, ordner: string, datei: string | null) =>
+    invoke<QuellenRang>("cortex_hauptskriptum_setzen", { vault, ordner, datei }),
 };
 
 export type ExplorerApi = typeof explorerApi;
