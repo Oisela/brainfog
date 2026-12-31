@@ -90,7 +90,7 @@ describe("PlanUpdateHinweis", () => {
     await act(async () => knopf("Plan updaten")!.click());
     await act(() => vi.waitFor(() => expect(document.querySelector("[data-testid='plan-wizard'] h2")?.textContent).toContain("Stoff Fach für Fach")));
     expect(document.body.textContent).toContain("Bestehenden Stand updaten");
-    expect(document.body.textContent).toContain("Schritt 2 von 4");
+    expect(document.body.textContent).toContain("Schritt 1 von 4");
   });
 
   it("persists snooze via Später and hides the banner without reloading Home", async () => {

@@ -56,10 +56,10 @@ import {
 } from "./tutor";
 import "./plan-wizard.css";
 
-// Guided 4-step plan wizard (0.8.90, PA2-01/PA2-02):
-// 1. Planungs-Chat (optional, 1-click skip, carries context into later steps & proposal prompt)
-// 2. Stoff Fach für Fach (subject-by-subject navigation, all Cortex docs + status + type dropdown)
-// 3. Zeit & Lerntage (first the scope chosen in step 2, then learning time, budgets and what they add up to)
+// Guided 4-step plan wizard (0.8.90, PA2-01/PA2-02; subjects first in 0.8.92, FB3466):
+// 1. Stoff Fach für Fach (subject-by-subject navigation, all Cortex docs + status + type dropdown)
+// 2. Planungs-Chat (optional, 1-click skip, carries context into later steps & proposal prompt)
+// 3. Zeit & Lerntage (first the scope chosen in step 1, then learning time, budgets and what they add up to)
 // 4. Plan-Vorschlag (proposal with reasons and refinement; only "Plan übernehmen" writes the plan)
 
 /** IDs of the rules and memories known when the wizard last took a plan; a setting of this device, not vault content. */
@@ -67,8 +67,8 @@ import "./plan-wizard.css";
 export const ABGLEICH_KEY = "lern.plan-wizard.abgleich";
 
 const SCHRITTE = [
-  ["Planungs-Chat", "Planning chat"],
   ["Stoff Fach für Fach", "Material by subject"],
+  ["Planungs-Chat", "Planning chat"],
   ["Zeit & Lerntage", "Time & study days"],
   ["Plan-Vorschlag", "Plan proposal"],
 ] as const;
@@ -272,7 +272,7 @@ export function PlanWizard({
   }, [aktive.length, fachIndex]);
 
   useEffect(() => {
-    if (schritt !== 1 && schritt !== 2 && !tutorOffen) return;
+    if (schritt !== 0 && schritt !== 2 && !tutorOffen) return;
     let aktiv = true;
     for (const id of aktiveIds.split(" ").filter(Boolean)) {
       const seq = (quellenSeqRef.current[id] ?? 0) + 1;
@@ -294,7 +294,7 @@ export function PlanWizard({
   }, [schritt, tutorOffen, aktiveIds, api]);
 
   useEffect(() => {
-    if (schritt !== 1 && schritt !== 2) return;
+    if (schritt !== 0 && schritt !== 2) return;
     if (!api.cortexDateien) {
       setDateien([]);
       return;
@@ -1035,7 +1035,7 @@ export function PlanWizard({
     );
   }
 
-  /** What step 2 left to learn: the ground on which the days are handed out (2982). */
+  /** What step 1 left to learn: the ground on which the days are handed out (2982). */
   function umfangAnzeige() {
     const laedt = dateien === null || aktive.some((f) => !quellen[f.id]);
     const zeilen = aktive.map((f) => ({
@@ -1050,7 +1050,7 @@ export function PlanWizard({
       <section data-testid="plan-wizard-umfang">
         <div className="plan-wizard-kopf">
           <h3>{t("Dein Umfang", "Your scope")}</h3>
-          <button type="button" className="verweis" disabled={laeuft} onClick={() => schrittWechseln(1)}>
+          <button type="button" className="verweis" disabled={laeuft} onClick={() => schrittWechseln(0)}>
             {t("Stoff ändern", "Change material")}
           </button>
         </div>
@@ -1756,8 +1756,8 @@ export function PlanWizard({
             }}
           />
         </div>
-        {schritt === 0 && schrittPlanungsChat()}
-        {schritt === 1 && schrittStoff()}
+        {schritt === 0 && schrittStoff()}
+        {schritt === 1 && schrittPlanungsChat()}
         {schritt === 2 && schrittZeit()}
         {schritt === 3 && schrittVorschau()}
       </>

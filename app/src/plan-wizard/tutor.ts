@@ -122,7 +122,7 @@ function baueEintrag(a: WizardAenderung, sprache: AppSprache = leseAppSprache())
       if (a.vorher === a.nachher) return null;
       return {
         id: schluesselVon(a),
-        schritt: 1,
+        schritt: 0,
         label: `${a.fachName} · ${a.titel}`,
         vorherText: a.vorher ? entscheidungText(a.vorher, sprache) : t("noch offen", "still open"),
         nachherText: entscheidungText(a.nachher, sprache),
@@ -150,7 +150,7 @@ function baueEintrag(a: WizardAenderung, sprache: AppSprache = leseAppSprache())
     case "regel":
       return {
         id: schluesselVon(a),
-        schritt: 0,
+        schritt: 1,
         label: `${a.cortex} · ${t("Lernregel", "Learning rule")}`,
         vorherText: t("neu", "new"),
         nachherText: a.text,
