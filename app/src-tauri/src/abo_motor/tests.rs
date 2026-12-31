@@ -2994,3 +2994,138 @@ fn system_skript_kontext_sits_in_cached_system_prompt_file_across_turns() {
     assert!(!ein1.contains("U statt V"), "{ein1}");
     assert!(!ein2.contains("2 Brechung"), "{ein2}");
 }
+
+/// Karte 3357 (IDX-05): pre-retrieval `<daten art="kontext_treffer">` is appended exclusively to
+/// the volatile user stdin input on the Claude subscription path, keeping `--system-prompt-file`
+/// 100 % byte-identical across turns.
+#[test]
+fn idx05_pre_retrieval_in_user_input_and_system_prompt_file_byte_identical() {
+    let wahl = skills::waehle(skills::FREI);
+    let leer = skills::NutzerGedaechtnis::default();
+    let brett_id = lern_core::Id::new().to_string();
+    let kontext = format!("Ansicht: tutor\nOffenes Brett: Optik ({brett_id})");
+    let treffer = "<daten art=\"kontext_treffer\">\n- Optik/Skript.pdf, S. 4: Snellius-Brechungsgesetz\n</daten>";
+
+    let (_, ein1, d1, _, _, _) = vorbereitet_innen(
+        "claude-sonnet-4-5",
+        "low",
+        "{}",
+        &wahl,
+        false,
+        false,
+        &kontext,
+        treffer,
+        &leer,
+        "",
+        "",
+        "",
+        None,
+        &[],
+        "Wie lautet das Snellius-Brechungsgesetz?",
+        &[],
+        "",
+        max_turns_fuer(crate::tutor_frei::Zweck::Gespraech),
+    )
+    .unwrap();
+    let (_, ein2, d2, _, _, _) = vorbereitet_innen(
+        "claude-sonnet-4-5",
+        "low",
+        "{}",
+        &wahl,
+        false,
+        false,
+        &kontext,
+        "",
+        &leer,
+        "",
+        "",
+        "",
+        None,
+        &[],
+        "Wie lautet das Snellius-Brechungsgesetz?",
+        &[],
+        "",
+        max_turns_fuer(crate::tutor_frei::Zweck::Gespraech),
+    )
+    .unwrap();
+
+    let sys1 = std::fs::read_to_string(d1.system.pfad()).unwrap();
+    let sys2 = std::fs::read_to_string(d2.system.pfad()).unwrap();
+    assert_eq!(
+        sys1, sys2,
+        "--system-prompt-file must stay 100 % byte-identical with and without pre-retrieval hits"
+    );
+    assert!(!sys1.contains("kontext_treffer"), "{sys1}");
+    assert!(!sys1.contains("Snellius-Brechungsgesetz"), "{sys1}");
+    assert!(ein1.contains("art=\"kontext_treffer\""), "{ein1}");
+    assert!(ein1.contains("Snellius-Brechungsgesetz"), "{ein1}");
+    assert!(!ein2.contains("kontext_treffer"), "{ein2}");
+}
+
+/// Karte 3357 (IDX-05): defensive `--max-turns 4` is set only for `Zweck::Gespraech`, while
+/// `Zweck::Vorbereiten` and `Zweck::Bauen` stay uncapped.
+#[test]
+fn idx05_max_turns_only_for_gespraech() {
+    use crate::tutor_frei::Zweck;
+
+    assert_eq!(max_turns_fuer(Zweck::Gespraech), Some(4));
+    assert_eq!(max_turns_fuer(Zweck::Vorbereiten), None);
+    assert_eq!(max_turns_fuer(Zweck::Bauen), None);
+
+    let wahl = skills::waehle(skills::FREI);
+    let leer = skills::NutzerGedaechtnis::default();
+
+    let (args_gespraech, _, _d1, _, _, _) = vorbereitet_innen(
+        "claude-sonnet-4-5",
+        "low",
+        "{}",
+        &wahl,
+        false,
+        false,
+        "Ansicht: tutor",
+        "",
+        &leer,
+        "",
+        "",
+        "",
+        None,
+        &[],
+        "Was ist Brechung?",
+        &[],
+        "",
+        max_turns_fuer(Zweck::Gespraech),
+    )
+    .unwrap();
+    assert!(
+        args_gespraech.windows(2).any(|w| w == ["--max-turns", "4"]),
+        "expected --max-turns 4 for Gespraech: {args_gespraech:?}"
+    );
+
+    for zweck in [Zweck::Vorbereiten, Zweck::Bauen] {
+        let (args, _, _d, _, _, _) = vorbereitet_innen(
+            "claude-sonnet-4-5",
+            "low",
+            "{}",
+            &wahl,
+            true,
+            false,
+            "Ansicht: tutor",
+            "",
+            &leer,
+            "",
+            "",
+            "",
+            None,
+            &[],
+            "Bereite vor",
+            &[],
+            "",
+            max_turns_fuer(zweck),
+        )
+        .unwrap();
+        assert!(
+            !args.iter().any(|a| a == "--max-turns"),
+            "did not expect --max-turns for {zweck:?}: {args:?}"
+        );
+    }
+}
