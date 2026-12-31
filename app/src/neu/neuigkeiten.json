@@ -1,4 +1,103 @@
 {
+  "0.8.91": [
+    {
+      "id": "plan-assistent-v2-0891",
+      "titel": "Plan-Assistent v2 mit 4-Schritte-Ablauf",
+      "titel_en": "Plan Assistant v2 with 4-step workflow",
+      "kurz": "Planungs-Chat, Fach-für-Fach-Ansicht & Umfang vor Zeit.",
+      "kurz_en": "Planning chat, subject-by-subject view & scope before time.",
+      "satz": "Der neue Plan-Assistent führt dich in vier klaren Schritten mit Planungs-Chat und Fach-für-Fach-Ansicht durch die Planung, fragt zuerst nach dem Stoffumfang vor dem Zeitbudget und zeigt dir direkt eine Stundenvorschau am Plan-Vorschlag.",
+      "satz_en": "The new Plan Assistant guides you through planning in four clear steps with a planning chat and subject-by-subject view, asks for study scope before time budget, and shows an hour preview right on the plan proposal.",
+      "ziel": "heute",
+      "probier": "Öffne unter Heute den Plan-Assistenten und erstelle einen Lernplan Schritt für Schritt.",
+      "probier_en": "Open the Plan Assistant from Home and build a study plan step by step.",
+      "art": "feature",
+      "grafik": "wiederholen"
+    },
+    {
+      "id": "glasbox-live-fenster-0891",
+      "titel": "Abkoppelbares Live-Glasbox-Fenster",
+      "titel_en": "Detachable live Glassbox window",
+      "kurz": "Live-Einblick mit Roh-Beweis und 1-Klick-Feedback.",
+      "kurz_en": "Live inspection with raw proof and 1-click feedback.",
+      "satz": "Du kannst die Glasbox jetzt als eigenes Live-Fenster abkoppeln, dort jeden KI-Zug samt Roh-Beweis live verfolgen und Auffälligkeiten direkt mit einem Klick als Feedback melden.",
+      "satz_en": "You can now detach the Glassbox into its own live window, follow every AI turn with raw proof in real time, and report issues directly with 1-click feedback.",
+      "ziel": "bau/einblick",
+      "probier": "Öffne im Bau-Bereich den Einblick und kopple das Live-Glasbox-Fenster ab, während der Tutor arbeitet.",
+      "probier_en": "Open Inspection in the Build section and detach the live Glassbox window while the tutor is running.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "feedback-threads-popup-0891",
+      "titel": "Feedback-Threads-Popup & gespeicherte Position",
+      "titel_en": "Feedback threads popup & saved window position",
+      "kurz": "Zentriertes Popup, Empfohlen-Badge & Großansicht.",
+      "kurz_en": "Centered popup, Recommended badge & expanded view.",
+      "satz": "Rückmeldungen öffnen sich jetzt übersichtlich im zentrierten Threads-Popup mit Empfohlen-Badge und Großansicht, und das Feedback-Fenster merkt sich seine Position und Größe dauerhaft.",
+      "satz_en": "Feedback threads now open cleanly in a centered popup with a Recommended badge and expanded view, and the feedback window persistently remembers its position and size.",
+      "ziel": "bau/feedback",
+      "probier": "Öffne das Feedback-Fenster, verschiebe es an deine Wunschstelle und sieh dir einen Thread in der Großansicht an.",
+      "probier_en": "Open the feedback window, move it where you want it, and view a thread in the expanded view.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "englische-oberflaeche-0891",
+      "titel": "Englische Oberfläche für Shell, Tutor & Erststart",
+      "titel_en": "English UI for Shell, Tutor & First-Run",
+      "kurz": "Statusleiste, Tutor, Erststart, Feedback & Update auf Englisch.",
+      "kurz_en": "Status bar, tutor, first-run, feedback & updates in English.",
+      "satz": "Shell-Chrome, Statusleiste, Sync-Anzeige, Tastaturhilfe, Erststart, Vault-Wahl, Plan-Assistent, Tutor-Verbindungen, Budget, Modelle, Feedback-Overlay, Update-Dialog und „Was ist neu“ sind jetzt auf Englisch verfügbar.",
+      "satz_en": "Shell chrome, status bar, sync indicator, keyboard help, first-run, vault picker, Plan Assistant, tutor connections, budget, models, feedback overlay, update UI, and “What’s new” are now available in English.",
+      "ziel": "einstellungen/darstellung",
+      "probier": "Wechsle unter Einstellungen › Darstellung auf Englisch und prüfe Start, Statusleiste und Tutor.",
+      "probier_en": "Switch to English under Settings › Appearance and check Home, the status bar, and Tutor.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "wal-suchindex-watcher-0891",
+      "titel": "Hintergrund-Watcher & geteilter WAL-Suchindex",
+      "titel_en": "Background watcher & shared WAL search index",
+      "kurz": "Inkrementelle Aktualisierung ohne Blockieren.",
+      "kurz_en": "Incremental updates without blocking.",
+      "satz": "Ein Hintergrund-Watcher hält den geteilten WAL-Suchindex über Inkremental-Hooks laufend aktuell, während Streaming, Suchbudget und Byte-Schätzung die KI-Anfragen im Hintergrund straffer halten.",
+      "satz_en": "A background watcher keeps the shared WAL search index up to date via incremental hooks, while streaming, search budgets, and byte estimation keep AI requests leaner.",
+      "ziel": "tutor",
+      "probier": "Ändere eine Notiz oder füge eine Datei hinzu und frage den Tutor direkt danach.",
+      "probier_en": "Edit a note or add a file and ask the tutor about it right away.",
+      "art": "feature",
+      "grafik": "dokument"
+    },
+    {
+      "id": "notizen-brett-wache-0891",
+      "titel": "Behoben: Notiz-Überschriften & Brett-Wache",
+      "titel_en": "Fixed: Note headings & board watcher",
+      "satz": "Setext-Überschriften in der Live-Preview springen beim Tippen nicht mehr in der Größe, und die Brett-Wache wartet eigene Schreibvorgänge sauber ab, ohne fälschlich einen veralteten Stand zu melden.",
+      "satz_en": "Setext headings in live preview no longer jump in size while typing, and the board watcher waits for own writes to finish without falsely reporting a stale state.",
+      "ziel": "notizen",
+      "art": "bug"
+    },
+    {
+      "id": "cortex-vorverarbeitung-0891",
+      "titel": "Behoben: Cortex-Ansicht, Vorverarbeitung & Notations-Sync",
+      "titel_en": "Fixed: Cortex view, background preprocessing & notation sync",
+      "satz": "Vorbereitung und Dateien-Ansicht bleiben zuverlässig im aktiven Cortex, Hintergrund-Vorverarbeitung ist sauber entkoppelt, der Geführt-Fallback greift verlässlich und Notations-Deltas werden synchronisiert.",
+      "satz_en": "Preparation and the files view stay reliably inside the active Cortex, background preprocessing is decoupled, the guided fallback works reliably, and notation deltas stay in sync.",
+      "ziel": "gehirn",
+      "art": "bug"
+    },
+    {
+      "id": "lifecycle-sprache-perf-0891",
+      "titel": "Behoben: Vault-Wechsel, Scribe-Diktat & Hintergrund-Tempo",
+      "titel_en": "Fixed: Vault switching, Scribe dictation & background responsiveness",
+      "satz": "Vault-Wechsel, Restore und App-Beenden räumen alle Hintergrund-Tasks sauber auf, das Scribe-Diktat schützt den Audiokanal mit Kapazitätsgrenze und Timeout, und Start, Datei-I/O sowie der Decision-Router laufen spürbar flüssiger.",
+      "satz_en": "Vault switching, restore, and app shutdown cleanly tear down background tasks, Scribe dictation bounds its audio channel with a send timeout, and startup, file I/O, and the decision router run noticeably smoother.",
+      "ziel": "heute",
+      "art": "bug"
+    }
+  ],
   "0.8.90": [
     {
       "id": "instant-index-v7-0890",
