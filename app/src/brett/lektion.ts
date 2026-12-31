@@ -638,7 +638,16 @@ const KACHEL = { b: 960 / EINHEIT, h: 540 / EINHEIT };
 /** Between two chapters on the board, in units (rule 6: the next one to the right). */
 const ABSTAND = 4;
 
+export type AbspielOrt = {
+  brett: string;
+  plan: string | null;
+  punkt: number;
+  zeile: number;
+  tafel: string | null;
+};
+
 interface Abspiel {
+  brett: string;
   abschnitte: ErklaerAbschnitt[];
   /** The step of the plan played now, `null` before the first. */
   punkt: number | null;
@@ -650,6 +659,8 @@ interface Abspiel {
   lauf?: AbortController;
   /** Stopped by pause, so resuming continues right here. */
   pausiert?: boolean;
+  /** Paused coordinates during a side-question branch (Karte 3352). */
+  seitenast?: AbspielOrt;
 }
 export type AbspielFrageStand = {
   brett: string;
@@ -734,6 +745,31 @@ const sende = (tafel: string | null, befehle: Befehl[]) => {
   for (const x of befehle) b?.befehl(x);
 };
 
+function istAbspielSpielt(brett: string): boolean {
+  const s = chat.zustand().spielt;
+  return !!s && s.brett === brett && s.block.startsWith("abspiel:");
+}
+
+function setzeAbspielSpielt(a: Abspiel, aktiv: boolean) {
+  if (aktiv && a.tafel) {
+    chat.setze({
+      spielt: {
+        brett: a.brett,
+        block: `abspiel:${a.punkt ?? 0}`,
+        kachel: kachelEl.get(a.tafel) ?? a.tafel,
+      },
+    });
+    return;
+  }
+  if (istAbspielSpielt(a.brett)) chat.setze({ spielt: null });
+}
+
+function leereAbspielSeitenast(a: Abspiel) {
+  a.seitenast = undefined;
+  const s = chat.zustand().seitenast;
+  if (s && s.brett === a.brett && s.punkt !== undefined) chat.setze({ seitenast: null });
+}
+
 function spiele(a: Abspiel, ende?: AbortSignal): Promise<void> | undefined {
   const ab = abschnittVon(a);
   const zeile = ab?.drehbuch[a.zeile];
@@ -751,15 +787,47 @@ function halte(a: Abspiel) {
 
 chat.abonniere(() => {
   if (chat.zustand().angehalten) {
+    const manuell = !!chat.zustand().halt;
     for (const a of abspiele.values()) {
-      if (a.lauf) a.pausiert = true;
+      const lief = !!a.lauf;
       halte(a);
+      if (lief) {
+        a.pausiert = true;
+        if (!manuell && a.punkt !== null) {
+          const ort: AbspielOrt = {
+            brett: a.brett,
+            plan: plan.stand(a.brett)?.plan ?? null,
+            punkt: a.punkt,
+            zeile: a.zeile,
+            tafel: a.tafel,
+          };
+          a.seitenast = ort;
+          chat.setze({
+            seitenast: {
+              brett: a.brett,
+              plan: ort.plan,
+              punkt: ort.punkt,
+              zeile: ort.zeile,
+              zurueck: () => void abspiel.zurueck(a.brett),
+            },
+          });
+        }
+      }
     }
   } else {
     const aktiv = tutorBrett.zustand()?.brett;
     for (const [brett, a] of abspiele) {
       if (a.pausiert && !gestoppteBretter.has(brett) && brett === aktiv && a.tafel && kacheln.has(a.tafel)) {
+        const ort = a.seitenast;
         a.pausiert = false;
+        leereAbspielSeitenast(a);
+        if (ort) {
+          a.punkt = ort.punkt;
+          a.zeile = ort.zeile;
+          a.tafel = ort.tafel;
+          const ab = abschnittVon(a);
+          if (ab && a.tafel) sende(a.tafel, nachspielen(ab.drehbuch, a.zeile));
+        }
         spieleKachel(a);
       }
     }
@@ -778,9 +846,11 @@ export const halteBrett = (brett: string) => {
   const a = abspiele.get(brett);
   if (a) {
     a.pausiert = false;
+    leereAbspielSeitenast(a);
     a.frageIndex = null;
     setzeAbspielFrage(brett);
     halte(a);
+    setzeAbspielSpielt(a, false);
   }
 };
 export const starteBrett = (brett: string) => void gestoppteBretter.delete(brett);
@@ -794,6 +864,7 @@ function spieleKachel(a: Abspiel, weiterlaufen = true) {
   halte(a);
   const el = a.tafel ? kachelEl.get(a.tafel) : undefined;
   if (el) document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: el }));
+  setzeAbspielSpielt(a, true);
   const lauf = (a.lauf = new AbortController());
   void (async () => {
     for (;;) {
@@ -802,7 +873,10 @@ function spieleKachel(a: Abspiel, weiterlaufen = true) {
       if (!weiterlaufen || lauf.signal.aborted || !ab || a.zeile + 1 >= ab.drehbuch.length) break;
       a.zeile++;
     }
-    if (a.lauf === lauf) a.lauf = undefined;
+    if (a.lauf === lauf) {
+      a.lauf = undefined;
+      if (!a.pausiert) setzeAbspielSpielt(a, false);
+    }
   })();
 }
 
@@ -865,7 +939,7 @@ export const abspiel = {
   /** After Go: the board plays the sections of the preparation `plan`. */
   beginne(brett: string, abschnitte: ErklaerAbschnitt[]) {
     setzeLegeFehler(brett);
-    abspiele.set(brett, { abschnitte, punkt: null, zeile: 0, frageIndex: null, tafel: null });
+    abspiele.set(brett, { brett, abschnitte, punkt: null, zeile: 0, frageIndex: null, tafel: null });
     setzeAbspielFrage(brett);
   },
   /** Stops running playback and clears pause state when leaving `brett`. */
@@ -873,7 +947,9 @@ export const abspiel = {
     const a = abspiele.get(brett);
     if (!a) return;
     a.pausiert = false;
+    leereAbspielSeitenast(a);
     halte(a);
+    setzeAbspielSpielt(a, false);
   },
   /** E5: the board's pointer hands over to the explanation tile laid as element `el`, at `punkt` (shares of the tile). */
   mausAn(el: string, punkt: [number, number]) {
@@ -887,7 +963,9 @@ export const abspiel = {
       for (const a of abspiele.values()) {
         if (a.tafel === tafel) {
           a.pausiert = false;
+          leereAbspielSeitenast(a);
           halte(a);
+          setzeAbspielSpielt(a, false);
         }
       }
       return;
@@ -913,11 +991,44 @@ export const abspiel = {
   },
   /** The tafel the played lesson on `brett` speaks about now, so "Zum Schritt" finds its tile. */
   tafel: (brett: string): string | null => abspiele.get(brett)?.tafel ?? null,
+  /** Paused `(plan, punkt, zeile)` coordinates during an active side-question branch, or `null`. */
+  pausiertOrt: (brett: string): AbspielOrt | null => abspiele.get(brett)?.seitenast ?? null,
+  /** Returns from a side-question branch to the exact paused `(punkt, zeile)` and tile. */
+  zurueck(brett: string): boolean {
+    const a = abspiele.get(brett);
+    if (!a || !a.pausiert) return false;
+    const ort = a.seitenast;
+    if (ort) {
+      a.punkt = ort.punkt;
+      a.zeile = ort.zeile;
+      a.tafel = ort.tafel;
+    }
+    const ab = abschnittVon(a);
+    if (!ab) {
+      a.pausiert = false;
+      leereAbspielSeitenast(a);
+      setzeAbspielSpielt(a, false);
+      return false;
+    }
+    a.pausiert = false;
+    leereAbspielSeitenast(a);
+    starteBrett(brett);
+    freiSteuerung.gestoppt = null;
+    if (a.tafel && kacheln.has(a.tafel)) sende(a.tafel, nachspielen(ab.drehbuch, a.zeile));
+    chat.setze({ angehalten: false, halt: false });
+    if (!a.lauf) spieleKachel(a);
+    return true;
+  },
   /** Whether any prepared lesson tile is actively playing its sentences right now. */
   laeuft: (): boolean => [...abspiele.values()].some((a) => !!a.lauf),
   /** For tests only. */
   leere() {
-    for (const a of abspiele.values()) halte(a);
+    for (const a of abspiele.values()) {
+      a.pausiert = false;
+      leereAbspielSeitenast(a);
+      halte(a);
+      setzeAbspielSpielt(a, false);
+    }
     abspiele.clear();
     kacheln.clear();
     kachelEl.clear();
@@ -1009,7 +1120,10 @@ export async function nachWegBefehl(brett: string, b: WegBefehl, api: BrettApi =
   const aufgabe = b.nochmal && st?.ablauf === "uebung";
   const ab = aufgabe ? undefined : a?.abschnitte.find((x) => x.punkt === k);
   if (a) {
+    a.pausiert = false;
+    leereAbspielSeitenast(a);
     halte(a);
+    setzeAbspielSpielt(a, false);
     sende(a.tafel, [{ maus: false }]);
     Object.assign(a, { punkt: aufgabe ? null : k, tafel: ab?.tafel ?? null, zeile: b.nochmal ? -1 : (ab?.drehbuch.length ?? 0), frageIndex: null });
     setzeAbspielFrage(brett);
@@ -1068,6 +1182,7 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
     await wiederholeKachel(brett, api);
     return "gespielt";
   }
+  if (a.pausiert && abspiel.zurueck(brett)) return "gespielt";
   const ab = abschnittVon(a);
   if (ab && a.frageIndex === null && a.zeile + 1 < ab.drehbuch.length) {
     // #1928: step through the Drehbuch line-by-line on manual Weiter without auto-advancing afterwards.
@@ -1077,7 +1192,10 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
     spieleKachel(a, neustart);
     return "gespielt";
   }
-  if (ab) halte(a);
+  if (ab) {
+    halte(a);
+    setzeAbspielSpielt(a, false);
+  }
   if (ab && ab.fragen.length > 0) {
     if (a.frageIndex === null && a.zeile < ab.drehbuch.length) {
       a.frageIndex = 0;
@@ -1107,6 +1225,8 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
   // Hans leaves the tile: the whiteboard has one mouse (Für H5, item 1).
   sende(a.tafel, [{ maus: false }]);
   if (s === null) {
+    leereAbspielSeitenast(a);
+    setzeAbspielSpielt(a, false);
     abspiele.delete(brett);
     setzeAbspielFrage(brett);
     chat.setze({ satz: null });
@@ -1146,6 +1266,7 @@ async function abspielWeiter(brett: string, api: BrettApi): Promise<"gespielt" |
  */
 async function uebungAbspielWeiter(brett: string): Promise<"gespielt" | "modell"> {
   const a = abspiele.get(brett)!;
+  if (a.pausiert && abspiel.zurueck(brett)) return "gespielt";
   const ab = abschnittVon(a);
   if (ab) {
     if (a.zeile + 1 < ab.drehbuch.length) {
@@ -1156,6 +1277,8 @@ async function uebungAbspielWeiter(brett: string): Promise<"gespielt" | "modell"
       return "gespielt";
     }
     halte(a);
+    leereAbspielSeitenast(a);
+    setzeAbspielSpielt(a, false);
     sende(a.tafel, [{ maus: false }]);
     Object.assign(a, { punkt: null, zeile: 0, frageIndex: null, tafel: null });
     setzeAbspielFrage(brett);

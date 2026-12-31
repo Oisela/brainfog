@@ -12,6 +12,17 @@ export type ChatFrageDaten = {
   form?: string;
 };
 
+export type SeitenastDaten = {
+  brett: string;
+  plan?: string | null;
+  punkt?: number | null;
+  zeile?: number | null;
+  /** Number of paused blocks waiting on restStack (0 for abspiel or single paused block). */
+  tiefe?: number;
+  /** 1-click resume callback registered by BrettAbspielen or abspiel. */
+  zurueck: () => void;
+};
+
 export type ChatStand = {
   satz: string | null;
   frage: ChatFrageDaten | null;
@@ -30,11 +41,13 @@ export type ChatStand = {
   halt?: boolean;
   /** Prior-knowledge step is open at the start of a lesson: suppresses the competing "Weiter" button. */
   vorwissenOffen?: boolean;
+  /** Active side-question branch (Karte 3352): pauses a block or prepared tile and offers 1-click return. */
+  seitenast?: SeitenastDaten | null;
   /** What the voice does right now (0.6.5, set by the voice): the sign of the tutor bar shows it first. */
   stimme: "spricht" | "hoert" | "nimmt_auf" | null;
 };
 
-let aktuell: ChatStand = { satz: null, frage: null, angehalten: false, spielt: null, weiter: null, stimme: null };
+let aktuell: ChatStand = { satz: null, frage: null, angehalten: false, spielt: null, weiter: null, seitenast: null, stimme: null };
 const hoerer = new Set<() => void>();
 
 function selbeFrage(a: ChatFrageDaten | null, b: ChatFrageDaten | null): boolean {
@@ -69,11 +82,16 @@ export const chat = {
       stimme: teil.stimme !== undefined ? teil.stimme : aktuell.stimme,
       halt: teil.halt !== undefined ? teil.halt : aktuell.halt,
       vorwissenOffen: teil.vorwissenOffen !== undefined ? teil.vorwissenOffen : aktuell.vorwissenOffen,
+      seitenast: teil.seitenast !== undefined ? teil.seitenast : aktuell.seitenast,
     };
     const s = neu.spielt, a = aktuell.spielt;
     if (s && a && s.brett === a.brett && s.block === a.block && s.kachel === a.kachel) neu.spielt = a;
     const w = neu.weiter, v = aktuell.weiter;
     if (w && v && w.frei === v.frei && w.titel === v.titel && w.los === v.los && w.lauf === v.lauf) neu.weiter = v;
+    const sa = neu.seitenast, sb = aktuell.seitenast;
+    if (sa && sb && sa.brett === sb.brett && sa.plan === sb.plan && sa.punkt === sb.punkt && sa.zeile === sb.zeile && sa.tiefe === sb.tiefe && sa.zurueck === sb.zurueck) {
+      neu.seitenast = sb;
+    }
     if ((Object.keys(neu) as (keyof ChatStand)[]).every((k) => neu[k] === aktuell[k])) return;
     aktuell = neu;
     for (const fn of hoerer) fn();

@@ -53,3 +53,42 @@ export function planKontextText(o: PlanOrt | null): string | null {
   const [was, schritt] = o.modus === "lektion" ? ["Lektion", "Schritt"] : ["Übung", "Aufgabe"];
   return [was, o.titel.trim(), o.anzahl > 0 ? `${schritt} ${o.schritt + 1}/${o.anzahl}` : ""].filter(Boolean).join(" · ");
 }
+
+export interface SeitenastAnzeige {
+  badge: string;
+  zurueck: string;
+  schritt: number | null;
+  anzahl: number | null;
+}
+
+/** Compact i18n labels for an active side-question branch (badge + 1-click return button, Karte 3352). */
+export function seitenastText(
+  ort: PlanOrt | null,
+  seitenast: { punkt?: number | null } | null | undefined,
+  sprache: "de" | "en" = "de",
+): SeitenastAnzeige | null {
+  if (!seitenast) return null;
+  const schritt =
+    typeof seitenast.punkt === "number" && seitenast.punkt >= 0
+      ? seitenast.punkt + 1
+      : ort && ort.anzahl > 0
+        ? ort.schritt + 1
+        : null;
+  const anzahl = ort && ort.anzahl > 0 ? ort.anzahl : null;
+  if (sprache === "en") {
+    const pos = schritt !== null ? (anzahl !== null ? `Step ${schritt}/${anzahl}` : `Step ${schritt}`) : null;
+    return {
+      badge: pos ? `Side question · ${pos} paused` : "Side question · paused",
+      zurueck: schritt !== null ? `Back to step ${schritt}` : "Back to lesson",
+      schritt,
+      anzahl,
+    };
+  }
+  const pos = schritt !== null ? (anzahl !== null ? `Schritt ${schritt}/${anzahl}` : `Schritt ${schritt}`) : null;
+  return {
+    badge: pos ? `Zwischenfrage · ${pos} pausiert` : "Zwischenfrage · pausiert",
+    zurueck: schritt !== null ? `Zurück zu Schritt ${schritt}` : "Zurück zur Lektion",
+    schritt,
+    anzahl,
+  };
+}

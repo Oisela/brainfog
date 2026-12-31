@@ -134,31 +134,66 @@ export function BrettAbspielen({
   const angehalten = useSyncExternalStore(chat.abonniere, () => chat.zustand().angehalten);
   // He stopped the lesson with the one button or Enter/Space (LA1): nothing goes on by itself until "Weiter".
   const halt = useSyncExternalStore(chat.abonniere, () => !!chat.zustand().halt);
-  // A block a question in between cut off (K3, test finding 4): the answer came as a block of its
-  // own while this one stood still. What it had not shown stays hidden, and once the answer's
-  // block is through it plays on from the step it stood at.
-  // shortcut: one block waits, not a stack; a question into the answer's block drops the first rest.
+  // Blocks a question in between cut off (K3, test finding 4; Karte 3352): bounded `restStack` (depth <= 4)
+  // so 2+ consecutive side questions never drop the original paused main block.
   // A redirect ("nein, zeig mir …") is no question in between: the answer's block says `ersetzt`,
-  // and the one cut off never plays on; what it had not shown stays hidden.
+  // and cut-off blocks stay hidden (`verworfen`) and never play on.
+  const REST_STACK_MAX = 4;
+  type RestEintrag = { block: Block; n: number; ruht: boolean; fertig?: boolean; verworfen?: boolean };
+  const pusheRest = (stack: RestEintrag[], eintrag: RestEintrag): RestEintrag[] => {
+    const ohne = stack.filter((r) => r.block.id !== eintrag.block.id);
+    const neu = [...ohne, eintrag];
+    return neu.length <= REST_STACK_MAX ? neu : [neu[0], ...neu.slice(-(REST_STACK_MAX - 1))];
+  };
   const [vor, setVor] = useState({ block, bestaetigt });
   // `fertig`: its step had written its line when he asked, so the rest goes on with the next (overall view 0.6, finding 7).
-  const [rest, setRest] = useState<{ block: Block; n: number; ruht: boolean; fertig?: boolean; verworfen?: boolean } | null>(null);
+  const [restStack, setRestStack] = useState<RestEintrag[]>([]);
   // How long the step ran when he asked, in ms.
   const beginn = useRef(0);
   const lief = useRef(0);
+  let topIdx = -1;
+  for (let i = restStack.length - 1; i >= 0; i--) {
+    if (!restStack[i].verworfen) {
+      topIdx = i;
+      break;
+    }
+  }
+  const topRest = topIdx >= 0 ? restStack[topIdx] : null;
   if (vor.block?.id !== block?.id || vor.bestaetigt !== bestaetigt) {
     setVor({ block, bestaetigt });
     if (vor.block?.id !== block?.id) {
       const n = gespielt.id === vor.block?.id ? gespielt.n : 1;
-      const fertig = lief.current > FORMEL_DAUER / tempo.wert();
-      setRest(
-        vor.block && block && angehalten && !vor.bestaetigt && n < vor.block.schritte.length
-          ? { block: vor.block, n, ruht: false, fertig, ...(block.ersetzt && { verworfen: true }) }
-          : null,
-      );
+      const fertigSchritt = lief.current > FORMEL_DAUER / tempo.wert();
+      const vorEigenRuht = vor.bestaetigt ? true : gespielt.id === vor.block?.id && gespielt.ruht;
+      if (vor.block && block && angehalten) {
+        if (vorEigenRuht && topRest && !vor.bestaetigt) {
+          if (block.ersetzt) {
+            setRestStack(restStack.map((r) => ({ ...r, verworfen: true })));
+          } else if (topRest.n < topRest.block.schritte.length) {
+            setRestStack(
+              restStack.map((r, i) => (i === topIdx ? { block: r.block, n: r.n, ruht: false, fertig: fertigSchritt } : r)),
+            );
+          }
+        } else if (block.ersetzt) {
+          const verworfen = restStack.map((r) => ({ ...r, verworfen: true }));
+          setRestStack(
+            !vor.bestaetigt && n < vor.block.schritte.length
+              ? pusheRest(verworfen, { block: vor.block, n, ruht: false, fertig: fertigSchritt, verworfen: true })
+              : verworfen,
+          );
+        } else {
+          setRestStack(
+            !vor.bestaetigt && n < vor.block.schritte.length
+              ? pusheRest(restStack, { block: vor.block, n, ruht: false, fertig: fertigSchritt })
+              : restStack,
+          );
+        }
+      } else {
+        setRestStack([]);
+      }
     }
   }
-  const dran = rest && !rest.verworfen && eigen.ruht && !bestaetigt ? (rest.fertig ? { block: rest.block, n: rest.n + 1, ruht: false } : rest) : null;
+  const dran = topRest && eigen.ruht && !bestaetigt ? (topRest.fertig ? { block: topRest.block, n: topRest.n + 1, ruht: false } : topRest) : null;
   // The block that plays right now, and how far.
   const akt = dran ? dran.block : block;
   const spiel = dran ? { id: dran.block.id, n: dran.n, ruht: dran.ruht } : eigen;
@@ -184,8 +219,9 @@ export function BrettAbspielen({
   };
   const dauer = zeitVon(spiel.n).dauer;
   const amEnde = !!akt && spiel.n >= akt.schritte.length;
-  // He waits for "Weiter" only once the last step stood its time (overall view 0.6, finding 6) and a rest cut off is played too.
-  const fertig = amEnde && spiel.ruht && (!rest || !!rest.verworfen || !!dran);
+  // He waits for "Weiter" only once the last step stood its time (overall view 0.6, finding 6) and every paused rest on the stack is played too.
+  const hatOffeneDarunter = topIdx > 0 && restStack.slice(0, topIdx).some((r) => !r.verworfen);
+  const fertig = amEnde && spiel.ruht && (!topRest || (!!dran && !hatOffeneDarunter));
   useEffect(() => {
     beginn.current = Date.now();
   }, [akt?.id, spiel.n]);
@@ -228,17 +264,35 @@ export function BrettAbspielen({
         if (ende.signal.aborted) return;
         const neu = amEnde ? { id: akt.id, n: spiel.n, ruht: true } : { id: akt.id, n: spiel.n + 1, ruht: false };
         gespielteBloecke.set(akt.id, { ...neu, runde: startRunde });
-        if (dran) setRest({ block: dran.block, n: neu.n, ruht: neu.ruht });
-        else setGespielt(neu);
+        if (dran) {
+          setRestStack((alt) => {
+            let idx = -1;
+            for (let i = alt.length - 1; i >= 0; i--) {
+              if (!alt[i].verworfen) {
+                idx = i;
+                break;
+              }
+            }
+            if (idx < 0) return alt;
+            const mehrDarunter = alt.slice(0, idx).some((r) => !r.verworfen);
+            if (neu.ruht && mehrDarunter) return [...alt.slice(0, idx), ...alt.slice(idx + 1)];
+            return alt.map((r, i) => (i === idx ? { block: dran.block, n: neu.n, ruht: neu.ruht } : r));
+          });
+        } else {
+          setGespielt(neu);
+        }
       });
     return () => ende.abort();
   }, [akt?.id, spiel.n, spiel.ruht, dauer, angehalten, gehalten]);
   // The same object as long as nothing changed: the surface measures anew with every new state.
-  const restN = dran?.n ?? rest?.n;
-  const stand = useMemo(
-    () => (block && !bestaetigt ? imBlock(rest && restN ? imBlock(ganz, rest.block, restN) : ganz, block, gehalten ? 0 : eigen.n) : ganz),
-    [ganz, block, bestaetigt, eigen.n, rest, restN, gehalten],
-  );
+  const stand = useMemo(() => {
+    if (!block || bestaetigt) return ganz;
+    const basis = restStack.reduce((acc, r, i) => {
+      const n = dran && i === topIdx ? dran.n : r.n;
+      return imBlock(acc, r.block, n);
+    }, ganz);
+    return imBlock(basis, block, gehalten ? 0 : eigen.n);
+  }, [ganz, block, bestaetigt, eigen.n, restStack, dran, topIdx, gehalten]);
   // Calculations whose block still holds lines back: no result is underlined there yet.
   const waechst = useMemo(() => {
     const voll = new Map(ganz.elemente.map((e) => [e.id, e.art === "rechnung" ? e.zeilen.length : 0]));
@@ -253,13 +307,54 @@ export function BrettAbspielen({
   // A preview's IDs are in no log; while it plays the round runs, which makes a question one in between anyway.
   const spieltKachel = akt && !bestaetigt && !fertig && !spieltVor && !gehalten ? bs?.kachel : undefined;
   useEffect(() => {
-    chat.setze({ spielt: akt && spieltKachel ? { brett: ganz.id, block: akt.id, kachel: spieltKachel } : null });
+    if (akt && spieltKachel) {
+      chat.setze({ spielt: { brett: ganz.id, block: akt.id, kachel: spieltKachel } });
+    } else if (!chat.zustand().spielt?.block.startsWith("abspiel:")) {
+      chat.setze({ spielt: null });
+    }
   }, [ganz.id, akt?.id, spieltKachel]);
+  // Register active side-question branch for HansLeiste badge + 1-click return (Karte 3352).
+  const offeneReste = restStack.filter((r) => !r.verworfen);
+  const imSeitenast =
+    !bestaetigt &&
+    !fertig &&
+    ((offeneReste.length > 0 && (!dran || offeneReste.length > 1)) || (!!spieltKachel && angehalten && !halt));
+  const eigenerSeitenast = useRef(false);
+  const zurueckAusSeitenastRef = useRef<() => void>(() => {});
+  zurueckAusSeitenastRef.current = () => {
+    const haupt = restStack.find((r) => !r.verworfen);
+    if (haupt) {
+      setRestStack((alt) => [...alt.filter((r) => r.verworfen), { ...haupt, ruht: false }]);
+      if (block && !eigen.ruht) setGespielt({ id: block.id, n: block.schritte.length, ruht: true });
+    }
+    starteBrett(stand.id);
+    freiSteuerung.gestoppt = null;
+    chat.setze({ angehalten: false, halt: false });
+    document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: null }));
+  };
+  const zurueckAusSeitenast = useRef(() => zurueckAusSeitenastRef.current()).current;
+  useEffect(() => {
+    if (imSeitenast) {
+      eigenerSeitenast.current = true;
+      chat.setze({
+        seitenast: {
+          brett: ganz.id,
+          tiefe: offeneReste.length,
+          zurueck: zurueckAusSeitenast,
+        },
+      });
+    } else if (eigenerSeitenast.current) {
+      eigenerSeitenast.current = false;
+      if (chat.zustand().seitenast?.zurueck === zurueckAusSeitenast) {
+        chat.setze({ seitenast: null });
+      }
+    }
+  }, [imSeitenast, ganz.id, offeneReste.length, zurueckAusSeitenast]);
   useEffect(() => {
     const id = echt.id;
     return () => {
       abspiel.verlasse(id);
-      chat.setze({ satz: null, angehalten: false, spielt: null, weiter: null, halt: false });
+      chat.setze({ satz: null, angehalten: false, spielt: null, weiter: null, halt: false, seitenast: null });
     };
   }, [echt.id]);
   // Our own confirmation, until the log read again says so too.

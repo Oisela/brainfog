@@ -881,3 +881,136 @@ describe("Tutor-Mauszeiger am Whiteboard (Karte 3457)", () => {
     }
   });
 });
+
+describe("Seitenast & restStack (Karte 3352)", () => {
+  let box: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    box = document.createElement("div");
+    document.body.appendChild(box);
+    root = createRoot(box);
+    chat.setze({ satz: null, angehalten: false, spielt: null, weiter: null, halt: false, seitenast: null });
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    box.remove();
+    chat.setze({ satz: null, angehalten: false, spielt: null, weiter: null, halt: false, seitenast: null });
+    vi.useRealTimers();
+  });
+
+  const stand: BrettStand = {
+    id: "SA_BRETT",
+    titel: "Seitenast",
+    elemente: [
+      { art: "text", id: "K1", text: "Haupt 1", x: 0, y: 0, wer: "tutor" },
+      { art: "text", id: "K2", text: "Haupt 2", x: 10, y: 0, wer: "tutor" },
+      { art: "text", id: "Z1", text: "Zwischen 1", x: 20, y: 0, wer: "tutor" },
+      { art: "text", id: "Z2", text: "Zwischen 2", x: 30, y: 0, wer: "tutor" },
+    ],
+    fremde: [],
+    verbindungen: [],
+    schritte: [],
+    gemeldet: [],
+  };
+
+  const vor = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms + 10)));
+
+  it("preserves the paused main block across 2 consecutive side questions and resumes it cleanly", async () => {
+    const haupt = {
+      id: "B_HAUPT",
+      kacheln: ["K1", "K2"],
+      schritte: [
+        { kachel: "K1", satz: "Haupt eins." },
+        { kachel: "K1", satz: "Haupt zwei." },
+        { kachel: "K2", satz: "Haupt drei." },
+      ],
+    };
+    const zwischen1 = {
+      id: "B_Z1",
+      kacheln: ["Z1"],
+      schritte: [
+        { kachel: "Z1", satz: "Zwischen eins a." },
+        { kachel: "Z1", satz: "Zwischen eins b." },
+      ],
+    };
+    const zwischen2 = {
+      id: "B_Z2",
+      kacheln: ["Z2"],
+      schritte: [{ kachel: "Z2", satz: "Zwischen zwei." }],
+    };
+
+    await act(async () => root.render(<BrettAbspielen stand={stand} block={haupt} />));
+    expect(chat.zustand().satz).toBe("Haupt eins.");
+    // Advance to step 2 of main block, then interrupt with side question 1.
+    await vor(lesezeit("Haupt eins.", tempo.wert()));
+    expect(chat.zustand().satz).toBe("Haupt zwei.");
+
+    await act(async () => chat.setze({ angehalten: true }));
+    await act(async () => root.render(<BrettAbspielen stand={stand} block={zwischen1} />));
+    expect(chat.zustand().seitenast).not.toBeNull();
+    expect(chat.zustand().seitenast?.tiefe).toBe(1);
+
+    // Unpause so side question 1 plays step 1, then interrupt with side question 2.
+    await act(async () => chat.setze({ angehalten: false }));
+    expect(chat.zustand().satz).toBe("Zwischen eins a.");
+
+    await act(async () => chat.setze({ angehalten: true }));
+    await act(async () => root.render(<BrettAbspielen stand={stand} block={zwischen2} />));
+    expect(chat.zustand().seitenast?.tiefe).toBe(2);
+
+    // Unpause: zwischen2 finishes -> zwischen1 resumes & finishes -> haupt resumes at step 2 & finishes step 3.
+    await act(async () => chat.setze({ angehalten: false }));
+    expect(chat.zustand().satz).toBe("Zwischen zwei.");
+    await vor(lesezeit("Zwischen zwei.", tempo.wert()));
+    expect(chat.zustand().satz).toBe("Zwischen eins a.");
+    await vor(lesezeit("Zwischen eins a.", tempo.wert()));
+    expect(chat.zustand().satz).toBe("Zwischen eins b.");
+    await vor(lesezeit("Zwischen eins b.", tempo.wert()));
+
+    // Back in the main block at step 2 (not dropped!), side-question badge clears.
+    expect(chat.zustand().satz).toBe("Haupt zwei.");
+    expect(chat.zustand().seitenast).toBeNull();
+    await vor(lesezeit("Haupt zwei.", tempo.wert()));
+    expect(chat.zustand().satz).toBe("Haupt drei.");
+  });
+
+  it("returns directly to the paused main block on 1-click seitenast.zurueck()", async () => {
+    const haupt = {
+      id: "B_HAUPT_2",
+      kacheln: ["K1", "K2"],
+      schritte: [
+        { kachel: "K1", satz: "Schritt eins." },
+        { kachel: "K2", satz: "Schritt zwei." },
+      ],
+    };
+    const zwischen1 = {
+      id: "B_Z1_2",
+      kacheln: ["Z1"],
+      schritte: [
+        { kachel: "Z1", satz: "Seitenast eins." },
+        { kachel: "Z1", satz: "Seitenast eins b." },
+      ],
+    };
+    const zwischen2 = {
+      id: "B_Z2_2",
+      kacheln: ["Z2"],
+      schritte: [{ kachel: "Z2", satz: "Seitenast zwei." }],
+    };
+
+    await act(async () => root.render(<BrettAbspielen stand={stand} block={haupt} />));
+    await act(async () => chat.setze({ angehalten: true }));
+    await act(async () => root.render(<BrettAbspielen stand={stand} block={zwischen1} />));
+    await act(async () => root.render(<BrettAbspielen stand={stand} block={zwischen2} />));
+    expect(chat.zustand().seitenast).not.toBeNull();
+
+    // 1-click return closes the side branch and resumes main block directly.
+    await act(async () => chat.zustand().seitenast!.zurueck());
+    expect(chat.zustand().angehalten).toBe(false);
+    expect(chat.zustand().seitenast).toBeNull();
+    expect(chat.zustand().satz).toBe("Schritt eins.");
+    await vor(lesezeit("Schritt eins.", tempo.wert()));
+    expect(chat.zustand().satz).toBe("Schritt zwei.");
+  });
+});
+

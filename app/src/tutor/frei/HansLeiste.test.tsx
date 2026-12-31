@@ -3870,4 +3870,60 @@ describe("Hans' bar", () => {
       localStorage.removeItem("lern.tutorSeite.tutor");
     }
   });
+
+  it("renders compact side-question status badge and 1-click return button in DE and EN (Karte 3352)", async () => {
+    const { setzeAppSprache } = await import("../../einstellungen/appSprache");
+    const { lektionApi, plan } = await import("../../brett/lektion");
+    const { tutorBrett } = await import("../../brett/seite");
+    const standSpy = vi.spyOn(lektionApi, "stand").mockResolvedValue({
+      plan: "P1",
+      ablauf: "lektion",
+      fertig: false,
+      selbst: false,
+      schritte: [
+        { titel: "Einstieg", stand: "besucht", teile: [] },
+        { titel: "Gauß-Verfahren", stand: "aktuell", teile: [] },
+        { titel: "Übung", stand: "kommend", teile: [] },
+      ],
+    });
+    const zurueck = vi.fn(() => {
+      chat.setze({ seitenast: null, angehalten: false, halt: false });
+    });
+    try {
+      await plan.lies("B_SA_UI");
+      tutorBrett.setze({ art: "brett", brett: "B_SA_UI", titel: "Gauß" });
+      await act(async () => {
+        setzeAppSprache("de");
+        chat.setze({
+          angehalten: true,
+          seitenast: { brett: "B_SA_UI", plan: "P1", punkt: 1, zeile: 0, zurueck },
+        });
+      });
+      await zeige(null, "tutor");
+
+      const badgeDe = box.querySelector('[data-testid="hans-seitenast-badge"]');
+      const btnDe = box.querySelector<HTMLButtonElement>('[data-testid="hans-seitenast-zurueck"]');
+      expect(badgeDe?.textContent).toBe("Zwischenfrage · Schritt 2/3 pausiert");
+      expect(btnDe?.textContent).toBe("Zurück zu Schritt 2");
+
+      // Switch to EN and verify English labels.
+      await act(async () => setzeAppSprache("en"));
+      expect(box.querySelector('[data-testid="hans-seitenast-badge"]')?.textContent).toBe("Side question · Step 2/3 paused");
+      expect(box.querySelector('[data-testid="hans-seitenast-zurueck"]')?.textContent).toBe("Back to step 2");
+
+      // 1-click return invokes callback and closes the side-question strip.
+      await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="hans-seitenast-zurueck"]')!.click());
+      expect(zurueck).toHaveBeenCalledTimes(1);
+      expect(box.querySelector('[data-testid="hans-seitenast-leiste"]')).toBeNull();
+    } finally {
+      await act(async () => {
+        setzeAppSprache("de");
+        chat.setze({ seitenast: null, angehalten: false, halt: false });
+      });
+      standSpy.mockRestore();
+      plan.leere();
+      tutorBrett.setze(null);
+    }
+  });
 });
+

@@ -2893,4 +2893,83 @@ describe("Lektion-Kachel statt leerem Platzhalter (Karte 3478)", () => {
     expect(anhaengAufrufe).toBe(1);
     expect(weiterAufrufe).toBe(1);
   });
+
+  it("sets/clears chat.spielt during abspiel, preserves (plan, punkt, zeile) on pause, and resumes cleanly on zurueck/planWeiter (Karte 3352)", async () => {
+    vi.useFakeTimers();
+    const { Bruecke } = await import("../applet/bruecke");
+    const { KACHEL_FAHREN } = await import("./geometrie");
+    const { lesezeit } = await import("./block");
+    const { tempo } = await import("./tempo");
+    const gefahren: unknown[] = [];
+    const onFahren = (e: Event) => gefahren.push((e as CustomEvent).detail);
+    document.addEventListener(KACHEL_FAHREN, onFahren);
+    try {
+      const brett = "B_SA_AB";
+      befehle.tutor_lektion_stand = () => planStand("lektion", false);
+      befehle.tutor_lektion_abschnitt = () => 1;
+      await plan.lies(brett);
+      tutorBrett.setze({ art: "brett", brett, titel: "Gauß" });
+      chat.setze({ satz: null, angehalten: false, spielt: null, halt: false, seitenast: null });
+
+      const gesendet: unknown[] = [];
+      abspiel.kachel("T_SA", new Bruecke({ postMessage: (m: unknown) => gesendet.push(m) } as never), "EL_T_SA");
+      abspiel.beginne(brett, [
+        {
+          punkt: 1,
+          tafel: "T_SA",
+          fragen: [],
+          formeln: [],
+          drehbuch: [
+            { satz: "Erste Erklärzeile.", befehle: [{ schritt: 1 }] },
+            { satz: "Zweite Erklärzeile.", befehle: [{ schritt: 2 }] },
+          ],
+        },
+      ]);
+      const fakeApi = {
+        lesen: async () => ({ id: brett, titel: "Gauß", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] }),
+        anhaengen: async () => ({}),
+      } as never;
+
+      await planWeiter(brett, fakeApi);
+      expect(abspiel.laeuft()).toBe(true);
+      expect(chat.zustand().spielt).toEqual({ brett, block: "abspiel:1", kachel: "EL_T_SA" });
+      expect(chat.zustand().satz).toBe("Erste Erklärzeile.");
+
+      // Pause for a side question: preserves (plan, punkt, zeile), sets chat.seitenast, keeps chat.spielt.
+      chat.setze({ angehalten: true });
+      expect(abspiel.laeuft()).toBe(false);
+      expect(abspiel.pausiertOrt(brett)).toEqual({ brett, plan: "P1", punkt: 1, zeile: 0, tafel: "T_SA" });
+      expect(chat.zustand().seitenast).toMatchObject({ brett, plan: "P1", punkt: 1, zeile: 0 });
+      expect(chat.zustand().spielt).toEqual({ brett, block: "abspiel:1", kachel: "EL_T_SA" });
+
+      // Return via 1-click zurueck(): restores tile, focuses tile, clears seitenast, resumes at line 0.
+      gefahren.length = 0;
+      expect(abspiel.zurueck(brett)).toBe(true);
+      expect(chat.zustand().angehalten).toBe(false);
+      expect(chat.zustand().seitenast).toBeNull();
+      expect(abspiel.pausiertOrt(brett)).toBeNull();
+      expect(abspiel.laeuft()).toBe(true);
+      expect(gefahren).toContain("EL_T_SA");
+      expect(chat.zustand().satz).toBe("Erste Erklärzeile.");
+
+      // Pause again and return via planWeiter() without skipping the paused line.
+      chat.setze({ angehalten: true });
+      expect(abspiel.pausiertOrt(brett)?.zeile).toBe(0);
+      await planWeiter(brett, fakeApi);
+      expect(abspiel.laeuft()).toBe(true);
+      expect(chat.zustand().satz).toBe("Erste Erklärzeile.");
+
+      // Natural end of Drehbuch clears chat.spielt.
+      await vi.advanceTimersByTimeAsync(lesezeit("Erste Erklärzeile.", tempo.wert()) + lesezeit("Zweite Erklärzeile.", tempo.wert()) + 500);
+      expect(abspiel.laeuft()).toBe(false);
+      expect(chat.zustand().spielt).toBeNull();
+    } finally {
+      document.removeEventListener(KACHEL_FAHREN, onFahren);
+      abspiel.leere();
+      chat.setze({ satz: null, angehalten: false, spielt: null, halt: false, seitenast: null });
+      tutorBrett.setze(null);
+      vi.useRealTimers();
+    }
+  });
 });
+
