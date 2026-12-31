@@ -22,7 +22,7 @@ export const QUITTUNG_KEY = "lern.liveQuittung";
  * What the voice says when the answer keeps him waiting (LF1, der Nutzer 2. 12.: "er ist einfach
  * still"). Fixed in the code, not from the model, so it costs no turn and comes at once.
  */
-export const QUITTUNGEN = ["Mhm, okay.", "Ja, Moment.", "Gute Frage, ich schau kurz.", "Okay, ich bereite das vor."];
+export const QUITTUNGEN = ["Mhm, okay.", "Ja, Moment.", "Moment, ich schau kurz.", "Okay, ich bereite das vor."];
 /** Without a word from the tutor this long after his sentence ended, the voice acknowledges it (#1997: > 2.5 s). */
 export const QUITTUNG_NACH_MS = 2600;
 
