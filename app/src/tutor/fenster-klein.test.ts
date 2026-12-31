@@ -328,4 +328,50 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
     expect(breitZettelOffen.stil(".brett").right).toBe("calc(346px + 270px)");
     expect(breitZettelOffen.stil(".wb-kopf").right).toBe("calc(346px + 270px + 16px)");
   });
+
+  it("keeps floating Tutor card below --wb-kopf-unten and keeps bottom bar & Hans figure clear of open .reiter-links at 1838×1354 (Karte 3448)", () => {
+    const reiterCss = lies("../layout/reiter-links.css");
+    const baue = (breite: number, hoehe: number, opts?: { reiterZu?: boolean; pdfRechts?: boolean; gross?: boolean }) => {
+      const win = new Window({ innerWidth: breite, innerHeight: hoehe });
+      const doc = win.document;
+      const s = doc.createElement("style");
+      s.textContent =
+        `:root { --s2: 8px; --s3: 12px; --s4: 16px; --reiter-breite: 172px; --leiste-unten: 120px; --wb-kopf-unten: 148px; } ${css} ${reiterCss}`;
+      doc.head.appendChild(s);
+      doc.body.innerHTML =
+        `<div class="shell"><nav class="reiter-links${opts?.reiterZu ? " reiter-zu" : ""}"></nav>` +
+        `<main class="hauptbereich"><section class="tutor-whiteboard mit-plan${opts?.pdfRechts ? " pdf-offen pdf-rechts" : ""}"></section></main>` +
+        `<div class="hans-unten"><section class="hans-karte${opts?.gross ? " gross" : ""}"><div class="hans-karte-inhalt"></div></section>` +
+        `<section class="hans-leiste"><div class="hans-rechts"><div class="hans-ecke"><img class="hans-pose" alt="" /></div></div></section></div></div>`;
+      return {
+        stil: (sel: string) => win.getComputedStyle(doc.querySelector(sel)!),
+      };
+    };
+
+    // 1. At 1838×1354 with open .reiter-links: card stops below measured --wb-kopf-unten (148 px),
+    // and floating bottom bar + Hans figure start to the right of the left rail.
+    const offen = baue(1838, 1354);
+    expect(offen.stil(".hans-karte").maxHeight).toBe("calc(100dvh - 120px - 148px)");
+    expect(offen.stil(".hans-unten").left).toBe("172px");
+    expect(offen.stil(".hans-ecke").left).toBe("calc(172px + 12px)");
+
+    // Expanded card (.hans-karte.gross) also respects --wb-kopf-unten instead of hardcoded 6rem.
+    expect(lies("./frei/hans-leiste.css")).toContain("height: min(70dvh, 100dvh - var(--leiste-unten, 0px) - var(--wb-kopf-unten, 6rem));");
+
+    // 2. With PDF docked right and Hans enabled, .hans-unten adds --reiter-breite to --hans-platz.
+    const mitPdf = baue(1838, 1354, { pdfRechts: true });
+    expect(mitPdf.stil(".hans-unten").left).toContain("172px +");
+
+    // 3. With collapsed .reiter-links, bottom bar and Hans figure return to the viewport edge.
+    const zu = baue(1838, 1354, { reiterZu: true });
+    expect(zu.stil(".hans-unten").left).toBe("0px");
+    expect(zu.stil(".hans-ecke").left).toBe("12px");
+
+    // 4. Below 1000 px with open rail, .hans-unten uses the narrow rail width formula (and omits Hans offset at <= 900 px where .hans-ecke is hidden).
+    const eng = baue(960, 700);
+    expect(eng.stil(".hans-unten").left).toContain("min(172px, 192px) +");
+    const sehrEng = baue(800, 700);
+    expect(sehrEng.stil(".hans-unten").left).not.toContain("+");
+    expect(lies("./tutor-seite.css")).toContain("left: min(var(--reiter-breite, 152px), 20vw);");
+  });
 });
