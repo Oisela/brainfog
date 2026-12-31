@@ -1,4 +1,66 @@
 {
+  "0.8.93": [
+    {
+      "id": "brett-tooltips-theme-akzente-0893",
+      "titel": "Whiteboard: Hover-Tooltips, Applet-Theme-Sync & Farbakzente",
+      "titel_en": "Whiteboard: hover tooltips, applet theme sync & semantic accents",
+      "kurz": "Klarere Brett-Werkzeuge, passende Applet-Themes & semantische Farben.",
+      "kurz_en": "Clearer board tools, matching applet themes & semantic colors.",
+      "satz": "Auf dem Whiteboard helfen dir jetzt Hover-Tooltips beim schnellen Orientieren, interaktive Applets übernehmen dein aktives Theme sauber und semantische Farbakzente heben wichtige Inhalte klarer hervor.",
+      "satz_en": "Hover tooltips now make whiteboard controls easier to navigate, interactive applets sync cleanly with your active theme, and semantic color accents highlight key content more clearly.",
+      "ziel": "tutor",
+      "probier": "Öffne das Whiteboard im Tutor, fahre über die Werkzeuge und wechsle testweise das Theme.",
+      "probier_en": "Open the whiteboard in the tutor, hover over the controls, and try switching themes.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "glasbox-1klick-feedback-ttft-0893",
+      "titel": "Glasbox: 1-Klick-Feedback, TTFT-Messung & klare Steuerung",
+      "titel_en": "Glassbox: 1-click feedback, TTFT tracking & clear control verdicts",
+      "kurz": "Technik-Feedback mit einem Klick, Streaming-TTFT & weniger Fehlalarme.",
+      "kurz_en": "One-click tech feedback, streaming TTFT & fewer false alarms.",
+      "satz": "Aus der Live-Glasbox heraus sendest du jetzt mit einem Klick dedupliziertes Technik-Feedback, siehst die gemessene Streaming-Zeit bis zum ersten Wort (TTFT) und bekommst ehrliche Steuerungs-Verdicts ohne falsche Präfix-Bruch-Alarme.",
+      "satz_en": "From the live Glassbox you can now send deduplicated technical feedback in one click, inspect measured streaming time-to-first-token (TTFT), and see accurate control verdicts without false prefix-break alarms.",
+      "ziel": "bau/einblick",
+      "probier": "Öffne die Live-Glasbox nach einem Tutor-Zug und prüfe TTFT, Steuerung und den 1-Klick-Feedback-Knopf.",
+      "probier_en": "Open the live Glassbox after a tutor turn and inspect TTFT, control status, and the 1-click feedback button.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "core-token-cache-stimme-dateien-0893",
+      "titel": "Spürbar schneller: Token-Budget, Cache-Hits, Sprache & Dateien",
+      "titel_en": "Noticeably faster: token budget, cache hits, voice & files",
+      "kurz": "Schlankere Skills, sichtbare Cache-Hits, warmer Sprach-Start & Backlink-Cache.",
+      "kurz_en": "Leaner skills, visible cache hits, warm voice startup & backlink cache.",
+      "satz": "Schlankere nachladbare Skills drücken das Whiteboard-Token-Budget unter 16,5k und weisen Cache-Hit-Tokens direkt in der Live-Aktivität aus; außerdem starten Sprachmodus und Datei-Explorer dank Warm-WebSocket-Cache und Backlink-Cache spürbar schneller.",
+      "satz_en": "Leaner on-demand skills bring the whiteboard token budget under 16.5k and display cache-hit tokens directly in live activity, while voice mode and the file explorer start noticeably faster thanks to warm WebSocket and backlink caching.",
+      "ziel": "dateien",
+      "probier": "Öffne einen größeren Vault im Datei-Explorer oder starte den Sprachmodus und achte auf die Reaktionszeit.",
+      "probier_en": "Open a larger vault in the file explorer or start voice mode and notice the faster response time.",
+      "art": "feature",
+      "grafik": "dokument"
+    },
+    {
+      "id": "vorwissen-plan-wizard-feinschliff-0893",
+      "titel": "Behoben: Klarer Vorwissen-Schritt & aufgeräumter Plan-Assistent",
+      "titel_en": "Fixed: Streamlined prior-knowledge step & polished Plan Assistant",
+      "satz": "Beim Vorwissen gibt es jetzt einen eindeutigen Hauptknopf („Stimmt so · Loslegen“) plus „Überspringen“ und Filter erst ab fünf Zetteln; im Plan-Assistenten verschwinden doppelte Eingabefelder im Planungs-Chat sowie das überflüssige Filterfeld, und die Schritt-Tabs sitzen sauber.",
+      "satz_en": "The prior-knowledge step now has one clear primary button plus Skip and shows filters only from five notes onward; in the Plan Assistant duplicate chat inputs and the extra filter field are gone, and step tabs align cleanly.",
+      "ziel": "heute",
+      "art": "bug"
+    },
+    {
+      "id": "didaktik-skills-watcher-0893",
+      "titel": "Behoben: Didaktik-Seitenäste, Such-Stopp & zuverlässiger Watcher",
+      "titel_en": "Fixed: Didactics side branches, search stop & reliable watcher",
+      "satz": "Zwischenfragen, Rücksprünge und „Verstehe ich nicht“-Fälle greifen jetzt ohne Spoiler-Gefahr sauber ineinander, der Tutor stoppt unnötige Suchschleifen früher und neu angelegte PDF-/Skript-Cache-Ordner werden vom Watcher zuverlässig indexiert.",
+      "satz_en": "Follow-up questions, side-branch returns, and 'I don't understand' moments now flow smoothly without spoiler leaks, the tutor stops redundant search loops earlier, and newly created PDF/script cache folders are indexed reliably by the watcher.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.92": [
     {
       "id": "tutor-kamera-kachel-sync-0892",

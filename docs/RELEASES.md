@@ -31,6 +31,25 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.93 (2026-12-31)
+
+Sammel-Release mit Whiteboard-Hover-Tooltips, Applet-Theme-Sync und semantischen Farbakzenten, 1-Klick-Versand samt dedupliziertem Auto-Technik-Feedback in der Live-Glasbox, schlankerem PA3-Skill-Zuschnitt mit Board-Token-Budget unter 16,5k und getrennter Cache-Hit-Anzeige, schnellerem Sprach- und Datei-Start (Warm-WebSocket-Cache, paralleles `stimme_vorbereiten`, Backlink-Cache und Single-Pass-`baum_von`), entwirrtem Vorwissen-Zwischenschritt, Feinschliff am Plan-Assistenten v2 sowie gezielten Didaktik-, Inspektor- und Watcher-Korrekturen (Linux und Windows). Enthält alle 12 PRs seit `v0.8.92` (`#1356`–`#1366`, `#1368`).
+
+### Neu & Verbessert
+- **Whiteboard & Applets (`#1360`):** Hover-Tooltips für Brett-Werkzeuge, Applet-Theme-Sync mit Scoped-Theme-Tokens sowie semantische Farbakzente.
+- **Glasbox-Feedback (`#1358`):** 1-Klick-Versand aus der Live-Glasbox und dedupliziertes Auto-Technik-Feedback mit echter Cache-Quote und Tutor-Eingrenzung.
+- **Skills & Didaktik-Prüfstand (`#1365`, `#1366`):** Such-Stopp, Text-vor-Tool-JSON und Skills-Entschlackung (`#1366`) sowie vier neue harte Didaktik-Prüfstand-Szenarien samt `K10SeitenastRuecksprung`-Absicherung (`#1365`).
+
+### Performance
+- **Token-Budget, Router & Cache-Hits (`#1359`):** PA3-Skill-Zuschnitt (`fuer_vorbereiten`, `fuer_bauen`), Verschiebung von Schreib-/Übungsblatt-Werkzeugen in nachladbare Skills, `GRENZE_BRETT` unter 16,5k Tokens, UTF-8-sicheres 800-Zeichen-Limit im Decision-Router und getrennte Cache-Hit-Anzeige in der Live-Aktivität.
+- **Sprachmodus & Diktat (`#1362`):** Warm-WebSocket-Cache, paralleles `stimme_vorbereiten` und `ScribeSender`-Timeout für schnelleren Start und stabileres Diktieren.
+- **Datei-Explorer & Backlinks (`#1364`):** Backlink-Cache, Einzel-Registrierung und Single-Pass-`baum_von` entlasten große Vaults.
+
+### Behoben
+- **Plan-Assistent v2 & Vorwissen (`#1356`, `#1357`):** Kein doppeltes Eingabefeld im Planungs-Chat, Filterfeld im Chat ausgeblendet und sauber ausgerichtete Schritt-Tabs (`#1356`); Vorwissen-Zwischenschritt mit eindeutigem Hauptknopf („Stimmt so · Loslegen“), „Überspringen“ und Filterleiste erst ab 5 Zetteln (`#1357`).
+- **Didaktik & Live-Glasbox-Inspektor (`#1361`, `#1363`):** „Verstehe ich nicht“-Kollision, `ZwischenfrageSeitenast` und `SpoilerGefahr` behoben (`#1361`); kein falscher Präfix-Bruch-Alarm mehr bei hohem Cache-Hit, HTTP-Streaming-TTFT (`erstes_wort_ms`), explizite ALLOW-Verdicts für inaktive Gates, Mehrrunden-Assembler-Berichte und abgesicherte G5-Budget-Priorität (`#1363`).
+- **Watcher & Test-Stabilität (`#1368`):** `.lern/pdf-text` und `.lern/skript-cache` im Watcher als relevant eingestuft, um Index-Races bei neu angelegten Cache-Ordnern zu vermeiden, sowie robusteres Timing-Budget in `tutor_uebung`-Tests.
+
 ## v0.8.92 (31. Dezember 2026)
 
 Sammel-Release mit verbessertem Plan-Assistenten (Fächer- und Stoffauswahl als erster Schritt, minimierte Statusleiste oben Mitte und Abbrechen), einklappbarer Roh-Beweis-Spalte und nicht-blockierendem JSONL-Cache-Spiegel in der Live-Glasbox, Tutor-Mauszeiger und Auto-Kamera-Schwenk mit Tutor-Fenster-Aussparung, Kachel-Aufdeck-Synchronisation, Platzhalter-Guard & PA3-Skills bei Lektionen, Erst-Theorie-Start samt gemeinsamer Theorie-/Übungs-Leiste, globalen Sprach-Kurzbefehlen (`Alt+D` / `Alt+K`), schärferen PDF-Ausschnitten mit Kachel-Cache, Hauptskriptum-Auswahl für alle Cortex-PDFs, flüssigerem Feedback-Screenshot sowie gezielten UI- und Layout-Korrekturen (Linux und Windows). Enthält alle 26 PRs seit `v0.8.91` (`#1329`–`#1354`).
