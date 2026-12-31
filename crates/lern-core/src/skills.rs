@@ -164,6 +164,45 @@ pub fn lage<'a>(vault: &crate::Vault, ansicht: &'a str, blatt: bool) -> Lage<'a>
         uebung: blatt || laeuft(),
     }
 }
+
+/// PA3 skill selection for a live conversation turn on `brett`: while a lesson runs on the
+/// Tutor view, include `erklaerung` and `kachel-vorlagen` (including G2 templates) and do not
+/// pull in `uebung` from an unrelated open exercise elsewhere in the vault.
+pub fn fuer_brett(
+    vault: &crate::Vault,
+    ansicht: &str,
+    brett: Option<&str>,
+    blatt: bool,
+) -> Vec<&'static str> {
+    let auf_lektion = ansicht == "tutor"
+        && brett
+            .and_then(|id| {
+                crate::bretter::plan::laufender_ablauf(vault, id)
+                    .ok()
+                    .flatten()
+            })
+            .as_deref()
+            == Some("lektion");
+    if auf_lektion {
+        let mut namen = fuer_lage(Lage {
+            ansicht,
+            uebung: blatt,
+        });
+        for s in ["erklaerung", "kachel-vorlagen"] {
+            if !namen.contains(&s) {
+                namen.push(s);
+            }
+        }
+        return namen;
+    }
+    let mut namen = fuer_lage(lage(vault, ansicht, blatt));
+    if brett.is_some_and(|id| crate::bretter::uebung::ist_in_theorie(vault, id))
+        && !namen.contains(&"erklaerung")
+    {
+        namen.push("erklaerung");
+    }
+    namen
+}
 /// What a turn reads before the first word, in tokens (characters ÷ 4, as PA1 measured): each
 /// tool with its name, description and schema, each skill with its text and the tools it names,
 /// and the whole system text without where he is (PA3).
@@ -2104,6 +2143,60 @@ mod tests {
             let zeile = serde_json::to_string(&v).unwrap();
             assert!(t.contains(&zeile) && mit.contains(&zeile), "{}", v.key);
         }
+    }
+
+    /// Karte 3478: a running lesson on the Tutor view keeps `erklaerung`, `kachel-vorlagen`, and
+    /// G2 `app:kachel-vorlagen` loaded, and ignores an unrelated open exercise on another board.
+    #[test]
+    fn running_lesson_loads_erklaerung_and_templates_without_unrelated_exercise() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = crate::Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-31T12:00:00+01:00").unwrap();
+        let uebung = crate::bretter::anlegen(&v, "Alte Übung", None, None, None).unwrap();
+        let lektion = crate::bretter::anlegen(&v, "Quantenoptik", None, None, None).unwrap();
+        let schreibe = |e: serde_json::Value| {
+            crate::bretter::protokoll::schreibe(&v, e.as_object().cloned().unwrap(), jetzt).unwrap()
+        };
+        schreibe(serde_json::json!({
+            "art": "wb_plan", "brett": uebung.id, "plan": crate::Id::new().to_string(), "ablauf": "uebung",
+            "schritte": [{"titel": "Aufgabe 1"}]
+        }));
+        schreibe(serde_json::json!({
+            "art": "wb_plan", "brett": lektion.id, "plan": crate::Id::new().to_string(), "ablauf": "lektion",
+            "schritte": [{"titel": "Quantenlicht"}]
+        }));
+
+        let lek_namen = fuer_brett(&v, "tutor", Some(&lektion.id), false);
+        assert!(lek_namen.contains(&"erklaerung"), "{lek_namen:?}");
+        assert!(lek_namen.contains(&"kachel-vorlagen"), "{lek_namen:?}");
+        assert!(!lek_namen.contains(&"uebung"), "{lek_namen:?}");
+
+        use crate::assembler_abgleich::KandidatStatus;
+        let (_, kandidaten, _) = system_text_schichten_mit_bericht(
+            &waehle(&lek_namen),
+            "",
+            &NutzerGedaechtnis::default(),
+        );
+        let status = |quelle: &str| {
+            kandidaten
+                .iter()
+                .find(|k| k.quelle == quelle)
+                .map(|k| k.status)
+        };
+        assert_eq!(status("skill:erklaerung"), Some(KandidatStatus::Geladen));
+        assert_eq!(
+            status("skill:kachel-vorlagen"),
+            Some(KandidatStatus::Geladen)
+        );
+        assert_eq!(status("app:kachel-vorlagen"), Some(KandidatStatus::Geladen));
+        assert_eq!(status("app:uebung"), Some(KandidatStatus::Verworfen));
+
+        let ueb_namen = fuer_brett(&v, "tutor", Some(&uebung.id), false);
+        assert!(ueb_namen.contains(&"uebung"), "{ueb_namen:?}");
+        let heute_namen = fuer_brett(&v, "heute", Some(&lektion.id), false);
+        assert!(!heute_namen.contains(&"erklaerung"), "{heute_namen:?}");
+        assert!(!heute_namen.contains(&"kachel-vorlagen"), "{heute_namen:?}");
     }
 
     /// `brett_block` says its elements are those of `brett_lege`: that one must be there too.

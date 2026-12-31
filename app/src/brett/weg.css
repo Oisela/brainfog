@@ -36,6 +36,16 @@
   overflow: hidden;
   pointer-events: none;
 }
+.weg-platzhalter[data-fehler] {
+  flex-direction: column;
+  gap: var(--s2);
+  border-color: var(--fehler, var(--accent));
+  pointer-events: auto;
+}
+.weg-platzhalter-fehler {
+  color: var(--fehler, var(--ink));
+  font-size: var(--t-s);
+}
 /* A tile that was there before he went on from an earlier one: paler, still readable. */
 .weg-blass {
   position: absolute;

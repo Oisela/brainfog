@@ -1662,15 +1662,12 @@ fn skill_namen(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Vec<&'static str
     if zweck != Zweck::Gespraech {
         return skills::FREI.to_vec();
     }
-    let mut namen = skills::fuer_lage(skills::lage(vault, &k.ansicht, k.blatt.is_some()));
-    if k.brett
-        .as_ref()
-        .is_some_and(|b| bretter::uebung::ist_in_theorie(vault, &b.id))
-        && !namen.contains(&"erklaerung")
-    {
-        namen.push("erklaerung");
-    }
-    namen
+    skills::fuer_brett(
+        vault,
+        &k.ansicht,
+        k.brett.as_ref().map(|b| b.id.as_str()),
+        k.blatt.is_some(),
+    )
 }
 
 /// The active subject of a turn, whose PDFs alone are opened unless his words name another (#2712).
