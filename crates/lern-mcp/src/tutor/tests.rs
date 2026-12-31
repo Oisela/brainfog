@@ -6768,7 +6768,7 @@ fn idx06_tutor_kasten_enforces_cache_stable_search_budget() {
     for (name, args) in [
         ("suche", json!({"text": "Federpendel"})),
         ("lies", json!({"id": LEKTION})),
-        ("datei_finden", json!({"text": "Pendel"})),
+        ("lies", json!({"id": FORMELKARTE})),
     ] {
         let e = rufe(&mut k_frei, name, args);
         assert!(
