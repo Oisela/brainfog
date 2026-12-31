@@ -1017,6 +1017,60 @@ describe("PlanWizard (4-Schritte-Assistent, PA2-01)", () => {
     expect(tutorBlase.querySelector("script")).toBeNull();
     expect(tutorBlase.querySelector("img")).toBeNull();
   });
+
+  it("shows only one chat/dictation input in Planungs-Chat when Tutor-Begleitung is toggled (3463)", async () => {
+    const { api } = fake();
+    await oeffne(api);
+    await klick("Alles neu planen");
+    await klick("Weiter");
+    expect(titel()).toBe("Planungs-Chat");
+
+    expect(document.querySelector("[aria-label='Planungs-Chat Nachricht']")).not.toBeNull();
+    expect(document.querySelector("[aria-label='Nachricht an Tutor-Begleitung']")).toBeNull();
+
+    await klick("Tutor-Begleitung");
+    expect(document.querySelector("[aria-label='Planungs-Chat Nachricht']")).toBeNull();
+    expect(document.querySelector("[data-testid='plan-wizard-chat-senden']")).toBeNull();
+    const tutorFeld = document.querySelector<HTMLInputElement>("[aria-label='Nachricht an Tutor-Begleitung']")!;
+    expect(tutorFeld).not.toBeNull();
+
+    await klick("Prüfung rückt näher");
+    expect(tutorFeld.value).toBe("Prüfung rückt näher");
+
+    await klick("Ausblenden");
+    expect(document.querySelector("[aria-label='Planungs-Chat Nachricht']")).not.toBeNull();
+    expect(document.querySelector("[aria-label='Nachricht an Tutor-Begleitung']")).toBeNull();
+  });
+
+  it("hides the list filter input in Planungs-Chat and shows it in Stoff Fach für Fach (3463)", async () => {
+    const { api } = fake();
+    await oeffne(api);
+    await klick("Alles neu planen");
+
+    expect(titel()).toBe("Stoff Fach für Fach");
+    expect(document.querySelector("[aria-label='Liste filtern']")).not.toBeNull();
+
+    await klick("Weiter");
+    expect(titel()).toBe("Planungs-Chat");
+    expect(document.querySelector("[aria-label='Liste filtern']")).toBeNull();
+
+    await klick("Weiter");
+    expect(titel()).toBe("Zeit & Lerntage");
+    expect(document.querySelector("[aria-label='Liste filtern']")).not.toBeNull();
+
+    await klick("Weiter");
+    expect(titel()).toBe("Plan-Vorschlag");
+    expect(document.querySelector("[aria-label='Liste filtern']")).not.toBeNull();
+  });
+
+  it("keeps explicit flex gap between step number and title in step tabs (3463)", () => {
+    const css = readFileSync("src/plan-wizard/plan-wizard.css", "utf8");
+    const regel = css.match(/\.plan-wizard-schritte\s+\.chip\s*\{([^}]+)\}/);
+    expect(regel).not.toBeNull();
+    expect(regel![1]).toMatch(/display:\s*inline-flex;/);
+    expect(regel![1]).toMatch(/align-items:\s*center;/);
+    expect(regel![1]).toMatch(/gap:\s*var\(--s[12]\);/);
+  });
 });
 
 describe("PlanWizard Schritt 3 und 4 (PA2-02)", () => {

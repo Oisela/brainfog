@@ -740,7 +740,14 @@ export function PlanWizard({
                   type="button"
                   className="chip"
                   disabled={tutorLaeuft}
-                  onClick={() => setChatEingabe(impuls)}
+                  onClick={() => {
+                    if (tutorOffen) {
+                      setTutorEingabe(impuls);
+                      tutorFeldRef.current?.focus();
+                    } else {
+                      setChatEingabe(impuls);
+                    }
+                  }}
                 >
                   {impuls}
                 </button>
@@ -758,32 +765,32 @@ export function PlanWizard({
             <>
               {verlaufAnzeige()}
               {diffListe()}
+              <form
+                className="plan-wizard-zeile"
+                onKeyDown={ignoriereImeEnter}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void nachrichtSenden(chatEingabe, "chat");
+                }}
+              >
+                <input
+                  ref={chatFeldRef}
+                  aria-label={t("Planungs-Chat Nachricht", "Planning chat message")}
+                  placeholder={t(
+                    "z. B. Diese Woche weniger Zeit, erst Grundlagen in T3",
+                    "e.g. Less time this week, focus on basics in T3 first",
+                  )}
+                  value={chatEingabe}
+                  onChange={(e) => setChatEingabe(e.target.value)}
+                  disabled={tutorLaeuft}
+                />
+                <FeldDiktat feld={chatFeldRef} wert={chatEingabe} onWert={setChatEingabe} deaktiviert={tutorLaeuft} />
+                <button type="submit" data-testid="plan-wizard-chat-senden" disabled={tutorLaeuft || !chatEingabe.trim()}>
+                  {t("Senden", "Send")}
+                </button>
+              </form>
             </>
           )}
-          <form
-            className="plan-wizard-zeile"
-            onKeyDown={ignoriereImeEnter}
-            onSubmit={(e) => {
-              e.preventDefault();
-              void nachrichtSenden(chatEingabe, "chat");
-            }}
-          >
-            <input
-              ref={chatFeldRef}
-              aria-label={t("Planungs-Chat Nachricht", "Planning chat message")}
-              placeholder={t(
-                "z. B. Diese Woche weniger Zeit, erst Grundlagen in T3",
-                "e.g. Less time this week, focus on basics in T3 first",
-              )}
-              value={chatEingabe}
-              onChange={(e) => setChatEingabe(e.target.value)}
-              disabled={tutorLaeuft}
-            />
-            <FeldDiktat feld={chatFeldRef} wert={chatEingabe} onWert={setChatEingabe} deaktiviert={tutorLaeuft} />
-            <button type="submit" data-testid="plan-wizard-chat-senden" disabled={tutorLaeuft || !chatEingabe.trim()}>
-              {t("Senden", "Send")}
-            </button>
-          </form>
         </section>
 
         <Gruppe
@@ -1739,22 +1746,24 @@ export function PlanWizard({
         </nav>
         <div className="plan-wizard-kopf">
           <h2>{t(SCHRITTE[schritt][0], SCHRITTE[schritt][1])}</h2>
-          <input
-            type="search"
-            className="plan-wizard-filter"
-            aria-label={t("Liste filtern", "Filter list")}
-            placeholder={t("Filtern: Fach oder Text", "Filter: subject or text")}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && filter) {
-                e.preventDefault();
-                e.stopPropagation();
-                e.nativeEvent.stopPropagation();
-                setFilter("");
-              }
-            }}
-          />
+          {schritt !== 1 && (
+            <input
+              type="search"
+              className="plan-wizard-filter"
+              aria-label={t("Liste filtern", "Filter list")}
+              placeholder={t("Filtern: Fach oder Text", "Filter: subject or text")}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && filter) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.nativeEvent.stopPropagation();
+                  setFilter("");
+                }
+              }}
+            />
+          )}
         </div>
         {schritt === 0 && schrittStoff()}
         {schritt === 1 && schrittPlanungsChat()}
