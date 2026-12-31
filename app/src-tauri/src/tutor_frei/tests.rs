@@ -388,9 +388,9 @@ fn the_fast_path_runs_only_in_the_free_chat() {
     assert_eq!(runden_aufwand(&schnell, g, auto, frage, false), "low");
     assert_eq!(runden_aufwand(&schnell, g, "high", frage, false), "high");
     assert!(!runden_kontext(&v, &schnell, art, jetzt).contains("Neues Thema:"));
-    // Off the fast path everything is as before.
+    // Off the fast path everything is as before (except Vorbereiten, which skips the router).
     assert!(router_noetig(&k, g, frage));
-    assert!(router_noetig(&k, Zweck::Vorbereiten, frage));
+    assert!(!router_noetig(&k, Zweck::Vorbereiten, frage));
     assert!(!router_noetig(&k, Zweck::Bauen, frage));
     assert!(didaktik_zustand(&v, &k, &[], Some(frage), g).is_some());
     assert_eq!(
@@ -398,6 +398,80 @@ fn the_fast_path_runs_only_in_the_free_chat() {
         "high"
     );
     assert!(runden_kontext(&v, &k, art, jetzt).contains("Neues Thema:"));
+}
+
+#[test]
+fn router_noetig_only_runs_for_whiteboard_conversation_turns() {
+    let frage = "Erklär mir den Strahlengang einer Sammellinse";
+    let g = Zweck::Gespraech;
+
+    let tutor_k = FreiKontext {
+        ansicht: TUTOR.into(),
+        ..FreiKontext::default()
+    };
+    assert!(router_noetig(&tutor_k, g, frage));
+
+    // Preparation, builds, WEITER_BLOCK, fast path, existing recommendation, and short text skip it.
+    assert!(!router_noetig(&tutor_k, Zweck::Vorbereiten, frage));
+    assert!(!router_noetig(&tutor_k, Zweck::Bauen, frage));
+    assert!(!router_noetig(
+        &tutor_k,
+        g,
+        lern_core::dialog::WEITER_BLOCK_AUFTRAG
+    ));
+    assert!(!router_noetig(&tutor_k, g, "ok"));
+    assert!(!router_noetig(&tutor_k, g, "   1234567   "));
+    assert!(router_noetig(&tutor_k, g, "   12345678   "));
+    assert!(!router_noetig(
+        &FreiKontext {
+            schnell: true,
+            ..tutor_k.clone()
+        },
+        g,
+        frage
+    ));
+    assert!(!router_noetig(
+        &FreiKontext {
+            vorlage_empfehlung: Some("strahlengang".into()),
+            ..tutor_k.clone()
+        },
+        g,
+        frage
+    ));
+
+    // Non-whiteboard views without a board or open Tafel skip the router.
+    for ansicht in ["notizen", "wiederholen", "heute", EXPLORER] {
+        let ohne = FreiKontext {
+            ansicht: ansicht.into(),
+            ..FreiKontext::default()
+        };
+        assert!(!router_noetig(&ohne, g, frage), "{ansicht}");
+        let tafel_zu = FreiKontext {
+            tafel_offen: Some(false),
+            ..ohne.clone()
+        };
+        assert!(!router_noetig(&tafel_zu, g, frage), "{ansicht} tafel_zu");
+    }
+
+    // Active board or open Tafel enables the router even from another view.
+    let mit_brett = FreiKontext {
+        ansicht: "notizen".into(),
+        brett: Some(BrettSicht {
+            id: Id::new().to_string(),
+            schritt: None,
+            schritte: 0,
+            kisten: Default::default(),
+        }),
+        ..FreiKontext::default()
+    };
+    assert!(router_noetig(&mit_brett, g, frage));
+
+    let mit_tafel = FreiKontext {
+        ansicht: "notizen".into(),
+        tafel_offen: Some(true),
+        ..FreiKontext::default()
+    };
+    assert!(router_noetig(&mit_tafel, g, frage));
 }
 
 #[test]

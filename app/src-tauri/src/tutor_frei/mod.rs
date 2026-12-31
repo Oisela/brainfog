@@ -2309,12 +2309,15 @@ pub async fn tutor_blatt_eintragen(
     })
 }
 
-/// The Decision-Router reads every turn with words, except builds and the fast path.
+/// Limit the Decision-Router to free-mode turns with an active whiteboard/board context;
+/// other views, short replies, `WEITER_BLOCK`, preparation, and builds never use tile templates.
 fn router_noetig(k: &FreiKontext, zweck: Zweck, frage: &str) -> bool {
-    zweck != Zweck::Bauen
+    zweck == Zweck::Gespraech
         && !k.schnell
-        && !frage.trim().is_empty()
         && k.vorlage_empfehlung.is_none()
+        && !lern_core::dialog::ist_weiter_block_auftrag(frage)
+        && frage.trim().len() >= 8
+        && (k.ansicht == TUTOR || k.brett.is_some() || k.tafel_offen == Some(true))
 }
 
 /// Attaches the active free-mode steering signal only to typed free conversations.
