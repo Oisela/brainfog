@@ -38,6 +38,7 @@ pub struct HttpWireAufnahme {
     pub response_body: Option<Bytes>,
     pub response_gekappt: bool,
     pub dauer_ms: u64,
+    pub erstes_wort_ms: Option<u64>,
     pub fehler: Option<String>,
 }
 
@@ -116,6 +117,7 @@ pub(crate) fn melde_http_wire(
     response_status: Option<u16>,
     antwort: Option<AntwortSammler>,
     start: Instant,
+    erstes_wort_ms: Option<u64>,
     fehler: Option<String>,
 ) {
     let Some(tap) = wiretap else {
@@ -134,6 +136,7 @@ pub(crate) fn melde_http_wire(
         response_body,
         response_gekappt,
         dauer_ms,
+        erstes_wort_ms,
         fehler,
     });
 }
@@ -147,6 +150,7 @@ pub(crate) struct WiretapLauf<'a> {
     url: &'a str,
     request_body: Bytes,
     start: Instant,
+    erstes_wort_ms: Option<u64>,
 }
 
 impl<'a> WiretapLauf<'a> {
@@ -164,11 +168,20 @@ impl<'a> WiretapLauf<'a> {
             url,
             request_body,
             start: Instant::now(),
+            erstes_wort_ms: None,
         }
     }
 
     pub(crate) fn elapsed(&self) -> std::time::Duration {
         self.start.elapsed()
+    }
+
+    /// Records Time-to-First-Token once on the first non-empty streamed text delta.
+    pub(crate) fn merke_erstes_wort(&mut self) {
+        if self.erstes_wort_ms.is_none() {
+            let ms = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
+            self.erstes_wort_ms = Some(ms);
+        }
     }
 
     pub(crate) fn antwort_sammler(&self) -> Option<AntwortSammler> {
@@ -205,6 +218,7 @@ impl<'a> WiretapLauf<'a> {
             response_status,
             antwort,
             self.start,
+            self.erstes_wort_ms,
             fehler,
         );
     }
@@ -367,6 +381,8 @@ mod tests {
         assert_eq!(a.fehler, None);
         assert_eq!(a.request_body.as_ref(), server_bytes.as_slice());
         assert_eq!(a.response_body.as_deref(), Some(sse.as_bytes()));
+        assert!(a.erstes_wort_ms.is_some());
+        assert!(a.erstes_wort_ms.unwrap() <= a.dauer_ms);
     }
 
     #[tokio::test]
@@ -417,6 +433,7 @@ mod tests {
             assert_eq!(aufnahmen[0].anbieter, "openai");
             assert_eq!(aufnahmen[0].response_status, Some(500));
             assert!(aufnahmen[0].fehler.is_some());
+            assert_eq!(aufnahmen[0].erstes_wort_ms, None);
             assert_eq!(aufnahmen[0].request_body.as_ref(), server_bytes.as_slice());
             assert_eq!(aufnahmen[0].response_body.as_deref(), Some(&b"boom!"[..]));
             assert!(!aufnahmen[0].response_gekappt);
@@ -460,6 +477,8 @@ mod tests {
         assert_eq!(g_list[0].wahrheits_grenze, WahrheitsGrenze::HttpWireBytes);
         assert_eq!(g_list[0].anbieter, "gemini");
         assert_eq!(g_list[0].response_status, Some(200));
+        assert!(g_list[0].erstes_wort_ms.is_some());
+        assert!(g_list[0].erstes_wort_ms.unwrap() <= g_list[0].dauer_ms);
         assert_eq!(g_list[0].request_body.as_ref(), g_server_bytes.as_slice());
         assert!(!g_list[0].endpunkt.contains('?'));
     }

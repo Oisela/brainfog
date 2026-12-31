@@ -472,7 +472,7 @@ impl Client {
             }
         };
 
-        let (mut antwort, status, lauf) = lauf.pruefe_antwort(antwort).await?;
+        let (mut antwort, status, mut lauf) = lauf.pruefe_antwort(antwort).await?;
         if let Some(l) = &self.lebenszeichen {
             l();
         }
@@ -486,7 +486,13 @@ impl Client {
                     if let Some(buf) = wire_antwort.as_mut() {
                         buf.push(&stueck);
                     }
-                    if let Err(e) = sammler.stueck(&stueck, text) {
+                    let mut mit_ttft = |s: &str| {
+                        if !s.trim().is_empty() {
+                            lauf.merke_erstes_wort();
+                        }
+                        text(s);
+                    };
+                    if let Err(e) = sammler.stueck(&stueck, &mut mit_ttft) {
                         break Err(e);
                     }
                 }

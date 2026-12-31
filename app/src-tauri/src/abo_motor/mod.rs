@@ -1497,6 +1497,19 @@ pub async fn frage(
         live.merke_verbrauch(a.cache_treffer, a.thinking_tokens);
     }
     skill_verdicts.extend(pruefe_abo_antwort(&vault, &mut a, didaktik));
+    if !skill_verdicts
+        .iter()
+        .any(|v| v.quelle == lern_core::assembler_abgleich::SteuerungsQuelle::DidaktikPhasenGate)
+    {
+        let grund = if didaktik.is_none() {
+            "In diesem Modus/Schnellpfad inaktiv."
+        } else {
+            "Keine textliche Endrunde für Didaktik-Prüfung."
+        };
+        skill_verdicts.push(lern_core::assembler_abgleich::verdict_didaktik_inaktiv(
+            grund,
+        ));
+    }
     if !a.text.trim().is_empty() && a.text != FREI_OHNE_ANTWORT {
         let no_spoiler_ctx = lern_core::tutor_eval::TutorKontext {
             fach: vorlauf.fach,
@@ -1514,10 +1527,19 @@ pub async fn frage(
             &no_spoiler_ctx,
             &a.text,
         ));
+    } else {
+        skill_verdicts.push(lern_core::assembler_abgleich::verdict_no_spoiler_inaktiv(
+            "no_spoiler:ohne_text",
+            "Kein Antworttext — Spoiler-Prüfung nicht nötig.",
+        ));
     }
+    let sitzung_key = sitzung.map(|id| id.to_string()).unwrap_or_default();
+    let kontext_schluessel = format!("{sitzung_key}:claude-cli:{zweck:?}");
     crate::inspektor::aufzeichnen_assembler(
         a.modell.as_deref().unwrap_or(modell),
         Some("claude-cli"),
+        Some(kontext_schluessel),
+        1,
         lern_core::assembler_abgleich::ZugAssemblerBericht {
             gedaechtnisse: lern_core::assembler_abgleich::buchhaltung_aus_kandidaten(skill_kand),
             praefix_balken,

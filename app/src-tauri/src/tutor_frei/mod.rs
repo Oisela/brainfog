@@ -1883,9 +1883,13 @@ where
     })
     .await?;
     if let Some(bericht) = a.assembler_bericht.take() {
+        let sitzung_key = sitzung.map(|id| id.to_string()).unwrap_or_default();
+        let kontext_schluessel = format!("{sitzung_key}:{}:{zweck:?}", kontext.ansicht);
         crate::inspektor::aufzeichnen_assembler(
             a.modell.as_deref().unwrap_or(modell),
             None,
+            Some(kontext_schluessel),
+            a.runden.len().max(1),
             bericht,
         );
     }
