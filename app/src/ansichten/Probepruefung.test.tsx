@@ -375,4 +375,73 @@ describe("Probepruefung", () => {
     act(() => root.unmount());
     w.remove();
   });
+
+  it("limits probeUhr IPCs to <= 21 over 10 minutes while ticking locally every second and syncing at 0 (BF-P26)", async () => {
+    vi.useFakeTimers();
+    const startMs = Date.parse("2026-12-31T10:00:00Z");
+    vi.setSystemTime(startMs);
+    abgegeben = false;
+    vi.mocked(api.probeUhr).mockClear();
+    const limitS = 605;
+    vi.mocked(api.probeUhr).mockImplementation(async () => {
+      const vergangen = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+      const rest = Math.max(0, limitS - vergangen);
+      const ueberzogen = Math.max(0, vergangen - limitS);
+      return {
+        gerechnet_s: vergangen,
+        pausiert_s: 0,
+        limit_s: limitS,
+        rest_s: rest,
+        ueberzogen_s: ueberzogen,
+        laeuft: true,
+        abgegeben: false,
+      };
+    });
+
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const w = document.createElement("div");
+    document.body.appendChild(w);
+    const root = createRoot(w);
+    try {
+      await act(async () =>
+        root.render(
+          <BildKontext.Provider value={async () => new ArrayBuffer(0)}>
+            <Probepruefung ziel={{ art: "weiter", probe: "PR1", titel: "Altprüfung 2023" }} onEnde={() => {}} />
+          </BildKontext.Provider>,
+        ),
+      );
+      expect(api.probeUhr).toHaveBeenCalledTimes(1);
+
+      // Advance 10 full minutes (600 s): at most 1 initial + 20 drift-sync calls = 21 IPCs.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600_000);
+      });
+      const callsNach10Min = vi.mocked(api.probeUhr).mock.calls.length;
+      expect(callsNach10Min).toBeLessThanOrEqual(21);
+      expect(w.querySelector(".rest")?.textContent).toBe("noch 5 s");
+
+      // Next 3 seconds tick down second-by-second locally without any probeUhr IPC.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      expect(w.querySelector(".rest")?.textContent).toBe("noch 4 s");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      expect(w.querySelector(".rest")?.textContent).toBe("noch 2 s");
+      expect(vi.mocked(api.probeUhr).mock.calls.length).toBe(callsNach10Min);
+
+      // Reaching 0 locally triggers one immediate sync without waiting 30 s.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      expect(w.querySelector(".rest")?.textContent).toBe("Zeit um");
+      expect(vi.mocked(api.probeUhr).mock.calls.length).toBe(callsNach10Min + 1);
+      expect(w.textContent).toContain("Zeit um. Weiterrechnen ist erlaubt und wird vermerkt.");
+    } finally {
+      act(() => root.unmount());
+      w.remove();
+      vi.useRealTimers();
+    }
+  });
 });

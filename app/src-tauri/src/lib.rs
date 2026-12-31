@@ -940,18 +940,15 @@ pub struct ProbeZeile {
     pub stand: probepruefung::Stand,
 }
 
-fn ereignisse(v: &Vault) -> Result<Vec<log::Event>, String> {
-    Ok(log::read_all(&v.path("sitzungen"))
-        .map_err(core_err)?
-        .events)
+fn ereignisse(v: &Vault) -> Result<Arc<log::LogRead>, String> {
+    log::read_shared(&v.path("sitzungen")).map_err(core_err)
 }
 
 const KEINE_PROBE: &str = "Diese Probeprüfung gibt es nicht.";
 
-/// The exam a mock exam belongs to.
-fn pruefung_zur_probe(v: &Vault, probe: Id) -> Result<Pruefung, String> {
-    let events = ereignisse(v)?;
-    let (_, pruefung, _) = probepruefung::probe_ids(&events)
+/// The exam a mock exam belongs to, reusing already-loaded session events.
+fn pruefung_zur_probe_in(v: &Vault, events: &[log::Event], probe: Id) -> Result<Pruefung, String> {
+    let (_, pruefung, _) = probepruefung::probe_ids(events)
         .into_iter()
         .find(|(p, _, _)| *p == probe)
         .ok_or(KEINE_PROBE)?;
@@ -959,6 +956,12 @@ fn pruefung_zur_probe(v: &Vault, probe: Id) -> Result<Pruefung, String> {
         .map_err(core_err)?
         .ok_or("Die Prüfung dieser Probeprüfung gibt es nicht mehr.")?
         .pruefung)
+}
+
+/// The exam a mock exam belongs to.
+fn pruefung_zur_probe(v: &Vault, probe: Id) -> Result<Pruefung, String> {
+    let log = ereignisse(v)?;
+    pruefung_zur_probe_in(v, &log.events, probe)
 }
 
 /// Starts a mock exam; the limit defaults to the exam's `dauer`.
@@ -991,8 +994,8 @@ pub fn probe_abgeben_von(state: &AppState, probe: &str) -> Result<(), String> {
     with_vault(state, |v| {
         probepruefung::gib_ab(v, probe)?;
         // Mark `unberuehrt: true -> false` strictly upon real hand-in, never on pause or abort.
-        if let Ok(events) = ereignisse(v) {
-            if let Some((_, pruefung_id, _)) = probepruefung::probe_ids(&events)
+        if let Ok(log) = ereignisse(v) {
+            if let Some((_, pruefung_id, _)) = probepruefung::probe_ids(&log.events)
                 .into_iter()
                 .find(|(p, _, _)| *p == probe)
             {
@@ -1043,8 +1046,8 @@ pub fn probe_uhr_am(
 ) -> Result<UhrDaten, String> {
     let probe = parse_id(probe)?;
     with_vault_text(state, |v| {
-        let events = ereignisse(v)?;
-        probepruefung::uhr(&events, probe, jetzt)
+        let log = ereignisse(v)?;
+        probepruefung::uhr(&log.events, probe, jetzt)
             .map(UhrDaten::from)
             .ok_or_else(|| KEINE_PROBE.to_string())
     })
@@ -1053,9 +1056,9 @@ pub fn probe_uhr_am(
 pub fn probe_auswertung_von(state: &AppState, probe: &str) -> Result<Auswertung, String> {
     let probe = parse_id(probe)?;
     with_vault_text(state, |v| {
-        let pruefung = pruefung_zur_probe(v, probe)?;
-        let events = ereignisse(v)?;
-        probepruefung::auswerten(&events, probe, &pruefung).map_err(core_err)
+        let log = ereignisse(v)?;
+        let pruefung = pruefung_zur_probe_in(v, &log.events, probe)?;
+        probepruefung::auswerten(&log.events, probe, &pruefung).map_err(core_err)
     })
 }
 
@@ -1064,21 +1067,22 @@ pub fn probe_auswertung_von(state: &AppState, probe: &str) -> Result<Auswertung,
 pub fn probe_aufgaben_von(state: &AppState, probe: &str) -> Result<Vec<Teilaufgabe>, String> {
     let probe = parse_id(probe)?;
     with_vault_text(state, |v| {
-        let pruefung = pruefung_zur_probe(v, probe)?;
-        let events = ereignisse(v)?;
-        probepruefung::aufgaben(&events, probe, &pruefung).ok_or_else(|| KEINE_PROBE.to_string())
+        let log = ereignisse(v)?;
+        let pruefung = pruefung_zur_probe_in(v, &log.events, probe)?;
+        probepruefung::aufgaben(&log.events, probe, &pruefung)
+            .ok_or_else(|| KEINE_PROBE.to_string())
     })
 }
 
 /// All mock exams, newest first.
 pub fn probe_liste_von(state: &AppState) -> Result<Vec<ProbeZeile>, String> {
     with_vault_text(state, |v| {
-        let events = ereignisse(v)?;
+        let log = ereignisse(v)?;
         let mut zeilen = Vec::new();
-        for (probe, pruefung, start) in probepruefung::probe_ids(&events) {
+        for (probe, pruefung, start) in probepruefung::probe_ids(&log.events) {
             let gefunden = uebersicht::finde_pruefung(v, pruefung).map_err(core_err)?;
             let Some(stand) =
-                probepruefung::stand(&events, probe, gefunden.as_ref().map(|g| &g.pruefung))
+                probepruefung::stand(&log.events, probe, gefunden.as_ref().map(|g| &g.pruefung))
             else {
                 continue;
             };
@@ -1819,8 +1823,8 @@ async fn probe_abgeben(state: State<'_, AppState>, probe: String) -> Result<(), 
     let vault = aktueller_vault(&state)?;
     tutor::blockierend(move || {
         probepruefung::gib_ab(&vault, id).map_err(core_err)?;
-        if let Ok(events) = ereignisse(&vault) {
-            if let Some((_, pruefung_id, _)) = probepruefung::probe_ids(&events)
+        if let Ok(log) = ereignisse(&vault) {
+            if let Some((_, pruefung_id, _)) = probepruefung::probe_ids(&log.events)
                 .into_iter()
                 .find(|(p, _, _)| *p == id)
             {

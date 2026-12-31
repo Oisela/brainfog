@@ -53,10 +53,9 @@ fn fach_titel_fuer(vault: &Vault, fach_id: &str) -> Option<String> {
 }
 
 fn aktive_schriftliche_probe_in(vault: &Vault) -> Result<Option<AktiveSchriftlicheProbe>, String> {
-    let events = log::read_all(&vault.path("sitzungen"))
-        .map_err(core_err)?
-        .events;
-    let Some(probe_id) = probepruefung::aktive_schriftliche_pruefung_in(&events) else {
+    let log = log::read_shared(&vault.path("sitzungen")).map_err(core_err)?;
+    let events = &log.events;
+    let Some(probe_id) = probepruefung::aktive_schriftliche_pruefung_in(events) else {
         return Ok(None);
     };
     let probe_str = probe_id.to_string();
@@ -82,7 +81,7 @@ fn aktive_schriftliche_probe_in(vault: &Vault) -> Result<Option<AktiveSchriftlic
         .ok()
         .and_then(|pid| uebersicht::finde_pruefung(vault, pid).ok().flatten());
 
-    let uhr = probepruefung::uhr(&events, probe_id, jetzt());
+    let uhr = probepruefung::uhr(events, probe_id, jetzt());
     let zeit_aktiv = uhr.map(|u| !u.ohne_limit).unwrap_or(true);
     let pausiert = uhr.map(|u| !u.laeuft && !u.abgegeben).unwrap_or(false);
     let dauer_min = match uhr {
@@ -112,7 +111,7 @@ fn aktive_schriftliche_probe_in(vault: &Vault) -> Result<Option<AktiveSchriftlic
                         .collect()
                 })
                 .unwrap_or_default();
-            let teile = probepruefung::aufgaben(&events, probe_id, &g.pruefung)
+            let teile = probepruefung::aufgaben(events, probe_id, &g.pruefung)
                 .unwrap_or_else(|| g.pruefung.teilaufgaben.clone());
             (
                 g.pruefung.titel,

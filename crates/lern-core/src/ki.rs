@@ -1013,7 +1013,7 @@ pub fn stimme_stand_am(
         .copied()
         .unwrap_or(STANDARD_GRENZE_STIMME_USD);
     let ab = Some(Zeitraum::Monat.beginn(jetzt.date_naive()));
-    let ausgegeben_usd = log::read_all(&vault.path(ORDNER_AUSGABEN))?
+    let ausgegeben_usd = log::read_shared(&vault.path(ORDNER_AUSGABEN))?
         .events
         .iter()
         .filter(|e| e.get("art").and_then(Value::as_str) == Some("stimme"))

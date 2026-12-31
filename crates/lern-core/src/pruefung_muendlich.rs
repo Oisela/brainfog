@@ -351,8 +351,8 @@ fn ergebnis_eintragen_at(
 /// Reconstructs all oral-exam protocols from the append-only logs in `sitzungen/`.
 /// Optionally filters by `fach` (exact match after trimming).
 pub fn protokolle_lesen(vault: &Vault, fach: Option<&str>) -> Result<Vec<MuendlichProtokoll>> {
-    let events = log::read_all(&vault.path("sitzungen"))?.events;
-    Ok(protokolle_aus_events(&events, fach))
+    let log = log::read_shared(&vault.path("sitzungen"))?;
+    Ok(protokolle_aus_events(&log.events, fach))
 }
 
 fn protokolle_aus_events(events: &[Event], fach_filter: Option<&str>) -> Vec<MuendlichProtokoll> {

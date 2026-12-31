@@ -513,6 +513,81 @@ function AuswertungBlock({ a, onEnde }: { a: Auswertung; onEnde: () => void }) {
   );
 }
 
+/** Drift-sync interval against the core clock while calculating. */
+export const UHR_DRIFT_SYNC_MS = 30_000;
+
+export interface UhrStand {
+  daten: UhrDaten;
+  syncMs: number;
+}
+
+/** Local clock state derived from the last core snapshot via `Date.now()` offset. */
+export function lokaleUhr(stand: UhrStand, jetztMs: number): UhrDaten {
+  if (!stand.daten.laeuft || stand.daten.abgegeben) return stand.daten;
+  const vergangenS = Math.max(0, Math.floor((jetztMs - stand.syncMs) / 1000));
+  const rest_s = Math.max(0, stand.daten.rest_s - vergangenS);
+  const ueberzogen_s =
+    stand.daten.rest_s > vergangenS
+      ? stand.daten.ueberzogen_s
+      : stand.daten.ueberzogen_s + (vergangenS - stand.daten.rest_s);
+  return {
+    ...stand.daten,
+    gerechnet_s: stand.daten.gerechnet_s + vergangenS,
+    rest_s,
+    ueberzogen_s,
+  };
+}
+
+function useLokaleUhr(stand: UhrStand | null, onAblauf?: () => void): UhrDaten | null {
+  const [jetztMs, setJetztMs] = useState(() => Date.now());
+  const ablaufGemeldetRef = useRef(false);
+  const onAblaufRef = useRef(onAblauf);
+  onAblaufRef.current = onAblauf;
+
+  useEffect(() => {
+    setJetztMs(Date.now());
+    ablaufGemeldetRef.current = stand === null || stand.daten.rest_s <= 0;
+  }, [stand]);
+
+  const laeuft = stand !== null && stand.daten.laeuft && !stand.daten.abgegeben;
+  useEffect(() => {
+    if (!laeuft || !stand) return;
+    const id = window.setInterval(() => {
+      const jetzt = Date.now();
+      setJetztMs(jetzt);
+      if (!ablaufGemeldetRef.current && lokaleUhr(stand, jetzt).rest_s === 0) {
+        ablaufGemeldetRef.current = true;
+        onAblaufRef.current?.();
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [laeuft, stand]);
+
+  return stand ? lokaleUhr(stand, jetztMs) : null;
+}
+
+/** Local 1-second clock display so `Probepruefung` itself does not re-render every second. */
+export function ProbeUhrAnzeige({ stand, onAblauf }: { stand: UhrStand | null; onAblauf?: () => void }) {
+  const aktuell = useLokaleUhr(stand, onAblauf);
+  const pausiert = aktuell !== null && !aktuell.abgegeben && !aktuell.laeuft;
+  return (
+    <p className="rest" aria-live="off">
+      {aktuell ? (pausiert ? `${restText(aktuell.rest_s)} · pausiert` : restText(aktuell.rest_s)) : "…"}
+    </p>
+  );
+}
+
+function ProbeZeitBalken({ stand }: { stand: UhrStand | null }) {
+  const aktuell = useLokaleUhr(stand);
+  if (!aktuell) return null;
+  const pausiert = !aktuell.abgegeben && !aktuell.laeuft;
+  return (
+    <span className={pausiert ? "probe-zeit pausiert" : "probe-zeit"} aria-hidden="true">
+      <i style={{ transform: `scaleX(${restAnteil(aktuell.rest_s, aktuell.limit_s)})` }} />
+    </span>
+  );
+}
+
 export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () => void }) {
   const titelId = useId();
   const titel = ziel.art === "weiter" ? ziel.titel : ziel.pruefung.titel;
@@ -524,7 +599,8 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
   // While the clock runs nothing may help, so the panel is gone from the whole app.
   useTutorBelegen(phase === "rechnen");
   const [probe, setProbe] = useState<string | null>(ziel.art === "weiter" ? ziel.probe : null);
-  const [uhr, setUhr] = useState<UhrDaten | null>(null);
+  const [uhrStand, setUhrStand] = useState<UhrStand | null>(null);
+  const uhr = uhrStand?.daten ?? null;
   const [auswertung, setAuswertung] = useState<Auswertung | null>(null);
   const [limit, setLimit] = useState(
     limitVorgabe(ziel.art === "neu" ? ziel.pruefung.dauer_min : null),
@@ -571,37 +647,43 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
     setAuswertung(await probeAuswertung(p));
   }, []);
 
-  // Resuming: the clock decides whether the exam is still running or already handed in.
-  useEffect(() => {
-    if (ziel.art !== "weiter") return;
-    probeUhr(ziel.probe)
-      .then(async (u) => {
-        setUhr(u);
-        if (u.abgegeben) {
-          await ladeAuswertung(ziel.probe);
-          setPhase("nach");
-        }
-      })
-      .catch(meldeFehler);
-  }, [ziel, ladeAuswertung]);
+  const syncUhrRef = useRef<(() => void) | null>(null);
+  const syncUhr = useCallback(() => {
+    syncUhrRef.current?.();
+  }, []);
 
-  // The clock itself is the core's; here it is only asked once a second.
+  // The clock itself is the core's; locally it ticks via `Date.now()` offset inside
+  // `ProbeUhrAnzeige` and only drift-syncs with the core every 30 s, on actions, or at 0.
   useEffect(() => {
-    if (phase !== "rechnen" || !probe) return;
+    if (phase !== "rechnen" || !probe) {
+      syncUhrRef.current = null;
+      return;
+    }
     let aktuell = true;
+    let laeuft = false;
+    let beendet = false;
     let timer: number | undefined;
     // Only an error of the poll itself is cleared by a later successful poll; the error
     // of an action (e.g. a failed hand-in) must stay until the user acts again.
     let eigenerFehler = false;
     // The next request is scheduled only after the answer, so at most one is ever open.
-    const frage = () =>
-      probeUhr(probe)
-        .then((u) => {
+    const frage = () => {
+      if (!aktuell || laeuft || beendet) return;
+      laeuft = true;
+      window.clearTimeout(timer);
+      timer = undefined;
+      void probeUhr(probe)
+        .then(async (u) => {
           if (!aktuell) return;
-          setUhr(u);
+          setUhrStand({ daten: u, syncMs: Date.now() });
           if (eigenerFehler) {
             eigenerFehler = false;
             setFehler(null);
+          }
+          if (u.abgegeben) {
+            beendet = true;
+            await ladeAuswertung(probe);
+            if (aktuell) setPhase("nach");
           }
         })
         .catch((e) => {
@@ -610,14 +692,18 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
           meldeFehler(e);
         })
         .finally(() => {
-          if (aktuell) timer = window.setTimeout(frage, 1000);
+          laeuft = false;
+          if (aktuell && !beendet) timer = window.setTimeout(frage, UHR_DRIFT_SYNC_MS);
         });
-    void frage();
+    };
+    syncUhrRef.current = frage;
+    frage();
     return () => {
       aktuell = false;
+      syncUhrRef.current = null;
       window.clearTimeout(timer);
     };
-  }, [phase, probe]);
+  }, [phase, probe, ladeAuswertung]);
 
   // Fetched again after the hand-in, when the core adds the solutions.
   useEffect(() => {
@@ -764,7 +850,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
       try {
         if (uhr.laeuft) await probePausieren(probe);
         else await probeWeiter(probe);
-        setUhr(await probeUhr(probe));
+        setUhrStand({ daten: await probeUhr(probe), syncMs: Date.now() });
         setFehler(null);
       } catch (e) {
         meldeFehler(e);
@@ -942,9 +1028,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
           </div>
           {phase === "rechnen" ? (
             <div className="probe-uhr">
-              <p className="rest" aria-live="off">
-                {uhr ? (pausiert ? `${restText(uhr.rest_s)} · pausiert` : restText(uhr.rest_s)) : "…"}
-              </p>
+              <ProbeUhrAnzeige stand={uhrStand} onAblauf={syncUhr} />
               <div className="probe-knoepfe">
                 <button className="mit-symbol" disabled={aktionLaeuft} onClick={() => void pauseOderWeiter()}>
                   <SymbolBild name={pausiert ? "weiter" : "pause"} />
@@ -962,11 +1046,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
             </button>
           )}
         </div>
-        {phase === "rechnen" && uhr && (
-          <span className={pausiert ? "probe-zeit pausiert" : "probe-zeit"} aria-hidden="true">
-            <i style={{ transform: `scaleX(${restAnteil(uhr.rest_s, uhr.limit_s)})` }} />
-          </span>
-        )}
+        {phase === "rechnen" && <ProbeZeitBalken stand={uhrStand} />}
       </header>
 
       <div className="probe-innen">
