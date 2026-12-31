@@ -31,6 +31,29 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.91 (31. Dezember 2026)
+
+Sammel-Release mit dem neuen Plan-Assistenten v2 (4-Schritte-Assistent mit Planungs-Chat, Fach-für-Fach-Ansicht und Umfang vor Zeit), abkoppelbarem Live-Glasbox-Fenster, Feedback-Threads-Popup samt persistenter Fensterposition, breiter englischer Lokalisierung (Shell, Tutor, Erststart, Feedback, Update), Hintergrund-Watcher mit geteiltem WAL-Suchindex sowie gezielten Performance- und Stabilitätsfixes (Live-Preview-Überschriften, Brett-Wache, Cortex-Vorverarbeitung, Vault-Lifecycle, Scribe-Diktat und `spawn_blocking`-Entlastung) (Linux und Windows). Enthält alle 25 PRs seit `v0.8.90` (`#1292`, `#1304`–`#1327`).
+
+### Neu & Verbessert
+- **Plan-Assistent v2 (`#1308`, `#1313`):** Geführter 4-Schritte-Assistent mit Planungs-Chat und Fach-für-Fach-Ansicht (`#1308`) sowie Umfang vor Zeit, Stundenvorschau und Feinschliff am Plan-Vorschlag (`#1313`).
+- **Abkoppelbares Live-Glasbox-Fenster (`#1315`):** Eigenständiges Live-Glasbox-Fenster mit Roh-Beweis und 1-Klick-Feedback.
+- **Feedback-Threads-Popup & Fensterposition (`#1292`, `#1310`):** Position und Größe des Feedback-Fensters werden persistent gespeichert (`#1292`), und Feedback-Threads öffnen im zentrierten Popup mit Empfohlen-Badge und Großansicht (`#1310`).
+- **Englische Oberflächensprache (`#1314`, `#1316`, `#1318`, `#1322`):** Übersetzung von Shell-Chrome, Statusleiste, Sync-Anzeige, Tastaturhilfe und Design-Helfern (`#1314`), Tutor-Verbindungen, Budget, Modellen, Geführtem Tutor und HansLeiste-Resten (`#1316`), Erststart, Vault-Wahl, Home-/Plan-Resten, Check-in/out, Plan-Wizard, Eingang und Steuerung (`#1318`) sowie Feedback-Overlay, Update-UI, „Was ist neu“ und Applet-Kit (`#1322`).
+- **Hintergrund-Watcher, WAL-Suchindex & KI-HTTP (`#1304`, `#1309`):** Hintergrund-Watcher, geteilter WAL-Suchindex und Inkremental-Hooks (`#1304`) sowie Streaming, System-Skript-Präfix, Suchbudget und Byte-Schätzung in `ki-http` (`#1309`).
+- **Modularisierung & Aufräumen (`#1306`, `#1307`):** Ungenutzte parallele Turn-Schleife in `lern-agent` entfernt (`#1306`) sowie `tutor_frei` und `abo_motor` modular geschnitten und `WITZ_HINWEIS` zentralisiert (`#1307`).
+
+### Performance
+- **Start, Tauri-I/O & Decision-Router (`#1305`, `#1326`, `#1327`):** Fast-Return für `update_start`, Lesepuffer und lazy `UpdateBereich` (`#1305`), Verlagerung von `brett_wache`, `git_lauf`, Datei-I/O und `abo.abbrechen` auf `spawn_blocking` (`#1326`) sowie Begrenzung des Decision-Router-Vorlaufs auf echte Whiteboard-Züge mit Fast-Path ohne `spawn_blocking` (`#1327`).
+
+### Behoben
+- **Notizen & Brett-Wache (`#1312`, `#1317`, `#1321`):** Setext-Überschriften in der Live-Preview stabilisiert, um Größensprünge beim Tippen zu vermeiden (`#1312`), Brett-Wache wertet eigenes Schreiben erst nach Abschluss aus (`#1317`) und meldet während eigenem Schreiben keinen veralteten Stand (`#1321`).
+- **Cortex, Tutor & Vorverarbeitung (`#1320`, `#1323`):** Vorbereitung und Dateien-Ansicht bleiben im aktiven Cortex (`#1320`); Hintergrund-Vorverarbeitung entkoppelt, Geführt-Fallback abgesichert und Notations-Delta-Sync ergänzt (`#1323`).
+- **Lifecycle & Scribe-Diktat (`#1324`, `#1325`):** Vollständiges Aufräumen bei Vault-Wechsel, Restore und App-Beenden (`#1324`) sowie begrenzter `audio_tx`-Channel mit Send-Timeout im Scribe-Diktat (`#1325`).
+
+### Tests
+- **Glasbox-Vertrag & Test-Selektoren (`#1311`, `#1319`):** CI-Vergleich von Draht, Live-Event und Blob in der Glasbox (`#1311`) sowie sprachunabhängige Test-Selektoren in Einstellungen und Tutor-Werkstatt (`#1319`).
+
 ## v0.8.90 (30. Dezember 2026)
 
 Großes Sammel-Release mit Instant-Index v7 samt seitenweisem PDF-FTS5 (plus vorbereitetem Pre-Retrieval-, Glasbox-, Fastpath- und Zwischenfragen-Kernunterbau), Touchpad-Gesten auf dem Whiteboard, „Anpinnen“ im PDF-Auswahlmenü, immer außerhalb liegender Kachel-Aktionsleiste, englischer Lokalisierung für Einstellungen, Whiteboard-Kacheln und IPC-Fehler, `drehbuch_schreiben.fragen` im Lektions-Abspiel, `MuendlichModus`-Phasenregie, breitem Performance-Schub (Barge-In unter 100 ms, Lazy-Loading, virtualisierter Explorer, Stale-While-Revalidate, reflow-freies Zeichnen/Pan/Zoom, Prompt-Caching), Fail-Closed-Prüfungsstummschaltung, SSRF-IP-Pinning, Windows-/LaTeX-Härtungen sowie Design-/WCAG-Konsistenz (Linux und Windows). Enthält alle 117 PRs seit `v0.8.89` (`#1177`, `#1182`–`#1300`, ohne die noch offenen PRs `#1292`, `#1296` und `#1297`). Was danach noch vor dem Release-Merge auf `main` landet, geht mit hinaus und wird in den Notizen der nächsten Version nachgetragen.
