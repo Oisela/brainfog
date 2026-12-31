@@ -360,6 +360,8 @@ pub struct LiveState {
     messung: Arc<LiveMessung>,
     /// True while Silero VAD + Smart Turn v3 ONNX files are being fetched in the background.
     endpunkt_laedt: Arc<AtomicBool>,
+    /// Cached ElevenLabs client (shares HTTP pool and warm TTS WebSocket), keyed by SHA-256 of the API key.
+    elevenlabs_client: Mutex<Option<([u8; 32], Arc<ElevenLabs>)>>,
 }
 
 /// One sentence as ElevenLabs sent it: 16-bit samples at [`STIMME_RATE`].
@@ -719,7 +721,16 @@ fn melde_mit_messung(
     messung: &Option<MessKontext>,
     lokal_start: bool,
     kanal: &Channel<Meldung>,
+    app: &tauri::AppHandle,
 ) {
+    if matches!(m, Meldung::Gehoert { .. }) {
+        let app_klon = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Ok(client) = elevenlabs(&app_klon).await {
+                let _ = client.vorwaermen("de").await;
+            }
+        });
+    }
     if let Some((mess, pfad, wach)) = messung {
         let u = || match wach {
             Some(w) => {
@@ -1215,6 +1226,7 @@ fn starte_hoere_faden<T: Send + 'static>(
 #[cfg(feature = "sprache")]
 #[allow(clippy::too_many_arguments)]
 async fn starte_lokal(
+    app: tauri::AppHandle,
     variante: lern_sprache::modell::ModellVariante,
     ordner: std::path::PathBuf,
     sprache: &SpracheState,
@@ -1259,7 +1271,7 @@ async fn starte_lokal(
             &ende_faden,
             &satz,
             &mut |m| {
-                melde_mit_messung(m, &messung, true, &kanal);
+                melde_mit_messung(m, &messung, true, &kanal, &app);
             },
         );
     })
@@ -1353,6 +1365,7 @@ pub async fn live_start(
                 })
                 .await
                 .unwrap_or_else(|_| (live::earshot(), None));
+                let waerme_app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     // A new session after a cut-off hears the words of the lesson open then.
                     let woerter_vault = vault.clone();
@@ -1382,7 +1395,7 @@ pub async fn live_start(
                         oeffne,
                         lade_lokal,
                         Box::new(move |m| {
-                            melde_mit_messung(m, &messung_melde, false, &kanal);
+                            melde_mit_messung(m, &messung_melde, false, &kanal, &waerme_app);
                         }),
                         messung,
                     )
@@ -1400,6 +1413,7 @@ pub async fn live_start(
                     return Err(format!("{hinweis} {LIVE_OHNE_MODELL}"));
                 }
                 return starte_lokal(
+                    app,
                     variante,
                     ordner,
                     &sprache,
@@ -1419,6 +1433,7 @@ pub async fn live_start(
     }
     let ende = beginne(&state)?;
     starte_lokal(
+        app,
         variante,
         ordner,
         &sprache,
@@ -1505,17 +1520,64 @@ pub async fn live_stopp() -> Result<(), String> {
 }
 
 #[cfg(feature = "sprache")]
-pub(crate) async fn elevenlabs(app: &tauri::AppHandle) -> Result<ElevenLabs, String> {
+fn schluessel_fingerabdruck(key: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&Sha256::digest(key.as_bytes()));
+    out
+}
+
+#[cfg(feature = "sprache")]
+fn elevenlabs_aus_cache(state: &LiveState, key: &str) -> Result<Arc<ElevenLabs>, String> {
+    let abdruck = schluessel_fingerabdruck(key);
+    if let Some((_, client)) = sperre(&state.elevenlabs_client)
+        .as_ref()
+        .filter(|(g, _)| *g == abdruck)
+    {
+        return Ok(Arc::clone(client));
+    }
+    let neu =
+        Arc::new(ElevenLabs::neu(key, ElevenLabsKonfig::default()).map_err(|e| e.to_string())?);
+    *sperre(&state.elevenlabs_client) = Some((abdruck, Arc::clone(&neu)));
+    Ok(neu)
+}
+
+#[cfg(feature = "sprache")]
+async fn elevenlabs_key(app: &tauri::AppHandle) -> Result<String, String> {
     let alle = crate::verbindungen::lade_aus(&crate::sicherung::daten_ordner(app)?)?;
     let v = alle
         .verbindungen
         .into_iter()
         .find(|v| v.art == ART_ELEVENLABS)
         .ok_or(OHNE_STIMME)?;
-    let key = crate::verbindungen::key(&v, false)
+    crate::verbindungen::key(&v, false)
         .await?
-        .ok_or("Für die Stimme liegt kein Schlüssel im Schlüsselbund.")?;
+        .ok_or_else(|| "Für die Stimme liegt kein Schlüssel im Schlüsselbund.".to_string())
+}
+
+#[cfg(feature = "sprache")]
+async fn elevenlabs_arc(
+    app: &tauri::AppHandle,
+    state: &LiveState,
+) -> Result<Arc<ElevenLabs>, String> {
+    let key = elevenlabs_key(app).await?;
+    elevenlabs_aus_cache(state, &key)
+}
+
+#[cfg(feature = "sprache")]
+pub(crate) async fn elevenlabs(app: &tauri::AppHandle) -> Result<ElevenLabs, String> {
+    let key = elevenlabs_key(app).await?;
+    if let Some(state) = tauri::Manager::try_state::<LiveState>(app) {
+        return elevenlabs_aus_cache(&state, &key).map(|c| (*c).clone());
+    }
     ElevenLabs::neu(&key, ElevenLabsKonfig::default()).map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "sprache")]
+fn vorwaermen_hintergrund(client: Arc<ElevenLabs>, code: &'static str) {
+    tauri::async_runtime::spawn(async move {
+        let _ = client.vorwaermen(code).await;
+    });
 }
 
 /// Speaks one sentence and returns once it is heard to its end, or cut off (`stimme_still`, a
@@ -1594,7 +1656,7 @@ pub async fn stimme_sprich(
     }
     let erwartet = warte_guard.as_ref().map(|g| Arc::clone(&g.abbruch));
     if let Some(pcm) = gemacht {
-        return sprich_mit_ton_erwartet(
+        let ergebnis = sprich_mit_ton_erwartet(
             &state.satz,
             satz.clone(),
             oeffne,
@@ -1611,14 +1673,24 @@ pub async fn stimme_sprich(
             erwartet.as_ref(),
         )
         .await;
+        if ergebnis.is_ok() {
+            let client = sperre(&state.elevenlabs_client)
+                .as_ref()
+                .map(|(_, c)| Arc::clone(c));
+            if let Some(client) = client {
+                vorwaermen_hintergrund(client, code);
+            }
+        }
+        return ergebnis;
     }
     if erwartet.as_ref().is_some_and(|e| e.gesetzt()) {
         return Ok(());
     }
     let vault = crate::aktueller_vault(&app_state)?;
-    let client = elevenlabs(&app).await?;
+    let client = elevenlabs_arc(&app, &state).await?;
     let stimme = stimme_fertig(&client, &state, &wahl).await?;
-    sprich_mit_ton_erwartet(
+    let client_warm = Arc::clone(&client);
+    let ergebnis = sprich_mit_ton_erwartet(
         &state.satz,
         satz.clone(),
         oeffne,
@@ -1643,7 +1715,11 @@ pub async fn stimme_sprich(
         erster_ton,
         erwartet.as_ref(),
     )
-    .await
+    .await;
+    if ergebnis.is_ok() {
+        vorwaermen_hintergrund(client_warm, code);
+    }
+    ergebnis
 }
 
 /// Pre-synthesizes one upcoming sentence while the previous sentence plays (0.8.14, LV1), so
@@ -1690,7 +1766,7 @@ pub async fn stimme_vorladen(
     };
     let ergebnis: Result<Pcm16, String> = async {
         let vault = crate::aktueller_vault(&app_state)?;
-        let client = elevenlabs(&app).await?;
+        let client = elevenlabs_arc(&app, &state).await?;
         let stimme = stimme_fertig(&client, &state, &wahl).await?;
         let mut pcm = Vec::new();
         client
@@ -1789,6 +1865,10 @@ async fn stimme_von(client: &ElevenLabs, state: &LiveState, name: &str) -> Resul
     Ok(s)
 }
 
+/// Upper bound for parallel pre-synthesis calls in [`stimme_vorbereiten`].
+#[cfg(feature = "sprache")]
+const VORBEREITEN_PARALLEL: usize = 4;
+
 /// Makes the German sentences once and keeps them for the run (LF1), so [`stimme_sprich`] plays
 /// them without waiting for ElevenLabs. Sentences already kept cost nothing.
 #[cfg(feature = "sprache")]
@@ -1801,23 +1881,69 @@ pub async fn stimme_vorbereiten(
     stimmen: Option<KetteStimmen>,
 ) -> Result<(), String> {
     let vault = crate::aktueller_vault(&app_state)?;
-    let client = elevenlabs(&app).await?;
+    let client = elevenlabs_arc(&app, &state).await?;
     let (wahl, _) = stimme_und_code(None, stimmen.as_ref());
     let name = schluessel(&wahl);
     let stimme = stimme_fertig(&client, &state, &wahl).await?;
-    for satz in saetze {
-        let satz = lern_core::bretter::block::sprechtext(&satz);
-        if satz.is_empty() || sperre(&state.vorrat).contains_key(&(name.clone(), satz.clone())) {
-            continue;
+    let mut offen = Vec::new();
+    {
+        let vorrat = sperre(&state.vorrat);
+        let mut gesehen = std::collections::HashSet::new();
+        for satz in saetze {
+            let satz = lern_core::bretter::block::sprechtext(&satz);
+            if satz.is_empty()
+                || vorrat.contains_key(&(name.clone(), satz.clone()))
+                || !gesehen.insert(satz.clone())
+            {
+                continue;
+            }
+            offen.push(satz);
         }
-        let mut pcm = Vec::new();
-        client
-            .sprich_bezahlt(&vault, &satz, &stimme, "de", &mut |b: &[u8]| {
-                pcm.extend_from_slice(b)
-            })
-            .await
-            .map_err(|e| e.to_string())?;
-        sperre(&state.vorrat).insert((name.clone(), satz), Arc::new(pcm));
+    }
+    let mut gruppe: tokio::task::JoinSet<Result<(String, Pcm16), String>> =
+        tokio::task::JoinSet::new();
+    let mut fehler: Option<String> = None;
+    let mut naechste = offen.into_iter();
+    loop {
+        while fehler.is_none() && gruppe.len() < VORBEREITEN_PARALLEL {
+            let Some(satz) = naechste.next() else {
+                break;
+            };
+            let client = Arc::clone(&client);
+            let vault = vault.clone();
+            let stimme = stimme.clone();
+            gruppe.spawn(async move {
+                let mut pcm = Vec::new();
+                client
+                    .sprich_bezahlt(&vault, &satz, &stimme, "de", &mut |b: &[u8]| {
+                        pcm.extend_from_slice(b)
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok((satz, Arc::new(pcm)))
+            });
+        }
+        let Some(ergebnis) = gruppe.join_next().await else {
+            break;
+        };
+        match ergebnis {
+            Ok(Ok((satz, pcm))) => {
+                sperre(&state.vorrat).insert((name.clone(), satz), pcm);
+            }
+            Ok(Err(e)) => {
+                if fehler.is_none() {
+                    fehler = Some(e);
+                }
+            }
+            Err(e) => {
+                if fehler.is_none() {
+                    fehler = Some(e.to_string());
+                }
+            }
+        }
+    }
+    if let Some(e) = fehler {
+        return Err(e);
     }
     Ok(())
 }
@@ -4021,5 +4147,15 @@ mod tests {
                 .is_some_and(|a| Arc::ptr_eq(a, &folgesatz)),
             "slot must still hold the newer sentence"
         );
+    }
+
+    #[test]
+    fn elevenlabs_client_cache_reuses_same_key_and_invalidates_on_change() {
+        let state = LiveState::default();
+        let a = elevenlabs_aus_cache(&state, "xi-key-1").unwrap();
+        let b = elevenlabs_aus_cache(&state, "xi-key-1").unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+        let c = elevenlabs_aus_cache(&state, "xi-key-2").unwrap();
+        assert!(!Arc::ptr_eq(&a, &c));
     }
 }

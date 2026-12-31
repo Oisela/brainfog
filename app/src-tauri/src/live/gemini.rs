@@ -1191,6 +1191,7 @@ pub(super) async fn start(
             conversation(&app, wach, &ende_lauf, &kanal, &regeln, &turn),
             move |ende_lokal| async move {
                 starte_lokal(
+                    app_ersatz.clone(),
                     variante,
                     ordner,
                     &app_ersatz.state::<SpracheState>(),

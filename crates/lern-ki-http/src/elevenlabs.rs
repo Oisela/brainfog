@@ -6,7 +6,8 @@
 //! (16. 11.). No audio is stored anywhere.
 
 use std::pin::Pin;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
@@ -41,6 +42,10 @@ pub const SCRIBE_DATEI_KEYTERMS_USD_JE_STUNDE: f64 = 0.05;
 const SCRIBE_MAX_KEYTERMS: usize = 100;
 /// A lecture of two hours is uploaded and written down in one request: the answer takes minutes.
 const SCRIBE_DATEI_WARTEN: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+/// ElevenLabs drops idle TTS WebSockets after ~20 s; keep a warm socket strictly under 15 s.
+const WARM_TTL: Duration = Duration::from_secs(14);
+/// Upper bound for sending one Scribe audio chunk before treating the peer as hung.
+const SCRIBE_SENDE_FRIST: Duration = Duration::from_secs(15);
 /// Voice library names (14. 11.); their IDs come from [`ElevenLabs::stimme_suchen`].
 pub const STIMME_DEUTSCH: &str = "Helmut Stieglbauer";
 pub const STIMME_ENGLISCH: &str = "Michael C. Vincent";
@@ -48,6 +53,13 @@ const ELEVENLABS_TARIF: &str = "ElevenLabs lehnt diese Stimme im Gratis-Tarif ab
 
 pub(crate) type WsSenke = Pin<Box<dyn Sink<Message, Error = WsError> + Send>>;
 pub(crate) type WsQuelle = Pin<Box<dyn Stream<Item = Result<Message, WsError>> + Send>>;
+
+struct WarmSocket {
+    sprache: String,
+    senke: WsSenke,
+    quelle: WsQuelle,
+    seit: Instant,
+}
 
 /// The voice for the language the user spoke in, as Scribe detected it (ISO 639-1 or 639-3).
 /// Anything not English is German, his language.
@@ -173,6 +185,8 @@ pub struct ElevenLabs {
     http: reqwest::Client,
     konfig: ElevenLabsKonfig,
     api_key: String,
+    warm: Arc<Mutex<Option<WarmSocket>>>,
+    warm_ttl: Duration,
 }
 
 /// Never prints the key.
@@ -219,6 +233,8 @@ impl ElevenLabs {
             http: http_client(&konfig.basis_url)?,
             konfig,
             api_key: api_key.to_string(),
+            warm: Arc::new(Mutex::new(None)),
+            warm_ttl: WARM_TTL,
         })
     }
 
@@ -407,10 +423,45 @@ impl ElevenLabs {
         ))
     }
 
+    /// Pre-opens one TTS WebSocket for `sprache` so the next [`Self::sprich`] call skips TCP, TLS
+    /// and WebSocket handshake (~200 ms TTFA). No-op if a fresh socket for `sprache` is already
+    /// cached; a warm socket for a different language is replaced.
+    pub async fn vorwaermen(&self, sprache: &str) -> Result<(), HttpFehler> {
+        let (sprache, pfad) = stimme_pfad(sprache)?;
+        {
+            let guard = self.warm.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(w) = guard.as_ref() {
+                if w.sprache == sprache && w.seit.elapsed() < self.warm_ttl {
+                    return Ok(());
+                }
+            }
+        }
+        let (senke, quelle) = self.verbinde(&pfad).await?;
+        let alt = {
+            let mut guard = self.warm.lock().unwrap_or_else(|e| e.into_inner());
+            guard.replace(WarmSocket {
+                sprache: sprache.to_string(),
+                senke,
+                quelle,
+                seit: Instant::now(),
+            })
+        };
+        drop(alt);
+        Ok(())
+    }
+
+    fn nimm_warm(&self, sprache: &str) -> Option<(WsSenke, WsQuelle)> {
+        let eintrag = self.warm.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        if eintrag.sprache == sprache && eintrag.seit.elapsed() < self.warm_ttl {
+            Some((eintrag.senke, eintrag.quelle))
+        } else {
+            drop(eintrag);
+            None
+        }
+    }
+
     /// Speaks `text` with `stimme`; the audio goes to `ton` as it comes ([`STIMME_RATE`]).
     /// `sprache` (ISO 639-1) steers how numbers and abbreviations are read.
-    // shortcut: one connection per call (one handshake per sentence); keep it open across
-    // sentences if the latency is noticeable in the live mode.
     pub async fn sprich(
         &self,
         text: &str,
@@ -425,69 +476,39 @@ impl ElevenLabs {
                 kosten_usd: 0.0,
             });
         }
-        let sprache = sprache.trim();
-        if sprache.is_empty()
-            || sprache.len() > 16
-            || !sprache
-                .bytes()
-                .all(|b| b.is_ascii_alphabetic() || b == b'-')
-        {
-            return Err(HttpFehler::Einrichtung(format!(
-                "Ungültiger Sprachcode: {sprache:?}"
-            )));
-        }
-        let pfad = format!(
-            "/v1/text-to-dialogue/stream-input?model_id={STIMME_MODELL}\
-             &output_format=pcm_{STIMME_RATE}&language_code={sprache}"
-        );
-        let (mut senke, mut quelle) = self.verbinde(&pfad).await?;
-        for nachricht in [
-            json!({ "voices": [stimme.id] }),
-            json!({ "inputs": [{ "text": &text, "voice_id": stimme.id }] }),
-            json!({ "close_socket": true }),
-        ] {
-            tokio::time::timeout(
-                Duration::from_secs(15),
-                senke.send(Message::text(nachricht.to_string())),
+        let (sprache, pfad) = stimme_pfad(sprache)?;
+        if let Some((mut senke, mut quelle)) = self.nimm_warm(sprache) {
+            let mut ton_gesendet = false;
+            match sprich_ueber(
+                &mut senke,
+                &mut quelle,
+                &text,
+                stimme,
+                ton,
+                &mut ton_gesendet,
             )
             .await
-            .map_err(|_| HttpFehler::Netz("Zeitüberschreitung beim Senden an die Stimme.".into()))?
-            .map_err(ws_netz)?;
-        }
-        while let Some(nachricht) = tokio::time::timeout(Duration::from_secs(30), quelle.next())
-            .await
-            .map_err(|_| {
-                HttpFehler::Netz("Zeitüberschreitung beim Warten auf die Stimme.".into())
-            })?
-        {
-            let Message::Text(roh) = nachricht.map_err(ws_netz)? else {
-                continue;
-            };
-            let v: Value = serde_json::from_str(roh.as_str()).map_err(|e| HttpFehler::Stream {
-                meldung: e.to_string(),
-                verbrauch: None,
-            })?;
-            if let Some(typ) = v["error"].as_str() {
-                return Err(dienst_fehler(typ, v["message"].as_str().unwrap_or(typ)));
-            }
-            if let Some(audio) = v["audio"].as_str() {
-                let bytes = B64.decode(audio).map_err(|e| HttpFehler::Stream {
-                    meldung: e.to_string(),
-                    verbrauch: None,
-                })?;
-                ton(&bytes);
-            }
-            if v["is_final"] == true {
-                return Ok(Gesprochen {
-                    zeichen: text.chars().count() as u64,
-                    kosten_usd: stimme_kosten_usd(&text, stimme.faktor),
-                });
+            {
+                Ok(g) => return Ok(g),
+                Err(
+                    HttpFehler::Netz(_)
+                    | HttpFehler::KeineVerbindung(_)
+                    | HttpFehler::Stream { .. },
+                ) if !ton_gesendet => {}
+                Err(e) => return Err(e),
             }
         }
-        Err(HttpFehler::Stream {
-            meldung: "Die Stimme brach ab, bevor der Satz zu Ende war.".into(),
-            verbrauch: None,
-        })
+        let (mut senke, mut quelle) = self.verbinde(&pfad).await?;
+        let mut ton_gesendet = false;
+        sprich_ueber(
+            &mut senke,
+            &mut quelle,
+            &text,
+            stimme,
+            ton,
+            &mut ton_gesendet,
+        )
+        .await
     }
 
     /// [`sprich`](Self::sprich) behind the monthly limit of ElevenLabs, booked in `ausgaben/`.
@@ -524,6 +545,83 @@ impl ElevenLabs {
     }
 }
 
+fn stimme_pfad(sprache: &str) -> Result<(&str, String), HttpFehler> {
+    let sprache = sprache.trim();
+    if sprache.is_empty()
+        || sprache.len() > 16
+        || !sprache
+            .bytes()
+            .all(|b| b.is_ascii_alphabetic() || b == b'-')
+    {
+        return Err(HttpFehler::Einrichtung(format!(
+            "Ungültiger Sprachcode: {sprache:?}"
+        )));
+    }
+    Ok((
+        sprache,
+        format!(
+            "/v1/text-to-dialogue/stream-input?model_id={STIMME_MODELL}\
+             &output_format=pcm_{STIMME_RATE}&language_code={sprache}"
+        ),
+    ))
+}
+
+async fn sprich_ueber(
+    senke: &mut WsSenke,
+    quelle: &mut WsQuelle,
+    text: &str,
+    stimme: &Stimme,
+    ton: &mut (dyn FnMut(&[u8]) + Send),
+    ton_gesendet: &mut bool,
+) -> Result<Gesprochen, HttpFehler> {
+    for nachricht in [
+        json!({ "voices": [stimme.id] }),
+        json!({ "inputs": [{ "text": text, "voice_id": stimme.id }] }),
+        json!({ "close_socket": true }),
+    ] {
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            senke.send(Message::text(nachricht.to_string())),
+        )
+        .await
+        .map_err(|_| HttpFehler::Netz("Zeitüberschreitung beim Senden an die Stimme.".into()))?
+        .map_err(ws_netz)?;
+    }
+    while let Some(nachricht) = tokio::time::timeout(Duration::from_secs(30), quelle.next())
+        .await
+        .map_err(|_| HttpFehler::Netz("Zeitüberschreitung beim Warten auf die Stimme.".into()))?
+    {
+        let Message::Text(roh) = nachricht.map_err(ws_netz)? else {
+            continue;
+        };
+        let v: Value = serde_json::from_str(roh.as_str()).map_err(|e| HttpFehler::Stream {
+            meldung: e.to_string(),
+            verbrauch: None,
+        })?;
+        if let Some(typ) = v["error"].as_str() {
+            return Err(dienst_fehler(typ, v["message"].as_str().unwrap_or(typ)));
+        }
+        if let Some(audio) = v["audio"].as_str() {
+            let bytes = B64.decode(audio).map_err(|e| HttpFehler::Stream {
+                meldung: e.to_string(),
+                verbrauch: None,
+            })?;
+            *ton_gesendet = true;
+            ton(&bytes);
+        }
+        if v["is_final"] == true {
+            return Ok(Gesprochen {
+                zeichen: text.chars().count() as u64,
+                kosten_usd: stimme_kosten_usd(text, stimme.faktor),
+            });
+        }
+    }
+    Err(HttpFehler::Stream {
+        meldung: "Die Stimme brach ab, bevor der Satz zu Ende war.".into(),
+        verbrauch: None,
+    })
+}
+
 /// The sending half of a Scribe session; it counts the audio, which is what is billed.
 pub struct ScribeSender {
     senke: WsSenke,
@@ -537,6 +635,15 @@ pub struct ScribeSender {
 impl ScribeSender {
     /// Sends mono audio at [`SCRIBE_RATE`]; `fertig` ends the current segment.
     pub async fn sende(&mut self, pcm: &[f32], fertig: bool) -> Result<(), HttpFehler> {
+        self.sende_mit_frist(pcm, fertig, SCRIBE_SENDE_FRIST).await
+    }
+
+    async fn sende_mit_frist(
+        &mut self,
+        pcm: &[f32],
+        fertig: bool,
+        frist: Duration,
+    ) -> Result<(), HttpFehler> {
         // Counted before sending: once it may have arrived, it may be billed.
         self.samples += pcm.len() as u64;
         let nachricht = json!({
@@ -545,9 +652,9 @@ impl ScribeSender {
             "commit": fertig,
             "sample_rate": SCRIBE_RATE,
         });
-        self.senke
-            .send(Message::text(nachricht.to_string()))
+        tokio::time::timeout(frist, self.senke.send(Message::text(nachricht.to_string())))
             .await
+            .map_err(|_| HttpFehler::Netz("Zeitüberschreitung beim Senden an Scribe.".into()))?
             .map_err(ws_netz)
     }
 
@@ -1410,5 +1517,257 @@ mod tests {
             gehoert_aus("{nicht-json"),
             Err(HttpFehler::Stream { .. })
         ));
+    }
+
+    async fn beantworte_stimme(
+        ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+        audio: &[u8],
+    ) {
+        for _ in 0..3 {
+            json_von(ws).await;
+        }
+        for antwort in [
+            json!({"audio": B64.encode(audio)}),
+            json!({"is_final": true}),
+        ] {
+            ws.send(Message::text(antwort.to_string())).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn prewarmed_sprich_reuses_socket_without_second_handshake() {
+        fn assert_send_sync<T: Send + Sync + Clone>() {}
+        assert_send_sync::<ElevenLabs>();
+
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let verbindungen = Arc::new(AtomicUsize::new(0));
+        let zaehler = Arc::clone(&verbindungen);
+        let dienst = tokio::spawn(async move {
+            let (leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
+            zaehler.fetch_add(1, Ordering::SeqCst);
+            let mut ws =
+                crate::test_timeout("ws handshake", tokio_tungstenite::accept_async(leitung))
+                    .await
+                    .unwrap();
+            crate::test_timeout("ws dialog", beantworte_stimme(&mut ws, &[7, 8, 9])).await;
+        });
+        let el = ElevenLabs::neu(
+            "xi-test",
+            ElevenLabsKonfig {
+                basis_url: format!("http://{adresse}"),
+            },
+        )
+        .unwrap();
+        el.vorwaermen("de").await.unwrap();
+        // Second warm call for the same language within TTL must not open a second connection.
+        el.vorwaermen("de").await.unwrap();
+        assert_eq!(verbindungen.load(Ordering::SeqCst), 1);
+
+        let helmut = stimme("h", STIMME_DEUTSCH);
+        let mut ton = Vec::new();
+        el.sprich("Hallo", &helmut, "de", &mut |b| ton.extend_from_slice(b))
+            .await
+            .unwrap();
+        dienst.await.unwrap();
+        assert_eq!(ton, [7, 8, 9]);
+        assert_eq!(verbindungen.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn expired_warm_socket_falls_back_to_fresh_connect() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let verbindungen = Arc::new(AtomicUsize::new(0));
+        let zaehler = Arc::clone(&verbindungen);
+        let dienst = tokio::spawn(async move {
+            // 1st connection: warmed, then expires and is dropped by client.
+            let (l1, _) = crate::test_timeout("accept 1", hoerer.accept())
+                .await
+                .unwrap();
+            zaehler.fetch_add(1, Ordering::SeqCst);
+            let _ws1 = crate::test_timeout("ws handshake 1", tokio_tungstenite::accept_async(l1))
+                .await
+                .unwrap();
+            // 2nd connection: fresh fallback from sprich.
+            let (l2, _) = crate::test_timeout("accept 2", hoerer.accept())
+                .await
+                .unwrap();
+            zaehler.fetch_add(1, Ordering::SeqCst);
+            let mut ws2 =
+                crate::test_timeout("ws handshake 2", tokio_tungstenite::accept_async(l2))
+                    .await
+                    .unwrap();
+            crate::test_timeout("ws dialog 2", beantworte_stimme(&mut ws2, &[1, 2])).await;
+        });
+        let mut el = ElevenLabs::neu(
+            "xi-test",
+            ElevenLabsKonfig {
+                basis_url: format!("http://{adresse}"),
+            },
+        )
+        .unwrap();
+        el.warm_ttl = Duration::from_millis(20);
+        el.vorwaermen("de").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(35)).await;
+
+        let helmut = stimme("h", STIMME_DEUTSCH);
+        let mut ton = Vec::new();
+        el.sprich("Hallo", &helmut, "de", &mut |b| ton.extend_from_slice(b))
+            .await
+            .unwrap();
+        dienst.await.unwrap();
+        assert_eq!(ton, [1, 2]);
+        assert_eq!(verbindungen.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn closed_warm_socket_falls_back_to_fresh_connect() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let verbindungen = Arc::new(AtomicUsize::new(0));
+        let zaehler = Arc::clone(&verbindungen);
+        let (zu_tx, zu_rx) = tokio::sync::oneshot::channel();
+        let dienst = tokio::spawn(async move {
+            // 1st connection: server closes the idle warm socket right after handshake.
+            let (l1, _) = crate::test_timeout("accept 1", hoerer.accept())
+                .await
+                .unwrap();
+            zaehler.fetch_add(1, Ordering::SeqCst);
+            let mut ws1 =
+                crate::test_timeout("ws handshake 1", tokio_tungstenite::accept_async(l1))
+                    .await
+                    .unwrap();
+            let _ = ws1.close(None).await;
+            drop(ws1);
+            let _ = zu_tx.send(());
+
+            // 2nd connection: transparent fallback from sprich.
+            let (l2, _) = crate::test_timeout("accept 2", hoerer.accept())
+                .await
+                .unwrap();
+            zaehler.fetch_add(1, Ordering::SeqCst);
+            let mut ws2 =
+                crate::test_timeout("ws handshake 2", tokio_tungstenite::accept_async(l2))
+                    .await
+                    .unwrap();
+            crate::test_timeout("ws dialog 2", beantworte_stimme(&mut ws2, &[3, 4])).await;
+        });
+        let el = ElevenLabs::neu(
+            "xi-test",
+            ElevenLabsKonfig {
+                basis_url: format!("http://{adresse}"),
+            },
+        )
+        .unwrap();
+        el.vorwaermen("de").await.unwrap();
+        zu_rx.await.unwrap();
+
+        let helmut = stimme("h", STIMME_DEUTSCH);
+        let mut ton = Vec::new();
+        el.sprich("Hallo", &helmut, "de", &mut |b| ton.extend_from_slice(b))
+            .await
+            .unwrap();
+        dienst.await.unwrap();
+        assert_eq!(ton, [3, 4]);
+        assert_eq!(verbindungen.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn language_switch_drops_warm_socket_and_opens_matching_language() {
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let dienst = tokio::spawn(async move {
+            let mut uris = Vec::new();
+            for i in 0..2 {
+                let (leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                    .await
+                    .unwrap();
+                let mut uri = String::new();
+                #[allow(clippy::result_large_err)]
+                let mut ws = crate::test_timeout(
+                    "ws handshake",
+                    tokio_tungstenite::accept_hdr_async(leitung, |a: &Request, r: Response| {
+                        uri = a.uri().to_string();
+                        Ok(r)
+                    }),
+                )
+                .await
+                .unwrap();
+                uris.push(uri);
+                if i == 1 {
+                    crate::test_timeout("ws dialog", beantworte_stimme(&mut ws, &[5, 6])).await;
+                }
+            }
+            uris
+        });
+        let el = ElevenLabs::neu(
+            "xi-test",
+            ElevenLabsKonfig {
+                basis_url: format!("http://{adresse}"),
+            },
+        )
+        .unwrap();
+        el.vorwaermen("de").await.unwrap();
+        let michael = stimme("m", STIMME_ENGLISCH);
+        let mut ton = Vec::new();
+        el.sprich("Hello", &michael, "en", &mut |b| ton.extend_from_slice(b))
+            .await
+            .unwrap();
+        let uris = dienst.await.unwrap();
+        assert_eq!(ton, [5, 6]);
+        assert!(uris[0].contains("language_code=de"), "{}", uris[0]);
+        assert!(uris[1].contains("language_code=en"), "{}", uris[1]);
+    }
+
+    #[tokio::test]
+    async fn scribe_sender_times_out_with_netz_error_on_hanging_peer() {
+        use std::task::{Context, Poll};
+
+        struct HaengendeSenke;
+        impl Sink<Message> for HaengendeSenke {
+            type Error = WsError;
+            fn poll_ready(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                Poll::Pending
+            }
+            fn start_send(self: Pin<&mut Self>, _item: Message) -> Result<(), Self::Error> {
+                Ok(())
+            }
+            fn poll_flush(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                Poll::Pending
+            }
+            fn poll_close(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        let mut sender = ScribeSender {
+            senke: Box::pin(HaengendeSenke),
+            samples: 0,
+            gebucht: 0,
+            usd_je_stunde: SCRIBE_USD_JE_STUNDE,
+        };
+        let err = sender
+            .sende_mit_frist(&[0.0; 160], false, Duration::from_millis(30))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, HttpFehler::Netz(ref m) if m.contains("Zeitüberschreitung")),
+            "{err:?}"
+        );
     }
 }
