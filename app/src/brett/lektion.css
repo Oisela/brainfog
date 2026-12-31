@@ -679,6 +679,9 @@ button.plan-schritt:hover {
   background: var(--s, var(--accent-soft));
   padding: 0 var(--s3);
 }
+.plan-schritt-theorie {
+  white-space: nowrap;
+}
 .plan-teil {
   display: inline-block;
   box-sizing: border-box;

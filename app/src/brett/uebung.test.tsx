@@ -1670,6 +1670,35 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
     abspiel.leere();
   });
 
+  it("FB3450: initial planWeiter after Go with prepared theory starts the theory tile before Aufgabe 1a", async () => {
+    abspiel.leere();
+    try {
+      let gestartet = false;
+      befehle.tutor_lektion_stand = () => ({
+        ...uebungStand(true),
+        abschnitte: "ABS-GO",
+        schritte: [{ titel: "Aufgabe 1", stand: gestartet ? "aktuell" : "kommend", teile: [{ titel: "a", stand: gestartet ? "aktuell" : "kommend" }], kacheln: [] }],
+      });
+      befehle.tutor_uebung_theorie_abschnitt = () => {
+        gestartet = true;
+        return 0;
+      };
+      befehle.tutor_lektion_weiter = () => ergebnis("Auf dem Lösungsblatt ist Aufgabe 1a dran.");
+      await act(async () => plan.lies("B-GO"));
+      abspiel.beginne("B-GO", [
+        { punkt: 0, tafel: "T-THEORIE", fragen: [], formeln: [], drehbuch: [{ satz: "Erst die Theorie zu Aufgabe 1.", befehle: [{ schritt: 1 }] }] },
+      ]);
+
+      await act(async () => planWeiter("B-GO"));
+      expect(aufrufe("tutor_uebung_theorie_abschnitt")).toEqual([{ brett: "B-GO" }]);
+      expect(aufrufe("tutor_lektion_weiter")).toHaveLength(0);
+      expect(abspiel.tafel("B-GO")).toBe("T-THEORIE");
+      expect(chat.zustand().satz).toBe("Erst die Theorie zu Aufgabe 1.");
+    } finally {
+      abspiel.leere();
+    }
+  });
+
   it("VF-03: resuming an exercise via ladeAbspiel keeps punkt null so Weiter plays prepared theory instead of skipping it", async () => {
     abspiel.leere();
     try {
