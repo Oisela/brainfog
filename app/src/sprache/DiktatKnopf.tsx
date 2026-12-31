@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { SymbolBild } from "../design/SymbolBild";
-import { istAltGr } from "../layout/tastatur";
+import { istDiktatTaste, istImeKomposition } from "../layout/tastatur";
 import { hashFuer } from "../einstellungen/seiten";
 import { fehltModell, sprachAufnahme, type Aufnahme, type AufnahmeZustand } from "./aufnahme";
 import { fuegeInFeldEin } from "./einfuegen";
@@ -9,9 +9,18 @@ import { Meldung } from "./meldung";
 import { MikrofonPegel } from "./MikrofonPegel";
 import "./sprache.css";
 
-/** Alt+D like Alt+T for the tutor: Strg+D and friends belong to the system or the fields. */
-export function istDiktatTaste(e: { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; repeat: boolean; isComposing?: boolean; getModifierState?: (keyArg: "AltGraph") => boolean }): boolean {
-  return !e.isComposing && !istAltGr(e) && e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && e.key.toLowerCase() === "d";
+export { istDiktatTaste };
+
+const eigeneZiele = new Set<() => Element | null>();
+
+/** True when `el` is already owned by a mounted, enabled `DiktatKnopf` (avoids double handling with `GlobalDiktat`). */
+export function hatEigenenDiktatKnopf(el: Element | null): boolean {
+  if (!el) return false;
+  for (const hole of eigeneZiele) {
+    const z = hole();
+    if (z && z.contains(el)) return true;
+  }
+  return false;
 }
 
 export function useAufnahme(aufnahme: Aufnahme): AufnahmeZustand {
@@ -129,13 +138,22 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, enterSendet = f
   zielRef.current = ziel;
   const gesperrt = useRef(deaktiviert);
   gesperrt.current = deaktiviert;
+  const knopfRef = useRef<HTMLButtonElement>(null);
 
   const umschalten = () => void aufnahme.umschalte(id, (t) => onTextRef.current(t));
+
+  useEffect(() => {
+    const hole = () => zielRef.current();
+    eigeneZiele.add(hole);
+    return () => {
+      eigeneZiele.delete(hole);
+    };
+  }, []);
 
   // In the capture phase: fields and lists around stop the bubbling of their keys.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.isComposing) return;
+      if (istImeKomposition(e)) return;
       const z = aufnahme.zustand();
       const meins = z.besitzer === id;
       const hoert = meins && z.phase === "hoert";
@@ -152,9 +170,13 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, enterSendet = f
         }
       } else if (istDiktatTaste(e)) {
         const f = zielRef.current();
-        const imFeld = !gesperrt.current && !!f && f.contains(document.activeElement);
-        if (hoert || imFeld) {
+        const aktiv = document.activeElement;
+        const imFeld =
+          !gesperrt.current &&
+          ((!!f && f.contains(aktiv)) || (!!knopfRef.current && knopfRef.current.contains(aktiv)));
+        if (hoert || (imFeld && z.phase === "ruhe")) {
           e.preventDefault();
+          e.stopPropagation();
           umschalten();
         }
       }
@@ -174,6 +196,7 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, enterSendet = f
   return (
     <span className="diktat" data-testid="diktat">
       <button
+        ref={knopfRef}
         type="button"
         className="diktat-knopf"
         data-phase={hoert ? "hoert" : schreibt ? "schreibt" : fehler ? "fehler" : "ruhe"}

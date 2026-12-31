@@ -902,6 +902,29 @@ describe("Bühne", () => {
     expect(spielerTaste).not.toHaveBeenCalled();
   });
 
+  it("lets global Alt+D, Alt+K, and Alt+G pass through while the stage is open (FB3460)", async () => {
+    await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
+    feld = document.createElement("input");
+    document.body.appendChild(feld);
+    feld.focus();
+
+    const gesehen: string[] = [];
+    const lauscher = (e: KeyboardEvent) => {
+      if (e.altKey) gesehen.push(e.key.toLowerCase());
+    };
+    window.addEventListener("keydown", lauscher, true);
+    try {
+      for (const taste of ["d", "k", "g"]) {
+        await act(async () => {
+          feld!.dispatchEvent(new KeyboardEvent("keydown", { key: taste, altKey: true, bubbles: true, cancelable: true }));
+        });
+      }
+      expect(gesehen).toEqual(["d", "k", "g"]);
+    } finally {
+      window.removeEventListener("keydown", lauscher, true);
+    }
+  });
+
   it("lets Enter in an outside text field reach the element", async () => {
     await befehl({ art: "pdf", datei: "optik.pdf", seite: 12 });
     feld = document.createElement("input");
