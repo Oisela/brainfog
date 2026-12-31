@@ -5,12 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrettElement } from "../../../typen/BrettElement";
 import { leerePdfCache } from "../ansichten/pdf-laden";
 import { AusschnittKarte } from "./AusschnittKarte";
+import { KamSkalaKontext } from "./stand";
 
 const state = vi.hoisted(() => {
   let activeRenders = 0;
   let maxConcurrentRenders = 0;
   let totalRenders = 0;
   const destroyCalls: number[] = [];
+  const renderScales: number[] = [];
   let nextDocId = 1;
   let pendingRead: { resolve: (buf: ArrayBuffer) => void } | null = null;
   let delayRead = false;
@@ -46,9 +48,10 @@ const state = vi.hoisted(() => {
             userUnit: 1,
             rotation: 0,
           }),
-          render: () => {
+          render: ({ viewport }: { viewport: { scale: number } }) => {
             activeRenders++;
             totalRenders++;
+            renderScales.push(viewport.scale);
             maxConcurrentRenders = Math.max(maxConcurrentRenders, activeRenders);
             let cancelled = false;
             const promise = new Promise<void>((resolve, reject) => {
@@ -80,6 +83,7 @@ const state = vi.hoisted(() => {
     invoke,
     getDocument,
     destroyCalls,
+    renderScales,
     get maxConcurrentRenders() {
       return maxConcurrentRenders;
     },
@@ -98,6 +102,7 @@ const state = vi.hoisted(() => {
       maxConcurrentRenders = 0;
       totalRenders = 0;
       destroyCalls.length = 0;
+      renderScales.length = 0;
       nextDocId = 1;
       pendingRead = null;
       delayRead = false;
@@ -221,5 +226,63 @@ describe("AusschnittKarte PDF-Cache & Serialisierung (VF-19)", () => {
     expect(state.destroyCalls).toHaveLength(0);
     expect(state.totalRenders).toBe(2);
     expect(box.querySelector('[data-id="r1"] canvas')!.hasAttribute("hidden")).toBe(false);
+  });
+
+  it("re-renders cut-out sharply when whiteboard camera zooms in at DPR 1 without re-reading PDF (Karte 3445)", async () => {
+    vi.useFakeTimers();
+    const altDpr = window.devicePixelRatio;
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
+    try {
+      await act(async () => {
+        root.render(
+          <KamSkalaKontext.Provider value={1}>
+            <AusschnittKarte el={kachel("z1", 1, 40)} style={{}} />
+          </KamSkalaKontext.Provider>,
+        );
+      });
+      await flushAsync();
+
+      const canvas = box.querySelector<HTMLCanvasElement>('[data-id="z1"] canvas')!;
+      const initialCssWidth = canvas.style.width;
+      expect(Number.parseInt(initialCssWidth, 10)).toBeGreaterThanOrEqual(400);
+      expect(canvas.width).toBe(800);
+      expect(state.renderScales.at(-1)).toBeGreaterThanOrEqual(2);
+
+      // Zooming out below 1x must not degrade resolution or trigger a redraw.
+      await act(async () => {
+        root.render(
+          <KamSkalaKontext.Provider value={0.5}>
+            <AusschnittKarte el={kachel("z1", 1, 40)} style={{}} />
+          </KamSkalaKontext.Provider>,
+        );
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(350);
+      });
+      await flushAsync();
+      expect(state.totalRenders).toBe(1);
+
+      // Zooming in to 2x on the whiteboard triggers a debounced sharp re-render at 4x backing pixels.
+      await act(async () => {
+        root.render(
+          <KamSkalaKontext.Provider value={2}>
+            <AusschnittKarte el={kachel("z1", 1, 40)} style={{}} />
+          </KamSkalaKontext.Provider>,
+        );
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(350);
+      });
+      await flushAsync();
+
+      expect(state.totalRenders).toBe(2);
+      expect(state.invoke.mock.calls.filter(([cmd]) => cmd === "pdf_lesen")).toHaveLength(1);
+      expect(state.getDocument).toHaveBeenCalledTimes(1);
+      expect(canvas.style.width).toBe(initialCssWidth);
+      expect(canvas.width).toBe(1600);
+      expect(state.renderScales.at(-1)).toBeGreaterThanOrEqual(4);
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: altDpr });
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useContext, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { BrettElement } from "../../../typen/BrettElement";
 import type { Bereich } from "../../../typen/PdfBereich";
 import { PdfFenster } from "../ansichten/PdfFenster";
@@ -10,6 +10,7 @@ import { pdfLesen } from "../api";
 import { Dialog } from "../design/Dialog";
 import { EINHEIT } from "./geometrie";
 import { pdfLeiste } from "./pdf-leiste";
+import { KamSkalaKontext } from "./stand";
 import { Text } from "./karten";
 import "./karten-k2.css";
 
@@ -122,8 +123,11 @@ export function usePdfAusschnitt(
   const [neuZeichnen, setNeuZeichnen] = useState(0);
   const leinwand = useRef<HTMLCanvasElement>(null);
   const { x, y, b, h } = bereich;
+  const kamSkala = useContext(KamSkalaKontext);
+  // Quantize external whiteboard camera zoom to 0.25 steps in [1, 4] so tiny wheel deltas never thrash renders (Karte 3445).
+  const renderSkala = Number.isFinite(kamSkala) && kamSkala > 1 ? Math.min(4, Math.round(kamSkala * 4) / 4) : 1;
 
-  // Drawn already: a new width (he resizes the tile, F38) keeps the picture, scaled, until he stops.
+  // Drawn already: a new width (he resizes the tile, F38) or board zoom keeps the picture, scaled, until he stops.
   const gezeigt = lage.art === "da";
   useEffect(() => {
     if (!aktiv) {
@@ -157,8 +161,7 @@ export function usePdfAusschnitt(
                 await reiheRenderEin(datei, async () => {
                   if (!aktuell) return;
                   if (seite > d.seiten) throw `Das PDF hat nur ${d.seiten} Seiten, nicht ${seite}.`;
-                  // shortcut: drawn once at the card's width, so a deep zoom on the board blurs; upgrade with a redraw on zoom.
-                  await d.zeichne(seite, canvas, Math.min(breite / b, SEITE_TEXTGROSS, HOECHSTENS_PX), { x, y, b, h });
+                  await d.zeichne(seite, canvas, Math.min(breite / b, SEITE_TEXTGROSS, HOECHSTENS_PX), { x, y, b, h }, renderSkala);
                 });
               } finally {
                 schliesse = undefined;
@@ -177,7 +180,7 @@ export function usePdfAusschnitt(
           // The core refuses a source that is gone and the PDF of an exam kept back.
           (e) => aktuell && setLage({ art: "fehlt", titel: String(e).includes("zurückgehalten") ? "PDF gesperrt" : "PDF fehlt", grund: String(e) }),
         );
-    // While he drags the corner, redraw only once he stops.
+    // While he drags the corner or zooms the board, redraw only once he stops.
     let warte: ReturnType<typeof setTimeout> | undefined;
     if (gezeigt) warte = setTimeout(neu, 300);
     else void neu();
@@ -186,7 +189,7 @@ export function usePdfAusschnitt(
       clearTimeout(warte);
       schliesse?.();
     };
-  }, [quelle, seite, breite, x, y, b, h, aktiv, neuZeichnen]);
+  }, [quelle, seite, breite, x, y, b, h, aktiv, renderSkala, neuZeichnen]);
 
   // If the browser clears the canvas backing store on resize/remount while marked "da", redraw once (#1998).
   useEffect(() => {
