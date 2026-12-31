@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { useKopfVerdeckt, useStatusPlatz } from "../layout/statusPlatz";
-import { istMarkeTaste, istTextfeld } from "../layout/tastatur";
+import { istImeKomposition, istMarkeTaste } from "../layout/tastatur";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
 import { beobachteFeedback, feedbackLage } from "./anfrage";
 import { FEEDBACK_UI } from "./markierung";
@@ -34,13 +34,15 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof spr
   useEffect(() => {
     if (z.phase !== "laeuft") return;
     const onTaste = (e: KeyboardEvent) => {
-      if (e.repeat || e.defaultPrevented || istTextfeld(e.target)) return;
+      if (e.repeat || e.defaultPrevented || istImeKomposition(e)) return;
       if (!istMarkeTaste(e)) return;
       e.preventDefault();
+      e.stopPropagation();
       sf.marke();
     };
-    window.addEventListener("keydown", onTaste);
-    return () => window.removeEventListener("keydown", onTaste);
+    // Capture phase so stopPropagation in dialogs, editors, or stage overlays never swallows Alt+K (FB3460).
+    window.addEventListener("keydown", onTaste, true);
+    return () => window.removeEventListener("keydown", onTaste, true);
   }, [z.phase, sf]);
 
   if (!aktiv) return null;
