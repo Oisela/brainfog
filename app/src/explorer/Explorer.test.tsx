@@ -1732,6 +1732,45 @@ describe("Explorer", () => {
     expect(breite()).toBe("320px");
   });
 
+  it("resizes the tree column without a dead zone on a narrow window when a wider width was stored (Karte 3442)", async () => {
+    localStorage.setItem("lern.explorerBaumBreite", "540");
+    await render(api());
+    const explorer = wurzel.querySelector(".explorer") as HTMLElement;
+    // Simulate a 1280x800 window with nav rail + tutor sidebar leaving 680px for .explorer (45% = 306px).
+    Object.defineProperty(explorer, "clientWidth", { configurable: true, value: 680 });
+    const griff = wurzel.querySelector("[aria-label='Breite des Baums anpassen']") as HTMLElement;
+    const breite = () => explorer.style.getPropertyValue("--baum-breite");
+    const zeiger = (art: string, x: number) => griff.dispatchEvent(new MouseEvent(art, { clientX: x, button: 0, bubbles: true }));
+
+    // Dragging left by 40px must immediately narrow from the 45% cap (306px -> 266px), not chew through 540px.
+    await act(async () => {
+      zeiger("pointerdown", 306);
+      zeiger("pointermove", 266);
+      zeiger("pointerup", 266);
+    });
+    expect(breite()).toBe("266px");
+
+    // Dragging right must stop at 45% of .explorer (306px), not window.innerWidth / 2.
+    await act(async () => {
+      zeiger("pointerdown", 266);
+      zeiger("pointermove", 500);
+      zeiger("pointerup", 500);
+    });
+    expect(breite()).toBe("306px");
+
+    // Keyboard ArrowLeft after a wider stored width must also step down from the clamped cap.
+    localStorage.setItem("lern.explorerBaumBreite", "540");
+    await render(api());
+    const explorer2 = wurzel.querySelector(".explorer") as HTMLElement;
+    Object.defineProperty(explorer2, "clientWidth", { configurable: true, value: 680 });
+    const griff2 = wurzel.querySelector("[aria-label='Breite des Baums anpassen']") as HTMLElement;
+    await act(async () => griff2.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
+    expect(explorer2.style.getPropertyValue("--baum-breite")).toBe("286px");
+
+    // Reset stored width for subsequent tests.
+    await act(async () => griff2.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  });
+
   it("keeps open folders and the open file over a change of page", async () => {
     const a = api();
     await render(a);
