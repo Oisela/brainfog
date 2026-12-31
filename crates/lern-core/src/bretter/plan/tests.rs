@@ -5559,6 +5559,68 @@ fn kachel_zeigen_clears_matrix_aufdecken_and_rejects_missing_tile() {
     // After uncovering, `stand_zeile` no longer lists Kachel 1 as covered.
     let zeile_nach = stand_zeile(&v, &brett).unwrap().unwrap();
     assert!(!zeile_nach.contains("Verdeckt:"), "{zeile_nach}");
+
+    // Step 2 with both Matrix `aufdecken: true` and a denkfrage: answering the denkfrage right
+    // sets `gang.aufgedeckt = true` without `brett_aendere`, so `stand_zeile` must also stop
+    // reporting Kachel 2 as covered (in sync with `BrettFlaeche`).
+    weiter(&v, &brett, um()).unwrap();
+    ein_block(&v, &brett);
+    let haupt2 = crate::bretter::lesen(&v, &brett)
+        .unwrap()
+        .elemente
+        .last()
+        .unwrap()
+        .element["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let aendere2 = json!({
+        "art": "brett_aendere",
+        "wer": "tutor",
+        "id": haupt2,
+        "felder": {"aufdecken": true}
+    });
+    crate::bretter::anhaengen(&v, &brett, aendere2.as_object().cloned().unwrap(), um()).unwrap();
+    let f2 = Id::new().to_string();
+    protokoll::schreibe(
+        &v,
+        json!({
+            "art": "wb_frage",
+            "brett": brett,
+            "frage": f2,
+            "text": "Warum?",
+            "optionen": [{"text": "a"}, {"text": "b"}],
+            "richtig": [1],
+            "plan": b.plan,
+            "form": "denkfrage"
+        })
+        .as_object()
+        .cloned()
+        .unwrap(),
+        um(),
+    )
+    .unwrap();
+    assert!(stand_zeile(&v, &brett)
+        .unwrap()
+        .unwrap()
+        .contains("Verdeckt: Kachel 2"));
+    protokoll::schreibe(
+        &v,
+        json!({
+            "art": "wb_frage_beantwortet",
+            "brett": brett,
+            "frage": f2,
+            "gewaehlt": 1,
+            "richtig": true
+        })
+        .as_object()
+        .cloned()
+        .unwrap(),
+        um(),
+    )
+    .unwrap();
+    let zeile_antwort = stand_zeile(&v, &brett).unwrap().unwrap();
+    assert!(!zeile_antwort.contains("Verdeckt:"), "{zeile_antwort}");
 }
 
 #[test]

@@ -4294,23 +4294,25 @@ pub fn stand_zeile(vault: &Vault, brett: &str) -> Result<Option<String>> {
             vorbereitet.join(", ")
         )
     };
-    let brett_stand = super::lesen(vault, brett).ok();
-    let ist_aufdecken_verdeckt = |id: &str| {
-        brett_stand.as_ref().is_some_and(|b| {
-            b.elemente.iter().any(|l| {
-                l.element.get("id").and_then(Value::as_str) == Some(id)
-                    && l.element.get("aufdecken") == Some(&Value::Bool(true))
-            })
-        })
-    };
     let verdeckte_kacheln: Vec<String> = if st.ablauf == "lektion" {
+        let brett_stand = super::lesen(vault, brett).ok();
+        let ist_aufdecken_verdeckt = |id: &str| {
+            brett_stand.as_ref().is_some_and(|b| {
+                b.elemente.iter().any(|l| {
+                    l.element.get("id").and_then(Value::as_str) == Some(id)
+                        && l.element.get("aufdecken") == Some(&Value::Bool(true))
+                })
+            })
+        };
         st.schritte
             .iter()
             .enumerate()
             .filter_map(|(i, p)| {
                 let w = p.weg.as_ref()?;
                 let gang_zu = w.gang.as_ref().is_some_and(gang::KachelGang::verdeckt);
-                let matrix_zu = w.hauptkachel.as_deref().is_some_and(ist_aufdecken_verdeckt);
+                let gang_auf = w.gang.as_ref().is_some_and(|g| g.aufgedeckt);
+                let matrix_zu =
+                    !gang_auf && w.hauptkachel.as_deref().is_some_and(ist_aufdecken_verdeckt);
                 (gang_zu || matrix_zu).then(|| format!("Kachel {}", i + 1))
             })
             .collect()
