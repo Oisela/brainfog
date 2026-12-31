@@ -375,8 +375,11 @@ describe("BrettAbspielen", () => {
       vi.spyOn(lektionApi, "weiter").mockRejectedValue(fehler);
       const standDaten = { bereit: true, grund: null, budget: null, verlauf: [], laeuft: false };
       let akt: FreiZustand = { stand: standDaten, frage: null, live: null, karten: [], vorhaben: [], blatt: null, zeile: null };
+      let runde = 0;
+      vi.spyOn(freiSteuerung, "runde").mockImplementation(() => runde);
       vi.spyOn(freiSteuerung, "zustand").mockImplementation(() => akt);
       vi.spyOn(freiSteuerung, "frage").mockImplementation(async (_eingabe, k, ruf) => {
+        runde++;
         try {
           await ruf?.("", k, () => {});
           return true;
@@ -395,6 +398,54 @@ describe("BrettAbspielen", () => {
           expect(box.textContent).toContain("Kostenschutz gesperrt");
         });
       } finally {
+        plan.leere();
+      }
+    });
+
+    it("does not leak a stale error from an earlier round when planWeiter advances locally without starting a tutor turn (FB3449)", async () => {
+      vi.spyOn(lektionApi, "stand").mockResolvedValue({
+        plan: "P1",
+        ablauf: "lektion",
+        fertig: false,
+        selbst: true,
+        schritte: [{ titel: "Eins", stand: "aktuell", teile: [] }],
+      });
+      const standDaten = { bereit: true, grund: null, budget: null, verlauf: [], laeuft: false };
+      const akt: FreiZustand = {
+        stand: standDaten,
+        frage: null,
+        live: null,
+        karten: [],
+        vorhaben: [],
+        blatt: null,
+        zeile: "Alter Fehler aus vorheriger Runde.",
+        hinweis: false,
+      };
+      vi.spyOn(freiSteuerung, "runde").mockReturnValue(3);
+      vi.spyOn(freiSteuerung, "zustand").mockReturnValue(akt);
+      const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+      const stand: BrettStand = { ...BEISPIEL, elemente: [BEISPIEL.elemente[0]], schritte: [] };
+      abspiel.beginne(stand.id, [
+        {
+          punkt: 0,
+          tafel: "T1",
+          fragen: [],
+          formeln: [],
+          drehbuch: [
+            { satz: "Satz eins.", befehle: [] },
+            { satz: "Satz zwei.", befehle: [] },
+          ],
+        },
+      ]);
+      vi.spyOn(lektionApi, "abschnitt").mockResolvedValue(0);
+      try {
+        await act(async () => plan.lies(stand.id));
+        await zeige(stand);
+        await act(async () => chat.zustand().weiter?.los());
+        expect(frageSpy).not.toHaveBeenCalled();
+        expect(box.textContent).not.toContain("Alter Fehler aus vorheriger Runde.");
+      } finally {
+        abspiel.leere();
         plan.leere();
       }
     });

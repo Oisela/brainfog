@@ -60,6 +60,9 @@
   line-height: var(--lh-m);
   color: var(--ink);
 }
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-status-text.fehler {
+  color: var(--bad);
+}
 /* The sign above the field (0.7, entwuerfe/v0.7 "Tutor-Fenster und Leiste"): what the tutor does
    right now, one word, its color by the state. */
 .hans-schild {
