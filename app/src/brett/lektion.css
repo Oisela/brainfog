@@ -373,12 +373,15 @@ button.lektion-live-kopieren:hover {
   display: flex;
   flex-direction: column;
   gap: var(--s1);
+  min-width: 0;
   margin: 0;
-  padding: var(--s-fein) 0 0;
+  /* Reserve right-edge room for overlay scrollbars on WebKitGTK/Linux so row badges stay uncovered (FB3494). */
+  padding: var(--s-fein) var(--s4) 0 0;
   max-height: min(8.5rem, 16vh);
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-gutter: stable;
+  scrollbar-width: thin;
   list-style: none;
 }
 .lektion-seite:has(.lektion-live-protokoll) {
