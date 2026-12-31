@@ -283,7 +283,7 @@ mod tests {
             .into_iter()
             .find(|s| s.name == "erklaerung")
             .expect("erklaerung in FREI");
-        assert_eq!(skill.version, 9);
+        assert_eq!(skill.version, 10);
         assert_eq!(
             skill.werkzeuge,
             [

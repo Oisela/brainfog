@@ -49,7 +49,7 @@ Lernstunde, gelten die Regeln.";
 pub const HARTE_REGELN_CHECKLISTE: &str = "\n\n# HARTE REGELN — Kurz-Check vor jeder Antwort\n\
 1. Nie vorrechnen/spoilern; erst Ansatz & Skriptum-Formeln fragen (Ausnahme: „Zeitdruck“).\n\
 2. Offenes Whiteboard → nie `zeige_tafel` (Kacheln); sonst Kachel (`erklaer_bauen`/`brett_block`) = nur große Theorie, Tafel = direkt `zeige_tafel` (`titel`+`inhalt`, ohne `tafeln`/`faehigkeit_holen`).\n\
-3. Vorlesen AN → erst 1–2 kurze gesprochene Sätze, dann Werkzeuge; Formeln/Schritte auf Whiteboard oder `zeige_tafel`; AUS → jede Gleichung als eigene `$$…$$`-Zeile.\n\
+3. Text vor Werkzeug (Vorlesen AN & AUS): Immer erst 1–2 kurze Orientierungs-Sätze Text (Großes & Ganzes), dann Werkzeuge (`brett_block`/`kachel_bauen`/`zeige_tafel`). Vorlesen AN → im Chat nur gesprochener Text, Formeln/Schritte auf Whiteboard oder `zeige_tafel`; AUS → jede Gleichung als eigene `$$…$$`-Zeile.\n\
 4. Zeigen statt nur reden: Erklärungen synchron zeigen/fokussieren. Keine erfundenen Aufgaben; bei `Struktur-Ansicht` nie „Whiteboard“; HARTE REGELN schlagen `erfahrungen`.";
 
 /// In front of Layer 2 (the rules the tutor keeps in the user's vault). They never beat Layer 1
@@ -359,7 +359,6 @@ mod einstieg;
 mod erklaer;
 mod fragen;
 mod karten;
-mod lektion;
 mod lesen;
 mod merken;
 mod plan;
@@ -380,7 +379,6 @@ const GRUPPEN: &[&[Werkzeug]] = &[
     brett::WERKZEUGE,
     fragen::WERKZEUGE,
     einstieg::WERKZEUGE,
-    lektion::WERKZEUGE,
     merken::WERKZEUGE,
     uebung::WERKZEUGE,
     vorlesung::WERKZEUGE,
@@ -1757,7 +1755,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 68);
+        assert_eq!(waehle(&["frei"])[0].version, 69);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1847,7 +1845,8 @@ mod tests {
         // KW11 added `cortex_zettel` and `tutor_beobachtung`, KW6 `kachel_auftrag`, LK5 `schritt_einfuegen`.
         // PA3 moved the tools of a running exercise to the skill `uebung`; NO8 added `kachel_zeigen`, CX2 added `cortex_frage`.
         // Karte 3329 moved the remaining exercise-sheet tools (`aufgabe_stellen`, `hinweis_geben`, `schritt_vorrechnen`, `loesung_zeigen`, `blatt_stand`) to `uebung`.
-        assert_eq!(skill.version, 34);
+        // Karte 3350 moved `kachel_vorlagen`, `vorlesung_heute`, `beleg_melden`, `tutor_beleg_zurueck` into their `NACHLADBAR` skills.
+        assert_eq!(skill.version, 35);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
@@ -1866,11 +1865,9 @@ mod tests {
                 "brett_lesen",
                 "brett_lege",
                 "brett_block",
-                "kachel_vorlagen",
                 "kachel_hole",
                 "kachel_zeigen",
                 "vergessen",
-                "vorlesung_heute",
                 "kachel_bauen",
                 "kachel_auftrag",
                 "schritt_einfuegen",
@@ -1884,8 +1881,6 @@ mod tests {
                 "pdf_seiten",
                 "anleitung_aendern",
                 "anleitung_zurueck",
-                "beleg_melden",
-                "tutor_beleg_zurueck",
                 "uebung_starten",
                 "rechnen",
                 "lektion_starten",
@@ -2023,6 +2018,11 @@ mod tests {
             brett.werkzeuge.len(),
             brett.gesamt,
             brett.system
+        );
+        assert!(
+            brett.werkzeuge.len() <= 55,
+            "too many board tools: {}",
+            brett.werkzeuge.len()
         );
         assert!(brett.gesamt < GRENZE_BRETT, "{}", brett.gesamt);
         let block = alle.werkzeuge.iter().find(|(n, _)| *n == "brett_block");
@@ -2465,24 +2465,31 @@ mod tests {
         assert!(LERNSTUNDE.contains("\\hat{p}=-i\\hbar\\nabla"));
         assert!(LERNSTUNDE.contains("\\hat{E}^2=-\\hbar^2\\partial_t^2"));
         assert!(erklaerung.text.chars().count() <= MAX_DIDAKTIK_SKILL_ZEICHEN);
-        // PRIO1-TUTOR-ENTLASTUNG (#3077, #3052): didactics guideline + gold examples in erklaerung & frei.
+        // PRIO1-TUTOR-ENTLASTUNG (#3077, #3052) + Karte 3350: single Didaktik-Leitlinie in `frei`,
+        // no duplication in `erklaerung`; both keep their Gold-Beispiele.
+        let frei = waehle(&["frei"]).pop().unwrap();
+        assert!(
+            frei.text.contains("Didaktik-Leitlinie")
+                && frei.text.contains("Großes & Ganzes")
+                && frei.text.contains("Analogie")
+                && frei.text.contains("1×1 bis 2×3")
+                && frei.text.contains("Verständnisfrage"),
+            "frei fehlt Didaktik-Leitlinie: {}",
+            frei.text
+        );
+        assert!(
+            !erklaerung.text.contains("Didaktik-Leitlinie"),
+            "erklaerung darf Didaktik-Leitlinie nicht duplizieren: {}",
+            erklaerung.text
+        );
         for skill_name in ["erklaerung", "frei"] {
             let s = waehle(&[skill_name]).pop().unwrap();
-            assert!(
-                s.text.contains("Großes & Ganzes")
-                    && s.text.contains("Analogie")
-                    && s.text.contains("1×1 bis 2×3")
-                    && s.text.contains("Verständnisfrage"),
-                "{skill_name} fehlt Didaktik-Leitlinie: {}",
-                s.text
-            );
             assert!(
                 s.text.contains("Gold-Beispiel"),
                 "{skill_name} fehlt Gold-Beispiel: {}",
                 s.text
             );
         }
-        let frei = waehle(&["frei"]).pop().unwrap();
         assert!(frei.text.contains("neues Whiteboard") || frei.text.contains("neuem Whiteboard"));
         assert!(erklaerung.text.contains("Lektion"));
     }
@@ -2499,10 +2506,11 @@ mod tests {
         // Vorlesen AUS -> formulas allowed in chat, but as standalone display math ($$…$$)
         assert!(prompt.contains("Vorlesen AUS"), "{prompt}");
         assert!(prompt.contains("$$…$$"), "{prompt}");
-        // #2343: in voice mode the tutor speaks 1–2 sentences before any tile or tool call.
+        // #2343 + Karte 3350: for BOTH Vorlesen AN & AUS, 1–2 short orientation sentences come before tools.
         for teil in [GRUNDSATZ, HARTE_REGELN_CHECKLISTE] {
             assert!(
-                teil.contains("erst 1–2 kurze gesprochene Sätze, dann"),
+                teil.contains("Vorlesen AN & AUS")
+                    && teil.contains("erst 1–2 kurze Orientierungs-Sätze Text (Großes & Ganzes)"),
                 "{teil}"
             );
         }
@@ -2932,5 +2940,102 @@ mod tests {
             zt.contains("NUR ohne offenes Whiteboard"),
             "zeige_tafel description must state non-whiteboard scope: {zt}"
         );
+    }
+
+    /// Karte 3350 (ENT-01): Text-vor-Tool rule (Vorlesen AN & AUS), Such-Stopp rule,
+    /// `wo_bin_ich` alignment, and slimmed default board skills (<= 55 tools, < 16_500 tokens).
+    #[test]
+    fn ent01_text_vor_tool_such_stopp_and_slimmed_board_skills() {
+        // 1. Such-Stopp in frei.md and grundsatz.md
+        let frei = waehle(&["frei"]).pop().unwrap();
+        assert!(
+            frei.text.chars().count() <= MAX_DIDAKTIK_SKILL_ZEICHEN,
+            "frei.md body too long: {}",
+            frei.text.chars().count()
+        );
+        for (name, text) in [("frei.md", frei.text.as_str()), ("grundsatz.md", GRUNDSATZ)] {
+            assert!(
+                text.contains("kontext_treffer")
+                    && text.contains("höchstens 1 gezielten Nachlade-Aufruf")
+                    && text.contains("`pdf_seiten`/`suche`/`lies`/`datei_lesen`"),
+                "{name} fehlt Such-Stopp-Regel: {text}"
+            );
+        }
+
+        // 2. Text-vor-Tool rule for BOTH Vorlesen AN & AUS; no contradicting "sofort der erste Block"
+        for (name, text) in [
+            ("GRUNDSATZ", GRUNDSATZ),
+            ("HARTE_REGELN_CHECKLISTE", HARTE_REGELN_CHECKLISTE),
+        ] {
+            assert!(
+                text.contains("Vorlesen AN & AUS")
+                    && text.contains("erst 1–2 kurze Orientierungs-Sätze Text (Großes & Ganzes)")
+                    && text.contains("`brett_block`/`kachel_bauen`/`zeige_tafel`"),
+                "{name} fehlt Text-vor-Tool-Regel: {text}"
+            );
+        }
+        assert!(
+            WHITEBOARD.contains("erst 1–2 kurze Orientierungs-Sätze Text (Großes & Ganzes)")
+                && !WHITEBOARD.contains("sofort der erste Block"),
+            "whiteboard.md muss Text-vor-Tool verankern und 'sofort der erste Block' bereinigen: {WHITEBOARD}"
+        );
+
+        // 3. lernstunde-skill.md aligned with grundsatz.md on `wo_bin_ich`
+        let lernstunde = waehle(&["lernstunde"]).pop().unwrap();
+        assert!(
+            lernstunde
+                .text
+                .contains("`wo_bin_ich` nur wenn der Stand nicht schon im Kontext steht")
+                && !lernstunde.text.contains("Zu Beginn `wo_bin_ich`"),
+            "lernstunde-skill.md widerspricht grundsatz.md bei wo_bin_ich: {}",
+            lernstunde.text
+        );
+
+        // 4. Moved tools live in their NACHLADBAR skills and stay off the default board turn
+        let brett = umfang(&waehle(&fuer_lage(Lage {
+            ansicht: "tutor",
+            uebung: false,
+        })));
+        assert!(
+            brett.werkzeuge.len() <= 55,
+            "board turn must have <= 55 tools, got {}",
+            brett.werkzeuge.len()
+        );
+        assert!(
+            brett.gesamt < GRENZE_BRETT,
+            "board turn must stay < {GRENZE_BRETT} tokens, got {}",
+            brett.gesamt
+        );
+        let brett_tools: Vec<&str> = brett.werkzeuge.iter().map(|(n, _)| *n).collect();
+        for weg in [
+            "kachel_vorlagen",
+            "vorlesung_heute",
+            "beleg_melden",
+            "tutor_beleg_zurueck",
+        ] {
+            assert!(
+                !brett_tools.contains(&weg),
+                "{weg} should not be on default board turn"
+            );
+        }
+        for bleibt in ["uebung_starten", "rechnen"] {
+            assert!(
+                brett_tools.contains(&bleibt),
+                "{bleibt} must stay in lernstunde"
+            );
+        }
+        assert!(geholt("kachel-vorlagen")
+            .unwrap()
+            .0
+            .werkzeuge
+            .contains(&"kachel_vorlagen".to_string()));
+        assert!(geholt("vorlesung-aufarbeiten")
+            .unwrap()
+            .0
+            .werkzeuge
+            .contains(&"vorlesung_heute".to_string()));
+        let uebung_tools = geholt("uebung").unwrap().0.werkzeuge;
+        assert!(uebung_tools.contains(&"beleg_melden".to_string()));
+        assert!(uebung_tools.contains(&"tutor_beleg_zurueck".to_string()));
     }
 }
