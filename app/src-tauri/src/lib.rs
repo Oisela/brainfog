@@ -3403,6 +3403,7 @@ pub fn run() {
             latex_plots::latex_plot_status,
             latex_plots::latex_plot_ausfuehren,
             latex_plots::latex_plot_provenance_lesen,
+            latex_plots::latex_daten_vorschau,
             kamera::kamera_freigabe_setzen,
             kamera::kamera_kalibrierung_laden,
             kamera::kamera_kalibrierung_speichern,

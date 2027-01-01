@@ -3,14 +3,17 @@
 //! `uv`-managed isolated Python runtime detection under `app_daten/python/`, and
 //! verified execution of the embedded `plot_engine.py` runner.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
+use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use roxmltree::Document as XmlDoc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use zip::ZipArchive;
 
 use crate::atomic::write_atomic;
 use crate::error::{io, Error, Result};
@@ -142,6 +145,130 @@ pub struct PlotSpec {
     pub bins: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub weitere_serien: Vec<PlotSerie>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import: Option<ImportOptionen>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub derived: Vec<AbgeleiteteSpalte>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_b: Vec<TypBUnsicherheit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vorlaeufer_fits: Vec<VorlaeuferFit>,
+}
+
+/// Optional explicit importer overrides for CSV/TSV/TXT/XLSX raw files (Karte 3564).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportOptionen {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trenner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dezimal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ueberspringe_zeilen: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blatt: Option<String>,
+}
+
+/// Declarative derived column evaluated in a cycle-free AST-whitelisted formula DAG.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbgeleiteteSpalte {
+    pub name: String,
+    pub ausdruck: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub einheit: Option<String>,
+}
+
+/// Systematic Type-B uncertainty (e.g. instrument tolerance) that does NOT shrink with 1/sqrt(N).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TypBUnsicherheit {
+    pub spalte: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relativ: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub absolut: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub einheit: Option<String>,
+    pub grund: String,
+}
+
+/// Precursor calibration fit whose parameters and covariance matrix can be referenced as `@name.param`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VorlaeuferFit {
+    pub name: String,
+    pub rohdatei: String,
+    pub spalten: PlotSpalten,
+    pub modell: FitModell,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import: Option<ImportOptionen>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_einheit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_einheit: Option<String>,
+}
+
+/// One defective cell (`NaN`, `OVL`, empty, non-numeric) detected during tolerant lab import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProblemZelle {
+    pub zeile: usize,
+    pub spalte: String,
+    pub wert: String,
+    pub grund: String,
+}
+
+/// Per-column raw summary statistics returned by [`daten_vorschau`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpaltenStatistik {
+    pub spalte: String,
+    pub n: usize,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub defekt: usize,
+}
+
+/// 8-row tolerant lab data preview with auto-detected delimiter/decimal/encoding/units and stats.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DatenVorschau {
+    pub trenner: String,
+    pub dezimalzeichen: String,
+    pub encoding: String,
+    pub uebersprungene_zeilen: usize,
+    pub spalten: Vec<String>,
+    pub einheiten: Vec<Option<String>>,
+    pub blaetter: Vec<String>,
+    pub gewaehltes_blatt: Option<String>,
+    pub zeilen: Vec<Vec<String>>,
+    pub problem_zellen: Vec<ProblemZelle>,
+    pub statistik: Vec<SpaltenStatistik>,
+    pub gesamt_zeilen: usize,
+}
+
+/// Summary of the tolerant import recorded in `plots/<name>.provenance.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportBericht {
+    pub trenner: String,
+    pub dezimalzeichen: String,
+    pub encoding: String,
+    pub uebersprungene_zeilen: usize,
+    pub n_defekt: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problem_zellen: Vec<ProblemZelle>,
+}
+
+/// Separate Type-A / Type-B / combined uncertainty breakdown recorded in provenance.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnsicherheitEintrag {
+    pub makro: String,
+    pub wert: f64,
+    pub u_a: f64,
+    pub u_b: f64,
+    pub u_c: f64,
+    #[serde(default)]
+    pub einheit: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_b_gruende: Vec<String>,
 }
 
 /// Verification seal written into `plots/<name>.provenance.json`.
@@ -170,6 +297,12 @@ pub struct PlotProvenance {
     pub pruefsiegel: PruefSiegel,
     #[serde(default)]
     pub fehler: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_bericht: Option<ImportBericht>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dag_knoten: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsicherheiten: Vec<UnsicherheitEintrag>,
 }
 
 /// One generated physical quantity written as a LaTeX macro into `generiert/werte.tex`.
@@ -416,7 +549,155 @@ pub fn validiere_plot_spec(projekt_root: &Path, spec: &PlotSpec) -> Result<PathB
         }
     }
 
+    if let Some(imp) = spec.import.as_ref() {
+        validiere_import_optionen(imp)?;
+    }
+
+    let mut derived_namen = HashSet::new();
+    for d in &spec.derived {
+        let dname = d.name.trim();
+        if !ist_gueltiger_bezeichner(dname)
+            || matches!(
+                dname,
+                "sin" | "cos" | "tan" | "exp" | "log" | "log10" | "sqrt" | "abs" | "pi" | "e"
+            )
+        {
+            return Err(Error::Rejected(format!(
+                "Ungültiger Spaltenname in `derived`: {:?}",
+                d.name
+            )));
+        }
+        if !derived_namen.insert(dname.to_string()) {
+            return Err(Error::Rejected(format!(
+                "Doppelter Spaltenname in `derived`: {:?}",
+                d.name
+            )));
+        }
+        if d.ausdruck.trim().is_empty()
+            || d.ausdruck.contains(['\n', '\r', '\0', ';'])
+            || d.ausdruck.contains("__")
+        {
+            return Err(Error::Rejected(format!(
+                "Ungültiger oder unsicherer Formelausdruck in `derived[{dname}]`."
+            )));
+        }
+        if let Some(einh) = d.einheit.as_deref() {
+            pruefe_einheit_sicher(einh, "derived.einheit")?;
+        }
+    }
+
+    for tb in &spec.type_b {
+        if tb.spalte.trim().is_empty() {
+            return Err(Error::Rejected(
+                "`type_b.spalte` darf nicht leer sein.".into(),
+            ));
+        }
+        if tb.grund.trim().is_empty() {
+            return Err(Error::Rejected(format!(
+                "`type_b` für Spalte {:?} erfordert eine nicht-leere Begründung (`grund`).",
+                tb.spalte
+            )));
+        }
+        let mut hat_pos = false;
+        for (feld, val) in [("relativ", tb.relativ), ("absolut", tb.absolut)] {
+            if let Some(v) = val {
+                if !v.is_finite() || v < 0.0 {
+                    return Err(Error::Rejected(format!(
+                        "`type_b.{feld}` für {:?} muss endlich und >= 0 sein.",
+                        tb.spalte
+                    )));
+                }
+                if v > 0.0 {
+                    hat_pos = true;
+                }
+            }
+        }
+        if !hat_pos {
+            return Err(Error::Rejected(format!(
+                "`type_b` für {:?} benötigt mindestens ein positives `relativ` oder `absolut`.",
+                tb.spalte
+            )));
+        }
+        if let Some(einh) = tb.einheit.as_deref() {
+            pruefe_einheit_sicher(einh, "type_b.einheit")?;
+        }
+    }
+
+    let mut vf_namen = HashSet::new();
+    for vf in &spec.vorlaeufer_fits {
+        let vname = vf.name.trim();
+        if !ist_gueltiger_bezeichner(vname) {
+            return Err(Error::Rejected(format!(
+                "Ungültiger Name in `vorlaeufer_fits`: {:?}",
+                vf.name
+            )));
+        }
+        if !vf_namen.insert(vname.to_string()) {
+            return Err(Error::Rejected(format!(
+                "Doppelter Name in `vorlaeufer_fits`: {:?}",
+                vf.name
+            )));
+        }
+        pruefe_daten_rel_pfad(&projekt_canon, &vf.rohdatei)?;
+        if let Some(imp) = vf.import.as_ref() {
+            validiere_import_optionen(imp)?;
+        }
+        if vf.spalten.x.trim().is_empty()
+            || vf
+                .spalten
+                .y
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+        {
+            return Err(Error::Rejected(format!(
+                "`vorlaeufer_fits[{vname}]` benötigt `spalten.x` und `spalten.y`."
+            )));
+        }
+        if let Some(xe) = vf.x_einheit.as_deref() {
+            pruefe_einheit_sicher(xe, "vorlaeufer_fits.x_einheit")?;
+        }
+        if let Some(ye) = vf.y_einheit.as_deref() {
+            pruefe_einheit_sicher(ye, "vorlaeufer_fits.y_einheit")?;
+        }
+    }
+
     Ok(roh_canon)
+}
+
+fn ist_gueltiger_bezeichner(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn validiere_import_optionen(opt: &ImportOptionen) -> Result<()> {
+    if let Some(dez) = opt.dezimal.as_deref().filter(|&d| d != "." && d != ",") {
+        return Err(Error::Rejected(format!(
+            "`import.dezimal` muss `.` oder `,` sein (bekam {dez:?})."
+        )));
+    }
+    if let Some(skip) = opt.ueberspringe_zeilen.filter(|&s| s > 200) {
+        return Err(Error::Rejected(format!(
+            "`import.ueberspringe_zeilen` überschreitet das Limit von 200 ({skip})."
+        )));
+    }
+    if let Some(blatt) = opt
+        .blatt
+        .as_deref()
+        .filter(|b| b.trim().is_empty() || b.contains(['\n', '\r', '\0']))
+    {
+        return Err(Error::Rejected(format!(
+            "Ungültiger Blattname in `import.blatt`: {blatt:?}"
+        )));
+    }
+    Ok(())
 }
 
 /// Formats value and uncertainty per DIN 1333 / PDG without the outer `\num{...}` wrapper.
@@ -1014,6 +1295,650 @@ pub fn plot_ausfuehren(
     })
 }
 
+const MAX_METADATEN_ZEILEN: usize = 30;
+const MAX_XLSX_XML_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_XLSX_SPALTEN: usize = 1024;
+const VORSCHAU_ZEILEN: usize = 8;
+
+const DEFEKT_TOKENS: &[&str] = &[
+    "nan", "inf", "-inf", "+inf", "ovl", "overload", "---", "--", "#n/a", "#value!", "#div/0!",
+    "#ref!", "#name?", "err", "error", "null", "none",
+];
+
+const BEKANNTE_EINHEIT_TOKENS: &[&str] = &[
+    "s", "ms", "us", "µs", "μs", "ns", "min", "h", "m", "cm", "mm", "um", "µm", "μm", "nm", "km",
+    "g", "kg", "mg", "ug", "µg", "v", "mv", "uv", "µv", "μv", "kv", "a", "ma", "ua", "µa", "μa",
+    "ka", "hz", "khz", "mhz", "ghz", "ohm", "kohm", "mohm", "ω", "kω", "mω", "k", "degc", "°c",
+    "c", "f", "mf", "uf", "µf", "μf", "nf", "pf", "w", "mw", "kw", "j", "kj", "ev", "kev", "mev",
+    "n", "kn", "pa", "hpa", "kpa", "bar", "mbar", "t", "mt", "ut", "µt", "rad", "deg", "°", "1",
+    "-", "%", "db", "a.u.",
+];
+
+fn dekodiere_text(raw: &[u8]) -> (String, &'static str) {
+    let body = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
+    match std::str::from_utf8(body) {
+        Ok(s) => (s.to_string(), "utf-8"),
+        Err(_) => {
+            let (cow, _, _) = encoding_rs::WINDOWS_1252.decode(body);
+            (cow.into_owned(), "latin-1")
+        }
+    }
+}
+
+fn parse_zahl_zelle(text: &str, dezimal: char) -> std::result::Result<f64, String> {
+    let roh = text.trim();
+    if roh.is_empty() {
+        return Err("leer".into());
+    }
+    let low = roh.to_ascii_lowercase();
+    if DEFEKT_TOKENS.contains(&low.as_str()) {
+        return Err(format!("defekt ({roh})"));
+    }
+    let norm = if dezimal == ',' {
+        if roh.contains('.') && roh.contains(',') {
+            return Err(format!("mehrdeutiges Zahlenformat ({roh})"));
+        }
+        roh.replace(',', ".")
+    } else {
+        roh.to_string()
+    };
+    match norm.parse::<f64>() {
+        Ok(v) if v.is_finite() => Ok(v),
+        Ok(_) => Err(format!("nicht-endlich ({roh})")),
+        Err(_) => Err(format!("nicht-numerisch ({roh})")),
+    }
+}
+
+fn split_trenn_zeile(zeile: &str, trenner: char) -> Vec<String> {
+    if trenner == ' ' {
+        return zeile.split_whitespace().map(str::to_string).collect();
+    }
+    let mut zellen = Vec::new();
+    let mut aktuell = String::new();
+    let mut in_quotes = false;
+    let mut chars = zeile.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            if in_quotes && chars.peek() == Some(&'"') {
+                aktuell.push('"');
+                chars.next();
+            } else {
+                in_quotes = !in_quotes;
+            }
+        } else if c == trenner && !in_quotes {
+            zellen.push(aktuell.trim().to_string());
+            aktuell.clear();
+        } else {
+            aktuell.push(c);
+        }
+    }
+    zellen.push(aktuell.trim().to_string());
+    zellen
+}
+
+fn ist_numerische_zeile(zellen: &[String], dezimal: char) -> bool {
+    let mut nicht_leer = 0usize;
+    let mut ok = 0usize;
+    for z in zellen {
+        if !z.trim().is_empty() {
+            nicht_leer += 1;
+            if parse_zahl_zelle(z, dezimal).is_ok() {
+                ok += 1;
+            }
+        }
+    }
+    nicht_leer > 0 && ok >= nicht_leer.div_ceil(2)
+}
+
+fn ist_einheiten_zeile(kandidat: &[String], kopf: &[String], dezimal: char) -> bool {
+    if kandidat.len() != kopf.len() || kandidat.is_empty() || kandidat == kopf {
+        return false;
+    }
+    if ist_numerische_zeile(kandidat, dezimal) {
+        return false;
+    }
+    let mut treffer = 0usize;
+    let mut nicht_leer = 0usize;
+    for cell in kandidat {
+        let c = cell.trim();
+        if c.is_empty() {
+            continue;
+        }
+        nicht_leer += 1;
+        if c.chars().count() > 24 {
+            return false;
+        }
+        let geklammert =
+            (c.starts_with('[') && c.ends_with(']')) || (c.starts_with('(') && c.ends_with(')'));
+        let hat_symbol = c.contains(['/', '^', '°', 'µ', 'μ', 'Ω']);
+        let low = c.to_lowercase();
+        if geklammert || hat_symbol || BEKANNTE_EINHEIT_TOKENS.contains(&low.as_str()) {
+            treffer += 1;
+        }
+    }
+    nicht_leer > 0 && treffer >= nicht_leer.div_ceil(2)
+}
+
+fn extrahiere_einheit_aus_kopf(name: &str) -> Option<String> {
+    let s = name.trim();
+    for (open, close) in [('[', ']'), ('(', ')')] {
+        let Some(rest) = s.strip_suffix(close) else {
+            continue;
+        };
+        let Some(pos) = rest.rfind(open) else {
+            continue;
+        };
+        let innen = rest[pos + 1..].trim();
+        if !innen.is_empty() && innen.chars().count() <= 24 {
+            return Some(innen.to_string());
+        }
+    }
+    None
+}
+
+fn lies_xlsx_zip_eintrag(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<String> {
+    let entry = archive
+        .by_name(name)
+        .map_err(|e| Error::Rejected(format!("XLSX-Eintrag `{name}` nicht lesbar: {e}")))?;
+    let mut buf = Vec::new();
+    entry
+        .take(MAX_XLSX_XML_BYTES.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| Error::Rejected(format!("XLSX-Eintrag `{name}` defekt: {e}")))?;
+    if buf.len() as u64 > MAX_XLSX_XML_BYTES {
+        return Err(Error::Rejected(format!(
+            "XLSX-Eintrag `{name}` überschreitet das Größenlimit ({MAX_XLSX_XML_BYTES} Bytes)."
+        )));
+    }
+    String::from_utf8(buf)
+        .map_err(|_| Error::Rejected(format!("XLSX-Eintrag `{name}` ist kein gültiges UTF-8.")))
+}
+
+fn spalten_ref_zu_index(cell_ref: &str) -> Result<usize> {
+    let mut idx = 0usize;
+    let mut hat_buchstabe = false;
+    for b in cell_ref.bytes() {
+        if b.is_ascii_alphabetic() {
+            hat_buchstabe = true;
+            let wert = (b.to_ascii_uppercase() - b'A' + 1) as usize;
+            idx = idx
+                .checked_mul(26)
+                .and_then(|v| v.checked_add(wert))
+                .ok_or_else(|| {
+                    Error::Rejected(format!(
+                        "XLSX-Spaltenreferenz `{cell_ref}` überschreitet das Limit ({MAX_XLSX_SPALTEN} Spalten)."
+                    ))
+                })?;
+            if idx > MAX_XLSX_SPALTEN {
+                return Err(Error::Rejected(format!(
+                    "XLSX-Spaltenreferenz `{cell_ref}` überschreitet das Limit ({MAX_XLSX_SPALTEN} Spalten)."
+                )));
+            }
+        } else {
+            break;
+        }
+    }
+    Ok(if hat_buchstabe { idx - 1 } else { 0 })
+}
+
+fn lese_xlsx_matrix(
+    bytes: &[u8],
+    blatt: Option<&str>,
+) -> Result<(Vec<String>, String, Vec<Vec<String>>)> {
+    let mut archive = ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| Error::Rejected(format!("Ungültige XLSX-Datei: {e}")))?;
+
+    let wb_text = lies_xlsx_zip_eintrag(&mut archive, "xl/workbook.xml")?;
+    let wb_doc = XmlDoc::parse(&wb_text)
+        .map_err(|e| Error::Rejected(format!("Ungültige `xl/workbook.xml`: {e}")))?;
+
+    let mut rels_map: HashMap<String, String> = HashMap::new();
+    if let Ok(rels_text) = lies_xlsx_zip_eintrag(&mut archive, "xl/_rels/workbook.xml.rels") {
+        let rels_doc = XmlDoc::parse(&rels_text)
+            .map_err(|e| Error::Rejected(format!("Ungültige `workbook.xml.rels`: {e}")))?;
+        for node in rels_doc.descendants().filter(|n| n.is_element()) {
+            if let (Some(id), Some(target)) = (node.attribute("Id"), node.attribute("Target")) {
+                let clean = target.trim_start_matches('/');
+                let full = if clean.starts_with("xl/") {
+                    clean.to_string()
+                } else {
+                    format!("xl/{clean}")
+                };
+                rels_map.insert(id.to_string(), full);
+            }
+        }
+    }
+
+    const REL_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let mut sheets: Vec<(String, String)> = Vec::new();
+    for node in wb_doc
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "sheet")
+    {
+        let Some(name) = node.attribute("name") else {
+            continue;
+        };
+        let rid = node
+            .attribute((REL_NS, "id"))
+            .or_else(|| node.attribute("id"));
+        if let Some(target) = rid.and_then(|id| rels_map.get(id)) {
+            sheets.push((name.to_string(), target.clone()));
+        }
+    }
+    if sheets.is_empty() {
+        return Err(Error::Rejected(
+            "XLSX-Datei enthält keine Tabellenblätter.".into(),
+        ));
+    }
+
+    let blaetter: Vec<String> = sheets.iter().map(|(n, _)| n.clone()).collect();
+    let (gewaehlt, target_path) = match blatt {
+        Some(gesucht) => sheets
+            .into_iter()
+            .find(|(n, _)| n == gesucht)
+            .ok_or_else(|| {
+                Error::Rejected(format!(
+                    "Tabellenblatt {gesucht:?} nicht gefunden (vorhanden: {blaetter:?})."
+                ))
+            })?,
+        None => sheets[0].clone(),
+    };
+
+    let mut shared_strings: Vec<String> = Vec::new();
+    if let Ok(ss_text) = lies_xlsx_zip_eintrag(&mut archive, "xl/sharedStrings.xml") {
+        let ss_doc = XmlDoc::parse(&ss_text)
+            .map_err(|e| Error::Rejected(format!("Ungültige `xl/sharedStrings.xml`: {e}")))?;
+        for si in ss_doc
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "si")
+        {
+            let mut text = String::new();
+            for t in si
+                .descendants()
+                .filter(|n| n.is_element() && n.tag_name().name() == "t")
+            {
+                if let Some(s) = t.text() {
+                    text.push_str(s);
+                }
+            }
+            shared_strings.push(text);
+        }
+    }
+
+    let ws_text = lies_xlsx_zip_eintrag(&mut archive, &target_path)?;
+    let ws_doc = XmlDoc::parse(&ws_text)
+        .map_err(|e| Error::Rejected(format!("Ungültiges Worksheet `{target_path}`: {e}")))?;
+
+    let mut matrix: Vec<Vec<String>> = Vec::new();
+    for row_node in ws_doc
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "row")
+    {
+        let mut cells: HashMap<usize, String> = HashMap::new();
+        let mut max_col: Option<usize> = None;
+        let mut next_col = 0usize;
+        for c_node in row_node
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "c")
+        {
+            let col_idx = match c_node.attribute("r") {
+                Some(r) if !r.is_empty() => spalten_ref_zu_index(r)?,
+                _ => {
+                    if next_col >= MAX_XLSX_SPALTEN {
+                        return Err(Error::Rejected(format!(
+                            "XLSX-Zeile überschreitet das Spaltenlimit ({MAX_XLSX_SPALTEN})."
+                        )));
+                    }
+                    next_col
+                }
+            };
+            next_col = col_idx.saturating_add(1);
+            max_col = Some(max_col.map_or(col_idx, |m| m.max(col_idx)));
+            let ctype = c_node.attribute("t").unwrap_or("");
+            let val = if ctype == "inlineStr" {
+                let mut s = String::new();
+                for t in c_node
+                    .descendants()
+                    .filter(|n| n.is_element() && n.tag_name().name() == "t")
+                {
+                    if let Some(txt) = t.text() {
+                        s.push_str(txt);
+                    }
+                }
+                s
+            } else {
+                let raw_v = c_node
+                    .children()
+                    .find(|n| n.is_element() && n.tag_name().name() == "v")
+                    .and_then(|v| v.text())
+                    .unwrap_or("");
+                if ctype == "s" {
+                    raw_v
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|i| shared_strings.get(i))
+                        .cloned()
+                        .unwrap_or_default()
+                } else {
+                    raw_v.to_string()
+                }
+            };
+            cells.insert(col_idx, val.trim().to_string());
+        }
+        if let Some(m) = max_col {
+            let row: Vec<String> = (0..=m)
+                .map(|i| cells.remove(&i).unwrap_or_default())
+                .collect();
+            if row.iter().any(|c| !c.is_empty()) {
+                matrix.push(row);
+            }
+        }
+    }
+
+    Ok((blaetter, gewaehlt, matrix))
+}
+
+struct VorschauMeta {
+    trenner: String,
+    dezimal: char,
+    encoding: String,
+    first_data_idx: usize,
+    blaetter: Vec<String>,
+    gewaehltes_blatt: Option<String>,
+}
+
+fn baue_vorschau_aus_matrix(
+    alle_zeilen: &[Vec<String>],
+    zeilen_nr: &[usize],
+    meta: VorschauMeta,
+) -> Result<DatenVorschau> {
+    let VorschauMeta {
+        trenner,
+        dezimal,
+        encoding,
+        first_data_idx,
+        blaetter,
+        gewaehltes_blatt,
+    } = meta;
+    let ncols = alle_zeilen
+        .get(first_data_idx)
+        .or_else(|| alle_zeilen.first())
+        .map(Vec::len)
+        .unwrap_or(0);
+    if ncols == 0 {
+        return Err(Error::Rejected(
+            "Rohdatei enthält keine erkennbaren Spalten.".into(),
+        ));
+    }
+
+    let (kopf, einheiten, uebersprungen) = if first_data_idx >= 2
+        && alle_zeilen[first_data_idx - 1].len() == ncols
+        && alle_zeilen[first_data_idx - 2].len() == ncols
+        && ist_einheiten_zeile(
+            &alle_zeilen[first_data_idx - 1],
+            &alle_zeilen[first_data_idx - 2],
+            dezimal,
+        ) {
+        let k = alle_zeilen[first_data_idx - 2]
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let s = c.trim();
+                if s.is_empty() {
+                    format!("col_{i}")
+                } else {
+                    s.to_string()
+                }
+            })
+            .collect();
+        let e = alle_zeilen[first_data_idx - 1]
+            .iter()
+            .map(|c| {
+                let s = c.trim();
+                (!s.is_empty()).then(|| s.to_string())
+            })
+            .collect();
+        (k, e, first_data_idx - 2)
+    } else if first_data_idx >= 1
+        && alle_zeilen[first_data_idx - 1].len() == ncols
+        && !ist_numerische_zeile(&alle_zeilen[first_data_idx - 1], dezimal)
+    {
+        let k: Vec<String> = alle_zeilen[first_data_idx - 1]
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let s = c.trim();
+                if s.is_empty() {
+                    format!("col_{i}")
+                } else {
+                    s.to_string()
+                }
+            })
+            .collect();
+        let e = k.iter().map(|c| extrahiere_einheit_aus_kopf(c)).collect();
+        (k, e, first_data_idx - 1)
+    } else {
+        (
+            (0..ncols).map(|i| i.to_string()).collect(),
+            vec![None; ncols],
+            first_data_idx,
+        )
+    };
+
+    let mut vorschau_zeilen: Vec<Vec<String>> = Vec::new();
+    let mut problem_zellen: Vec<ProblemZelle> = Vec::new();
+    let mut stats_n = vec![0usize; ncols];
+    let mut stats_defekt = vec![0usize; ncols];
+    let mut stats_min: Vec<Option<f64>> = vec![None; ncols];
+    let mut stats_max: Vec<Option<f64>> = vec![None; ncols];
+    let mut gesamt_zeilen = 0usize;
+
+    for (rel_i, row) in alle_zeilen.iter().enumerate().skip(first_data_idx) {
+        gesamt_zeilen += 1;
+        let orig_zeile = zeilen_nr.get(rel_i).copied().unwrap_or(rel_i + 1);
+        let mut padded: Vec<String> = row.iter().take(ncols).cloned().collect();
+        while padded.len() < ncols {
+            padded.push(String::new());
+        }
+        if vorschau_zeilen.len() < VORSCHAU_ZEILEN {
+            vorschau_zeilen.push(padded.clone());
+        }
+        for (col_i, cell) in padded.iter().enumerate() {
+            match parse_zahl_zelle(cell, dezimal) {
+                Ok(val) => {
+                    stats_n[col_i] += 1;
+                    stats_min[col_i] = Some(stats_min[col_i].map_or(val, |m| m.min(val)));
+                    stats_max[col_i] = Some(stats_max[col_i].map_or(val, |m| m.max(val)));
+                }
+                Err(grund) => {
+                    stats_defekt[col_i] += 1;
+                    problem_zellen.push(ProblemZelle {
+                        zeile: orig_zeile,
+                        spalte: kopf[col_i].clone(),
+                        wert: cell.clone(),
+                        grund,
+                    });
+                }
+            }
+        }
+    }
+
+    if gesamt_zeilen == 0 || stats_n.iter().all(|&n| n == 0) {
+        return Err(Error::Rejected(
+            "Rohdatei enthält keine numerischen Datenzeilen.".into(),
+        ));
+    }
+
+    let statistik = (0..ncols)
+        .map(|i| SpaltenStatistik {
+            spalte: kopf[i].clone(),
+            n: stats_n[i],
+            min: stats_min[i],
+            max: stats_max[i],
+            defekt: stats_defekt[i],
+        })
+        .collect();
+
+    Ok(DatenVorschau {
+        trenner,
+        dezimalzeichen: dezimal.to_string(),
+        encoding,
+        uebersprungene_zeilen: uebersprungen,
+        spalten: kopf,
+        einheiten,
+        blaetter,
+        gewaehltes_blatt,
+        zeilen: vorschau_zeilen,
+        problem_zellen,
+        statistik,
+        gesamt_zeilen,
+    })
+}
+
+/// Pure-Rust tolerant 8-row preview for raw lab files (`CSV`, `TSV`, `TXT`, `XLSX`) strictly
+/// inside `<projekt_root>/daten/` (enforcing symlink and containment guards).
+pub fn daten_vorschau(
+    projekt_root: &Path,
+    rel_pfad: &str,
+    blatt: Option<&str>,
+) -> Result<DatenVorschau> {
+    let projekt_canon = std::fs::canonicalize(projekt_root).map_err(io(projekt_root))?;
+    if !projekt_canon.is_dir() {
+        return Err(Error::Rejected("Projektpfad ist kein Ordner.".into()));
+    }
+    let roh_canon = pruefe_daten_rel_pfad(&projekt_canon, rel_pfad)?;
+    let bytes = std::fs::read(&roh_canon).map_err(io(&roh_canon))?;
+
+    let ist_xlsx = roh_canon
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("xlsx"));
+
+    if ist_xlsx {
+        let (blaetter, gewaehlt, matrix) = lese_xlsx_matrix(&bytes, blatt)?;
+        if matrix.is_empty() {
+            return Err(Error::Rejected("Excel-Datei enthält keine Zeilen.".into()));
+        }
+        let zeilen_nr: Vec<usize> = (1..=matrix.len()).collect();
+        let mut best_score: (i64, i64) = (-1, -1);
+        let mut best_dez = '.';
+        let mut best_idx = 0usize;
+        let scan_ende = matrix.len().min(MAX_METADATEN_ZEILEN + 3);
+        for dez in ['.', ','] {
+            for (r, row) in matrix.iter().enumerate().take(scan_ende) {
+                if !ist_numerische_zeile(row, dez) {
+                    continue;
+                }
+                let ncols = row.len();
+                let passend = matrix[r..matrix.len().min(r + 25)]
+                    .iter()
+                    .filter(|m_row| m_row.len() == ncols && ist_numerische_zeile(m_row, dez))
+                    .count() as i64;
+                let komma_bonus = i64::from(dez == ',' && row.iter().any(|c| c.contains(',')));
+                let score = (passend * (ncols as i64) + komma_bonus, -(r as i64));
+                if score > best_score {
+                    best_score = score;
+                    best_dez = dez;
+                    best_idx = r;
+                }
+            }
+        }
+        return baue_vorschau_aus_matrix(
+            &matrix,
+            &zeilen_nr,
+            VorschauMeta {
+                trenner: "xlsx".into(),
+                dezimal: best_dez,
+                encoding: "xlsx".into(),
+                first_data_idx: best_idx,
+                blaetter,
+                gewaehltes_blatt: Some(gewaehlt),
+            },
+        );
+    }
+
+    let (text, encoding) = dekodiere_text(&bytes);
+    let mut zeilen_mit_nr: Vec<(usize, &str)> = Vec::new();
+    for (idx_0, zeile) in text.lines().enumerate() {
+        let s = zeile.trim();
+        if s.is_empty() || s.starts_with('#') {
+            continue;
+        }
+        zeilen_mit_nr.push((idx_0 + 1, s));
+    }
+    if zeilen_mit_nr.is_empty() {
+        return Err(Error::Rejected(format!(
+            "Rohdatei {rel_pfad:?} enthält keine Datenzeilen."
+        )));
+    }
+
+    let sample_len = zeilen_mit_nr.len().min(MAX_METADATEN_ZEILEN + 25);
+    let sample = &zeilen_mit_nr[..sample_len];
+    let mut bester_score: (i64, i64, i64) = (-1, -1, -1);
+    let mut beste_wahl: Option<(char, char, usize)> = None;
+
+    for tr in [';', '\t', ',', ' '] {
+        let dez_kandidaten: &[char] = if tr == ',' { &['.'] } else { &['.', ','] };
+        let gesplittet: Vec<Vec<String>> = sample
+            .iter()
+            .map(|(_, z)| split_trenn_zeile(z, tr))
+            .collect();
+        let scan_ende = gesplittet.len().min(MAX_METADATEN_ZEILEN + 3);
+        for &dez in dez_kandidaten {
+            for (r, start_row) in gesplittet.iter().enumerate().take(scan_ende) {
+                let ncols = start_row.len();
+                if ncols == 0 || !ist_numerische_zeile(start_row, dez) {
+                    continue;
+                }
+                let mut passend = 0i64;
+                let mut komma_hits = 0i64;
+                for row in &gesplittet[r..] {
+                    if row.len() == ncols && ist_numerische_zeile(row, dez) {
+                        passend += 1;
+                        if dez == ',' {
+                            komma_hits += row.iter().filter(|c| c.contains(',')).count() as i64;
+                        }
+                    }
+                }
+                if passend == 0 {
+                    continue;
+                }
+                let multi_col = i64::from(ncols >= 2);
+                let score = (
+                    multi_col,
+                    passend * (ncols as i64) + if komma_hits > 0 { 2 } else { 0 },
+                    -(r as i64),
+                );
+                if score > bester_score {
+                    bester_score = score;
+                    beste_wahl = Some((tr, dez, r));
+                }
+            }
+        }
+    }
+
+    let (tr, dez, first_data_idx) = beste_wahl.unwrap_or((';', '.', 0));
+    let alle_zeilen: Vec<Vec<String>> = zeilen_mit_nr
+        .iter()
+        .map(|(_, z)| split_trenn_zeile(z, tr))
+        .collect();
+    let zeilen_nr: Vec<usize> = zeilen_mit_nr.iter().map(|(nr, _)| *nr).collect();
+
+    baue_vorschau_aus_matrix(
+        &alle_zeilen,
+        &zeilen_nr,
+        VorschauMeta {
+            trenner: tr.to_string(),
+            dezimal: dez,
+            encoding: encoding.into(),
+            first_data_idx,
+            blaetter: Vec::new(),
+            gewaehltes_blatt: None,
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1048,6 +1973,10 @@ mod tests {
             makro_praefix: Some("Pendel".into()),
             bins: None,
             weitere_serien: Vec::new(),
+            import: None,
+            derived: Vec::new(),
+            type_b: Vec::new(),
+            vorlaeufer_fits: Vec::new(),
         }
     }
 
@@ -1371,5 +2300,215 @@ EOF
         .to_string();
         assert!(err.contains("Symlink-Schutz"), "{err}");
         assert!(!aussen.path().join("werte.tex").exists());
+    }
+
+    #[test]
+    fn daten_vorschau_erkennt_deutsche_cassy_csv_mit_latin1_und_ovl() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("daten")).unwrap();
+
+        let mut zeilen: Vec<String> = (1..=14)
+            .map(|i| format!("MetaZeile {i};Wert {i}"))
+            .collect();
+        zeilen[0] = "Gerät;CASSY Lab 2 (±0,5 %)".into();
+        zeilen.push("t;U_1;I_1".into());
+        zeilen.push("s;V;µA".into());
+        for row in [
+            "0,00;1,05;10,2",
+            "0,10;1,52;15,4",
+            "0,20;OVL;20,1",
+            "0,30;2,48;25,0",
+            "0,40;3,01;OVL",
+            "0,50;3,49;35,2",
+            "0,60;4,02;40,1",
+            "0,70;4,51;45,3",
+            "0,80;5,00;50,2",
+            "0,90;5,48;55,1",
+        ] {
+            zeilen.push(row.into());
+        }
+        let text = format!("{}\n", zeilen.join("\n"));
+        let (latin1_bytes, _, _) = encoding_rs::WINDOWS_1252.encode(&text);
+        std::fs::write(root.join("daten/cassy.csv"), latin1_bytes.as_ref()).unwrap();
+
+        let v = daten_vorschau(root, "daten/cassy.csv", None).unwrap();
+        assert_eq!(v.trenner, ";");
+        assert_eq!(v.dezimalzeichen, ",");
+        assert_eq!(v.encoding, "latin-1");
+        assert_eq!(v.uebersprungene_zeilen, 14);
+        assert_eq!(v.spalten, vec!["t", "U_1", "I_1"]);
+        assert_eq!(
+            v.einheiten,
+            vec![Some("s".into()), Some("V".into()), Some("µA".into())]
+        );
+        assert_eq!(v.zeilen.len(), 8);
+        assert_eq!(v.gesamt_zeilen, 10);
+        assert_eq!(v.problem_zellen.len(), 2);
+        assert_eq!(v.problem_zellen[0].spalte, "U_1");
+        assert_eq!(v.problem_zellen[0].wert, "OVL");
+        assert_eq!(v.statistik[0].n, 10);
+        assert_eq!(v.statistik[1].defekt, 1);
+        assert_eq!(v.statistik[2].defekt, 1);
+    }
+
+    #[test]
+    fn daten_vorschau_liest_multi_sheet_xlsx_und_prueft_blatt() {
+        use std::io::Write as _;
+        use zip::write::SimpleFileOptions;
+        use zip::{CompressionMethod, ZipWriter};
+
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("daten")).unwrap();
+
+        let mut buf = Vec::new();
+        {
+            let mut w = ZipWriter::new(Cursor::new(&mut buf));
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            let entries: &[(&str, &str)] = &[
+                (
+                    "xl/workbook.xml",
+                    r#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Meta" sheetId="1" r:id="rId1"/><sheet name="Messung2" sheetId="2" r:id="rId2"/></sheets></workbook>"#,
+                ),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>"#,
+                ),
+                (
+                    "xl/sharedStrings.xml",
+                    r#"<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>T</t></si><si><t>R</t></si><si><t>K</t></si><si><t>Ohm</t></si><si><t>NaN</t></si></sst>"#,
+                ),
+                (
+                    "xl/worksheets/sheet1.xml",
+                    r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#,
+                ),
+                (
+                    "xl/worksheets/sheet2.xml",
+                    r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2" t="s"><v>3</v></c></row><row r="3"><c r="A3"><v>300</v></c><c r="B3"><v>100.5</v></c></row><row r="4"><c r="A4"><v>310</v></c><c r="B4" t="s"><v>4</v></c></row></sheetData></worksheet>"#,
+                ),
+            ];
+            for (name, content) in entries {
+                w.start_file(*name, opts).unwrap();
+                w.write_all(content.as_bytes()).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        std::fs::write(root.join("daten/labor.xlsx"), &buf).unwrap();
+
+        let v = daten_vorschau(root, "daten/labor.xlsx", Some("Messung2")).unwrap();
+        assert_eq!(v.blaetter, vec!["Meta", "Messung2"]);
+        assert_eq!(v.gewaehltes_blatt.as_deref(), Some("Messung2"));
+        assert_eq!(v.spalten, vec!["T", "R"]);
+        assert_eq!(v.einheiten, vec![Some("K".into()), Some("Ohm".into())]);
+        assert_eq!(v.problem_zellen.len(), 1);
+        assert_eq!(v.problem_zellen[0].wert, "NaN");
+
+        assert!(daten_vorschau(root, "daten/labor.xlsx", Some("Fehlt")).is_err());
+
+        // Oversized column references must be rejected cleanly without OOM or overflow panic.
+        for boese_ref in ["ZZZZZZ1", "AAAAAAAAAAAAAAA1"] {
+            let mut bad_buf = Vec::new();
+            {
+                let mut w = ZipWriter::new(Cursor::new(&mut bad_buf));
+                let opts =
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+                let bad_sheet = format!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="{boese_ref}"><v>1</v></c></row></sheetData></worksheet>"#
+                );
+                let bad_entries: &[(&str, &str)] = &[
+                    (
+                        "xl/workbook.xml",
+                        r#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+                    ),
+                    (
+                        "xl/_rels/workbook.xml.rels",
+                        r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                    ),
+                    ("xl/worksheets/sheet1.xml", &bad_sheet),
+                ];
+                for (name, content) in bad_entries {
+                    w.start_file(*name, opts).unwrap();
+                    w.write_all(content.as_bytes()).unwrap();
+                }
+                w.finish().unwrap();
+            }
+            let datei = format!("daten/bad_{boese_ref}.xlsx");
+            std::fs::write(root.join(&datei), &bad_buf).unwrap();
+            assert!(
+                daten_vorschau(root, &datei, None).is_err(),
+                "expected error for {boese_ref}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn daten_vorschau_lehnt_symlink_und_ausbruch_ab() {
+        let dir = TempDir::new().unwrap();
+        let aussen = TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("daten")).unwrap();
+        let geheim = aussen.path().join("geheim.csv");
+        std::fs::write(&geheim, "x,y\n1,2\n").unwrap();
+        std::os::unix::fs::symlink(&geheim, root.join("daten/link.csv")).unwrap();
+
+        assert!(daten_vorschau(root, "daten/link.csv", None).is_err());
+        assert!(daten_vorschau(root, "../geheim.csv", None).is_err());
+    }
+
+    #[test]
+    fn plot_spec_validiert_dag_type_b_und_vorlaeufer() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("daten")).unwrap();
+        std::fs::write(root.join("daten/pendel.csv"), "L,T2,dL,dT2\n1,4,0.01,0.1\n").unwrap();
+        std::fs::write(root.join("daten/kalib.csv"), "x,y\n1,2\n2,4\n").unwrap();
+
+        let mut spec = beispiel_spec();
+        spec.import = Some(ImportOptionen {
+            trenner: Some(";".into()),
+            dezimal: Some(",".into()),
+            ueberspringe_zeilen: Some(14),
+            blatt: None,
+        });
+        spec.derived = vec![AbgeleiteteSpalte {
+            name: "inv_T".into(),
+            ausdruck: "1 / T2".into(),
+            einheit: Some("1/s^2".into()),
+        }];
+        spec.type_b = vec![TypBUnsicherheit {
+            spalte: "L".into(),
+            relativ: Some(0.01),
+            absolut: Some(0.001),
+            einheit: Some("m".into()),
+            grund: "Maßband-Toleranz Klasse II".into(),
+        }];
+        spec.vorlaeufer_fits = vec![VorlaeuferFit {
+            name: "kalib".into(),
+            rohdatei: "daten/kalib.csv".into(),
+            spalten: PlotSpalten {
+                x: "x".into(),
+                y: Some("y".into()),
+                dx: None,
+                dy: None,
+            },
+            modell: FitModell::Linear,
+            import: None,
+            x_einheit: Some("V".into()),
+            y_einheit: Some("V".into()),
+        }];
+        assert!(validiere_plot_spec(root, &spec).is_ok());
+
+        // Reject dunder injection in derived expression.
+        let mut boese = spec.clone();
+        boese.derived[0].ausdruck = "__import__('os')".into();
+        assert!(validiere_plot_spec(root, &boese).is_err());
+
+        // Reject Type-B without positive relativ/absolut.
+        let mut tb_leer = spec;
+        tb_leer.type_b[0].relativ = Some(0.0);
+        tb_leer.type_b[0].absolut = None;
+        assert!(validiere_plot_spec(root, &tb_leer).is_err());
     }
 }
