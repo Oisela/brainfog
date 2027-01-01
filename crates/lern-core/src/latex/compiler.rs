@@ -307,7 +307,7 @@ fn binary_name(name: &str) -> String {
     }
 }
 
-fn ist_ausfuehrbar(pfad: &Path) -> bool {
+pub(crate) fn ist_ausfuehrbar(pfad: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(pfad) else {
         return false;
     };
@@ -341,7 +341,7 @@ fn finde_tectonic(app_daten: Option<&Path>, path_env: Option<&OsStr>) -> Option<
     finde_im_path("tectonic", path_env)
 }
 
-fn finde_im_path(name: &str, path_env: Option<&OsStr>) -> Option<PathBuf> {
+pub(crate) fn finde_im_path(name: &str, path_env: Option<&OsStr>) -> Option<PathBuf> {
     let path_env = path_env?;
     let bin = binary_name(name);
     for dir in std::env::split_paths(path_env) {
@@ -868,18 +868,18 @@ fn fallback_fehler_text(roh_log: &str, exit_code: Option<i32>, erfolgreich: bool
     }
 }
 
-struct ProzessAusgabe {
-    erfolgreich: bool,
-    exit_code: Option<i32>,
-    zeitueberschreitung: bool,
-    abgebrochen: bool,
-    stdout: String,
-    stderr: String,
+pub(crate) struct ProzessAusgabe {
+    pub(crate) erfolgreich: bool,
+    pub(crate) exit_code: Option<i32>,
+    pub(crate) zeitueberschreitung: bool,
+    pub(crate) abgebrochen: bool,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
 }
 
 /// Runs `cmd` while draining stdout/stderr on dedicated reader threads so large compiler logs
 /// never deadlock OS pipe buffers, enforcing `timeout` and cooperative `abbruch`.
-fn prozess_ausfuehren(
+pub(crate) fn prozess_ausfuehren(
     mut cmd: Command,
     timeout: Duration,
     abbruch: Option<&AtomicBool>,
