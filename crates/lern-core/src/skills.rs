@@ -310,7 +310,7 @@ pub const MAX_SKILL_ZEICHEN: usize = 900;
 pub const MAX_DIDAKTIK_SKILL_ZEICHEN: usize = 1_800;
 /// Hard character cap for Layer 2 (`NutzerGedaechtnis`) in [`system_text_schichten`] so live
 /// prompts stay bounded even with many global and per-Cortex rules.
-pub const MAX_SCHICHT2_ZEICHEN: usize = 2500;
+pub const MAX_SCHICHT2_ZEICHEN: usize = 5000;
 
 /// What a tool does to the vault. Decides what needs a click.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2833,6 +2833,71 @@ mod tests {
         );
         assert!(schicht2.contains("## Persönliche Regeln (global)"));
         assert!(schicht2.contains("## Regeln für Cortex „19-Optik“"));
+    }
+
+    #[test]
+    fn schicht2_budget_loads_15_typical_g3_rules_and_caps_extreme_ones() {
+        use crate::assembler_abgleich::{Ablehnungsgrund, GedaechtnisId, KandidatStatus};
+
+        let typisch = NutzerGedaechtnis {
+            global: (0..15)
+                .map(|i| format!("Globale Stilregel {i:02}: {}", "a".repeat(200)))
+                .collect(),
+            cortex: None,
+            cortex_regeln: Vec::new(),
+        };
+        let (_, kandidaten, _) = system_text_schichten_mit_bericht(&waehle(FREI), "", &typisch);
+        let g3: Vec<_> = kandidaten
+            .iter()
+            .filter(|k| k.gedaechtnis == GedaechtnisId::G3)
+            .collect();
+        assert_eq!(g3.len(), 15);
+        let verworfen = g3
+            .iter()
+            .filter(|k| k.status == KandidatStatus::Verworfen)
+            .count();
+        assert_eq!(
+            verworfen, 0,
+            "15 typical G3 rules should load without budget drops"
+        );
+        assert!(g3.iter().all(|k| k.grund != Some(Ablehnungsgrund::Budget)));
+
+        let extrem = NutzerGedaechtnis {
+            global: (0..15)
+                .map(|i| format!("Sehr lange Stilregel {i:02}: {}", "b".repeat(480)))
+                .collect(),
+            cortex: None,
+            cortex_regeln: Vec::new(),
+        };
+        let (prompt, kandidaten_extrem, _) =
+            system_text_schichten_mit_bericht(&waehle(FREI), "", &extrem);
+        let g3_extrem: Vec<_> = kandidaten_extrem
+            .iter()
+            .filter(|k| k.gedaechtnis == GedaechtnisId::G3)
+            .collect();
+        assert_eq!(g3_extrem.len(), 15);
+        assert!(g3_extrem
+            .iter()
+            .any(|k| k.status == KandidatStatus::Geladen));
+        let budget_verworfen: Vec<_> = g3_extrem
+            .iter()
+            .filter(|k| k.status == KandidatStatus::Verworfen)
+            .collect();
+        assert!(
+            !budget_verworfen.is_empty(),
+            "extreme G3 rules must still be capped by MAX_SCHICHT2_ZEICHEN"
+        );
+        assert!(budget_verworfen
+            .iter()
+            .all(|k| k.grund == Some(Ablehnungsgrund::Budget)));
+        let start = prompt
+            .find(GEMERKT)
+            .expect("Layer 2 section must be present");
+        let rest = &prompt[start..];
+        let ende = rest[GEMERKT.len()..]
+            .find("\n\n# ")
+            .map_or(rest.len(), |i| GEMERKT.len() + i);
+        assert!(rest[..ende].chars().count() <= MAX_SCHICHT2_ZEICHEN);
     }
 
     /// VB-04: titles, tiles and file text stand below the head and name no subject.
