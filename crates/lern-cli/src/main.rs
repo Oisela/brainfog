@@ -1064,13 +1064,14 @@ fn pruefe(pfad: &Path) -> lern_core::Result<ExitCode> {
         // Shown below the path as typed, like the nodes above.
         let anzeige = |d: &Path| d.strip_prefix(&basis).ok().map(|r| pfad.join(r));
         type VaultPruefer = fn(&Vault) -> lern_core::Result<(Vec<PathBuf>, Vec<(PathBuf, Befund)>)>;
-        let pruefer: [(VaultPruefer, &str); 6] = [
+        let pruefer: [(VaultPruefer, &str); 7] = [
             (karten::pruefe, "Kartendatei(en)"),
             (tafeln::pruefe, "Datei(en) von Tafeln und Vorlagen"),
             (bretter::pruefe, "Brett(er)"),
             (lern_core::loesungsblatt::pruefe, "Lösungsblatt/-blätter"),
             (lern_core::plan::pruefe, "Plan/Pläne"),
             (lern_core::vorlesung::pruefe, "Vorlesung(en)"),
+            (lern_core::rss::pruefe, "Feed(s)"),
         ];
         for (f, name) in pruefer {
             let (dateien, befunde) = f(v)?;

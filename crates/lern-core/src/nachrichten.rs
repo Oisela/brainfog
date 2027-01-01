@@ -228,6 +228,11 @@ fn aus_von(info: &Inhalt) -> BTreeSet<String> {
         .collect()
 }
 
+/// Name and address of every source, for the offer of the feed reader (`rss`).
+pub(crate) fn quellen(vault: &Vault) -> Vec<Quelle> {
+    quellen_von(&inhalt(vault))
+}
+
 fn zwischenstand(vault: &Vault) -> Zwischenstand {
     lies_json(&pfad(vault, DATEI_STAND))
 }

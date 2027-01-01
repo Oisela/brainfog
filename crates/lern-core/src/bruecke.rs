@@ -71,6 +71,7 @@ pub const GESCHUETZT: &[&str] = &[
     "lernzeit.json",
     "neuigkeiten.json",
     "nachrichten.json",
+    "rss/",
     ".lern/",
     ".git/",
 ];
@@ -825,6 +826,7 @@ mod tests {
             "lernzeit.json",
             "neuigkeiten.json",
             "nachrichten.json",
+            "rss/01Y-f.md",
             "ideen.md",
             "features.json",
             "faecher/features.json",
