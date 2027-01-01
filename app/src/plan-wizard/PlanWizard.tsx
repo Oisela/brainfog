@@ -567,7 +567,9 @@ export function PlanWizard({
 
   async function hauptskriptumSetzen(fach: string, pfad: string | null) {
     if (!api.quellenRangSetzen) return;
-    const aktuell = quellenRaenge[fach] ?? { fach, hauptskriptum: null, hat_leseplan: false, quellen: [] };
+    const aktuell =
+      quellenRaenge[fach] ??
+      (api.quellenRang ? await api.quellenRang(fach) : { fach, hauptskriptum: null, hat_leseplan: false, quellen: [] });
     const neu = pfad
       ? aktuell.hat_leseplan
         ? [pfad, ...aktuell.quellen.filter((q) => kurzQuelle(q) !== kurzQuelle(pfad))]

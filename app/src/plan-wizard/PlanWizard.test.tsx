@@ -1367,4 +1367,26 @@ describe("PlanWizard Schritt 3 und 4 (PA2-02)", () => {
     expect(document.querySelector("[data-testid='dok-haupt-t4-skript']")).toBeNull();
     expect(document.querySelector("[data-testid='dok-haupt-setzen-t4-skript']")).not.toBeNull();
   });
+
+  it("preserves existing leseplan rangfolge when pinning hauptskriptum before initial quellenRang loaded (3469)", async () => {
+    const { api, log } = fake({
+      dateien: [
+        { vaultId: "V1", kennung: "skript.pdf", pfad: "T3/Skript.pdf", art: "skript", cortex: "T3", herkunft: null, da: true },
+        { vaultId: "V1", kennung: "folien.pdf", pfad: "T3/Folien.pdf", art: "folien", cortex: "T3", herkunft: null, da: true },
+      ],
+    });
+    let aufrufe = 0;
+    api.quellenRang = async (fach) => {
+      aufrufe += 1;
+      // Simulate initial background read failing so quellenRaenge[fach] stays undefined on click.
+      if (aufrufe === 1) throw new Error("voruebergehend");
+      return { fach, hauptskriptum: null, hat_leseplan: true, quellen: ["T3/Folien.pdf", "T3/Skript.pdf"] };
+    };
+    await oeffne(api);
+    await klick("Alles neu planen");
+
+    const setzenBtn = document.querySelector<HTMLButtonElement>("[data-testid='dok-haupt-setzen-skript.pdf']")!;
+    await act(async () => setzenBtn.click());
+    expect(log).toContain("hauptskriptum F-T3 T3/Skript.pdf [T3/Skript.pdf,T3/Folien.pdf]");
+  });
 });
