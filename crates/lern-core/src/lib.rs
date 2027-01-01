@@ -146,6 +146,7 @@ pub mod vault_stand;
 pub mod verbindungen;
 pub mod verwaist;
 pub mod vorlesung;
+pub mod vorwissen_check;
 pub mod watch;
 pub mod web_kachel;
 pub mod wobinich;

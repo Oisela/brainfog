@@ -1549,6 +1549,17 @@ pub(super) fn runden_kontext(
     runden_kontext_mit_skript(vault, k, frage, jetzt, None).text
 }
 
+/// Whether the free tutor may offer the optional 2-part prior-knowledge check (Karte 3523):
+/// only in free mode on a subject question, never in prepared lessons, exercises, card reviews,
+/// interruptions, smalltalk, or directly after a check evaluation/skip.
+pub(super) fn frei_vorwissen_check_erlaubt(k: &FreiKontext, frage: &str) -> bool {
+    k.frei
+        && !k.schnell
+        && k.zwischenfrage.is_none()
+        && !frage.trim().is_empty()
+        && !lern_core::vorwissen_check::ist_check_antwort(frage)
+}
+
 pub(super) fn runden_kontext_mit_skript(
     vault: &Vault,
     k: &FreiKontext,
@@ -1563,6 +1574,12 @@ pub(super) fn runden_kontext_mit_skript(
     }
     if k.ansicht == TUTOR && !k.schnell {
         rk.text.push_str(&bretter::arten::auftrag_hinweis(frage));
+    }
+    if frei_vorwissen_check_erlaubt(k, frage) {
+        rk.text.push_str(lern_core::vorwissen_check::PROMPT_HINWEIS);
+    } else if k.frei && lern_core::vorwissen_check::ist_check_antwort(frage) {
+        rk.text
+            .push_str(lern_core::vorwissen_check::AUSWERTUNG_HINWEIS);
     }
     rk
 }

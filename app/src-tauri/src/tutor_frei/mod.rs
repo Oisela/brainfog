@@ -1331,6 +1331,10 @@ pub(crate) async fn frage_runde_mit_bildern(
             }
         }
     };
+    if let Ok(e) = &mut ergebnis {
+        let erlaubt = kontext::frei_vorwissen_check_erlaubt(&kontext, &frage);
+        e.text = lern_core::vorwissen_check::bereinige(&e.text, erlaubt);
+    }
     // Said once in the hint line under the answer (AW1, T6p, KF2389).
     if let (Ok(e), Some(info)) = (&mut ergebnis, &ersatz) {
         let meldung = match info.grund {

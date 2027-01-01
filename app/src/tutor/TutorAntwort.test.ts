@@ -11,4 +11,12 @@ describe("trenneWerkzeuge", () => {
   it("leaves an answer without tools as it is", () => {
     expect(trenneWerkzeuge("Das *Werkzeug: `x`* steht im Satz.")).toEqual({ text: "Das *Werkzeug: `x`* steht im Satz.", werkzeuge: [] });
   });
+
+  it("hides complete and streaming vorwissen-check blocks from chat prose (Karte 3523)", () => {
+    const fertig = 'Kurzer Einstieg.\n\n```vorwissen-check\n{"thema":"Optik","grundlagen":[]}\n```';
+    expect(trenneWerkzeuge(fertig)).toEqual({ text: "Kurzer Einstieg.", werkzeuge: [] });
+
+    const laufend = 'Kurzer Einstieg.\n\n```vorwissen-check\n{"thema":"Optik"';
+    expect(trenneWerkzeuge(laufend)).toEqual({ text: "Kurzer Einstieg.", werkzeuge: [] });
+  });
 });
