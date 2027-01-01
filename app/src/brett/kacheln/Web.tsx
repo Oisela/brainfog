@@ -10,6 +10,7 @@ import { WEB_ABWURF, WEB_STELLE, type WebAbwurf } from "../flaeche";
 import { KACHEL_ZEIGEN } from "../geometrie";
 import { BrettKontext, Text } from "../karten";
 import { klassifiziereWebEingabe } from "../webSuche";
+import { kannLive, useLive, WebLive, type LiveGriff, type LiveSchritt, type LiveStand } from "./WebLive";
 import type { BrettElement } from "../../../../typen/BrettElement";
 import type { WebInhalt } from "../../../../typen/WebInhalt";
 import "./web.css";
@@ -66,6 +67,15 @@ function domainFallback(url: string): string {
   }
 }
 
+/** The webview writes `https://example.org/` for a typed `https://example.org`. */
+function gleicheUrl(a: string, b: string): boolean {
+  try {
+    return new URL(a).href === new URL(b).href;
+  } catch {
+    return a === b;
+  }
+}
+
 type WebEl = Extract<BrettElement, { art: "web" }>;
 type Auswahl = { auszug: string; stelle: number };
 
@@ -111,6 +121,11 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const aktiv = useRef(true);
   const kachel = useRef<HTMLElement>(null);
   const leser = useRef<HTMLDivElement>(null);
+  // The real page instead of the reader (#3123): a state of the view, never saved.
+  const [live, setLive] = useLive();
+  const [liveStand, setLiveStand] = useState<LiveStand | null>(null);
+  const [abgelegt, setAbgelegt] = useState("");
+  const griff = useRef<LiveGriff>(null);
 
   useEffect(() => {
     const aktuell = holeVerlauf(el.id, el.url);
@@ -131,6 +146,8 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   }, []);
 
   useEffect(() => {
+    // Meanwhile the real page is on show; the reader loads once it is back.
+    if (live) return;
     let aktiv = true;
     setInhalt(null);
     setFehler(null);
@@ -145,12 +162,13 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
     return () => {
       aktiv = false;
     };
-  }, [aktiveUrl, versuch]);
+  }, [aktiveUrl, versuch, live]);
 
   // Back from a cut-out (WebAusschnittKarte): navigate to its source page if needed, then light up the block.
   useEffect(() => {
     const anwenden = (d: WebSprung) => {
       webSprung.delete(el.id);
+      setLive(false);
       if (d.url) {
         const neu = merkeUrl(el.id, el.url, d.url);
         if (neu) {
@@ -185,13 +203,44 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
     return () => clearTimeout(aus);
   }, [leuchtetStelle, inhalt]);
 
-  const domain = inhalt?.domain || domainFallback(aktiveUrl);
-  const titel = inhalt?.titel || (aktiveUrl === el.url ? el.titel : undefined) || domain;
-  const pdf = inhalt?.pdf_hinweis;
+  const seite = live ? null : inhalt;
+  const marke = !live ? auswahl : liveStand?.auswahl && liveStand.auswahl !== abgelegt ? { auszug: liveStand.auswahl, stelle: 0 } : null;
+  const domain = seite?.domain || domainFallback(aktiveUrl);
+  const titel = (live ? liveStand?.titel : seite?.titel) || (aktiveUrl === el.url ? el.titel : undefined) || domain;
+  const pdf = seite?.pdf_hinweis;
   const halt = (e: { stopPropagation: () => void }) => e.stopPropagation();
   const aktualisiereVerlauf = (neu: WebVerlauf) => {
     webVerlauf.set(el.id, neu);
     setStand(neu);
+  };
+  const schalteLive = (an: boolean) => {
+    setMeldung(null);
+    setAuswahl(null);
+    setLiveStand(null);
+    setLive(an);
+  };
+  const liveFehler = (e: unknown) => setMeldung(String(e));
+  const liveSchritt = (art: LiveSchritt) => {
+    setMeldung(null);
+    void griff.current?.schritt(art).catch(liveFehler);
+  };
+  const liveLaden = (url: string) => {
+    setMeldung(null);
+    void griff.current?.laden(url).catch(liveFehler);
+  };
+  const uebernimmStand = (s: LiveStand) => {
+    setLiveStand(s);
+    if (!s.auswahl) setAbgelegt("");
+    // The page moves on by itself: address bar, cut-outs and the reader afterwards follow it.
+    if (s.url && !gleicheUrl(s.url, aktiveUrl)) {
+      const neu = merkeUrl(el.id, el.url, s.url);
+      if (neu) setStand(neu);
+      setMeldung(null);
+    }
+    if (s.hinweis === "blockiert")
+      setMeldung(uebersetze(sprache, "Die Seite wollte zu einer privaten oder lokalen Adresse, das wurde blockiert.", "The page tried to open a private or local address; this was blocked."));
+    else if (s.hinweis === "download")
+      setMeldung(uebersetze(sprache, "Downloads gehen nur im Browser, über „Original öffnen“.", 'Downloads only work in the browser, via "Open original".'));
   };
   const neuLaden = () => {
     webCache.delete(aktiveUrl);
@@ -209,7 +258,10 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const absenden = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const art = klassifiziereWebEingabe(eingabe);
-    if (art.art === "url") navigiere(art.url);
+    if (art.art === "url") {
+      if (live) liveLaden(art.url);
+      else navigiere(art.url);
+    } else if (art.art === "suche" && live) liveLaden(suchUrl(art.begriff, maschine));
     else if (art.art === "suche") {
       // Reader mode cannot render JS-only search results or clickable links yet, so keep search in the browser.
       setMeldung(null);
@@ -227,6 +279,8 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
     const detail: WebAbwurf = { von: el.id, url: aktiveUrl, titel, ...d };
     kachel.current?.dispatchEvent(new CustomEvent(WEB_ABWURF, { bubbles: true, detail }));
     setAuswahl(null);
+    // The mark stays in the foreign page; the button comes back with the next one.
+    if (live) setAbgelegt(liveStand?.auswahl ?? "");
   };
   const merkeAuswahl = () => {
     const s = window.getSelection();
@@ -274,14 +328,28 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           </h3>
           <div className="brett-web-unterzeile">
             <span className="brett-web-domain">{domain}</span>
-            {inhalt?.autor && <span>{inhalt.autor}</span>}
-            {inhalt?.datum && <span>{inhalt.datum}</span>}
+            {seite?.autor && <span>{seite.autor}</span>}
+            {seite?.datum && <span>{seite.datum}</span>}
           </div>
         </div>
         <div className="brett-web-aktionen" onPointerDown={halt}>
-          {auswahl && (
-            <button type="button" className="brett-web-knopf brett-web-ziehen" title={auswahl.auszug} onClick={() => ziehe(auswahl)}>
+          {marke && (
+            <button type="button" className="brett-web-knopf brett-web-ziehen" title={marke.auszug} onClick={() => ziehe(marke)}>
               {aufsWhiteboardLabel}
+            </button>
+          )}
+          {kannLive() && (
+            <button
+              type="button"
+              className="brett-web-knopf"
+              title={
+                live
+                  ? uebersetze(sprache, "Zurück zum ruhigen Lesetext, mit Bildern und Formeln zum Ablegen", "Back to the calm reader text, with images and formulas to place")
+                  : uebersetze(sprache, "Die Webseite selbst in der Kachel zeigen, mit Links und Skripten", "Show the web page itself in the tile, with links and scripts")
+              }
+              onClick={() => schalteLive(!live)}
+            >
+              {live ? uebersetze(sprache, "Leseansicht", "Reader view") : uebersetze(sprache, "Echte Seite", "Real page")}
             </button>
           )}
           <button
@@ -308,8 +376,9 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           className="brett-web-knopf"
           aria-label={zurueckLabel}
           title={zurueckLabel}
-          disabled={verlaufIdx === 0}
+          disabled={!live && verlaufIdx === 0}
           onClick={() => {
+            if (live) return liveSchritt("zurueck");
             setMeldung(null);
             setAuswahl(null);
             setLeuchtet(null);
@@ -324,8 +393,9 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           className="brett-web-knopf"
           aria-label={vorwaertsLabel}
           title={vorwaertsLabel}
-          disabled={verlaufIdx >= verlauf.length - 1}
+          disabled={!live && verlaufIdx >= verlauf.length - 1}
           onClick={() => {
+            if (live) return liveSchritt("vor");
             setMeldung(null);
             setAuswahl(null);
             setLeuchtet(null);
@@ -340,7 +410,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           className="brett-web-knopf"
           aria-label={uebersetze(sprache, "Neu laden", "Reload")}
           title={uebersetze(sprache, "Seite in der Kachel neu laden", "Reload page in tile")}
-          onClick={neuLaden}
+          onClick={() => (live ? liveSchritt("neu") : neuLaden())}
         >
           ↻
         </button>
@@ -349,7 +419,11 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           className="brett-web-adresse"
           aria-label={uebersetze(sprache, "Adresse oder Suchbegriff", "URL or search query")}
           placeholder={uebersetze(sprache, "URL oder Suchbegriff …", "URL or search query …")}
-          title={uebersetze(sprache, "URL hier laden, Suchbegriff im Browser öffnen", "Load URL here, open search query in browser")}
+          title={
+            live
+              ? uebersetze(sprache, "URL oder Suchbegriff hier in der Kachel öffnen", "Open URL or search query here in the tile")
+              : uebersetze(sprache, "URL hier laden, Suchbegriff im Browser öffnen", "Load URL here, open search query in browser")
+          }
           value={eingabe}
           onChange={(e) => {
             setEingabe(e.currentTarget.value);
@@ -361,11 +435,15 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           type="submit"
           className="brett-web-knopf"
           aria-label={uebersetze(sprache, "Öffnen oder suchen", "Open or search")}
-          title={uebersetze(
-            sprache,
-            "URL in der Kachel öffnen oder Suchbegriff im Browser suchen",
-            "Open URL in tile or search query in browser",
-          )}
+          title={
+            live
+              ? uebersetze(sprache, "URL oder Suchbegriff hier in der Kachel öffnen", "Open URL or search query here in the tile")
+              : uebersetze(
+                  sprache,
+                  "URL in der Kachel öffnen oder Suchbegriff im Browser suchen",
+                  "Open URL in tile or search query in browser",
+                )
+          }
         >
           {uebersetze(sprache, "Los", "Go")}
         </button>
@@ -395,75 +473,21 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           {meldung}
         </p>
       )}
-      <div ref={leser} className="brett-web-inhalt" onWheel={halt} onMouseUp={merkeAuswahl} onKeyUp={merkeAuswahl}>
-        {fehler ? (
-          <div role="alert" className="brett-web-status">
-            <p>{fehler}</p>
-            <button
-              type="button"
-              className="brett-web-knopf"
-              title={uebersetze(sprache, "Webseite erneut laden", "Reload webpage")}
-              onClick={neuLaden}
-            >
-              {erneutLabel}
-            </button>
-          </div>
-        ) : !inhalt ? (
-          <p className="brett-web-status">{uebersetze(sprache, "Lädt Leseansicht …", "Loading reader view …")}</p>
-        ) : inhalt.absaetze.length > 0 ? (
-          inhalt.absaetze.map((a, i) => {
-            const klasse = leuchtetStelle === i ? "brett-web-leuchtet" : undefined;
-            if (a.art === "bild") {
-              const bild = a.bild;
-              // shortcut: the app's CSP keeps out pictures from the web, so the reader names them; show them once fetched like `web_bild_ablegen` if he misses them.
-              return (
-                <figure key={i} data-stelle={i} className={["brett-web-bild", klasse].filter(Boolean).join(" ")}>
-                  <figcaption>
-                    {uebersetze(sprache, "Bild", "Image")}
-                    {a.text ? `: ${a.text}` : ""}
-                  </figcaption>
-                  {bild && (
-                    <button
-                      type="button"
-                      className="brett-web-knopf brett-web-ziehen"
-                      title={uebersetze(sprache, "Dieses Bild als eigene Kachel aufs Whiteboard legen", "Place this image as a tile on the whiteboard")}
-                      disabled={ziehtBild}
-                      onClick={() => zieheBild(bild, a.text, i)}
-                    >
-                      {aufsWhiteboardLabel}
-                    </button>
-                  )}
-                </figure>
-              );
-            }
-            return a.art === "ueberschrift" ? (
-              <h4 key={i} data-stelle={i} className={klasse}>
-                <Text text={a.text} />
-              </h4>
-            ) : (
-              <p key={i} data-stelle={i} className={klasse}>
-                <Text text={a.text} />
-              </p>
-            );
-          })
-        ) : pdf ? (
-          <p className="brett-web-status">
-            {uebersetze(
-              sprache,
-              "Direkter PDF-Link erkannt. Öffne das Dokument über „PDF öffnen“.",
-              'Direct PDF link detected. Open the document via "Open PDF".',
-            )}
-          </p>
-        ) : (
-          <div className="brett-web-status">
-            <p>
-              {uebersetze(
-                sprache,
-                "Diese Seite liefert keinen Lesetext (z. B. Seiten, die nur per JavaScript laden).",
-                "This page provides no reader text (e.g. pages that only load via JavaScript).",
-              )}
-            </p>
-            <div className="brett-web-status-aktionen">
+      {live ? (
+        <WebLive
+          url={aktiveUrl}
+          griff={griff}
+          onStand={uebernimmStand}
+          onEnde={(grund) => {
+            schalteLive(false);
+            if (grund) setMeldung(grund);
+          }}
+        />
+      ) : (
+        <div ref={leser} className="brett-web-inhalt" onWheel={halt} onMouseUp={merkeAuswahl} onKeyUp={merkeAuswahl}>
+          {fehler ? (
+            <div role="alert" className="brett-web-status">
+              <p>{fehler}</p>
               <button
                 type="button"
                 className="brett-web-knopf"
@@ -473,9 +497,75 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
                 {erneutLabel}
               </button>
             </div>
-          </div>
-        )}
-      </div>
+          ) : !inhalt ? (
+            <p className="brett-web-status">{uebersetze(sprache, "Lädt Leseansicht …", "Loading reader view …")}</p>
+          ) : inhalt.absaetze.length > 0 ? (
+            inhalt.absaetze.map((a, i) => {
+              const klasse = leuchtetStelle === i ? "brett-web-leuchtet" : undefined;
+              if (a.art === "bild") {
+                const bild = a.bild;
+                // shortcut: the app's CSP keeps out pictures from the web, so the reader names them; show them once fetched like `web_bild_ablegen` if he misses them.
+                return (
+                  <figure key={i} data-stelle={i} className={["brett-web-bild", klasse].filter(Boolean).join(" ")}>
+                    <figcaption>
+                      {uebersetze(sprache, "Bild", "Image")}
+                      {a.text ? `: ${a.text}` : ""}
+                    </figcaption>
+                    {bild && (
+                      <button
+                        type="button"
+                        className="brett-web-knopf brett-web-ziehen"
+                        title={uebersetze(sprache, "Dieses Bild als eigene Kachel aufs Whiteboard legen", "Place this image as a tile on the whiteboard")}
+                        disabled={ziehtBild}
+                        onClick={() => zieheBild(bild, a.text, i)}
+                      >
+                        {aufsWhiteboardLabel}
+                      </button>
+                    )}
+                  </figure>
+                );
+              }
+              return a.art === "ueberschrift" ? (
+                <h4 key={i} data-stelle={i} className={klasse}>
+                  <Text text={a.text} />
+                </h4>
+              ) : (
+                <p key={i} data-stelle={i} className={klasse}>
+                  <Text text={a.text} />
+                </p>
+              );
+            })
+          ) : pdf ? (
+            <p className="brett-web-status">
+              {uebersetze(
+                sprache,
+                "Direkter PDF-Link erkannt. Öffne das Dokument über „PDF öffnen“.",
+                'Direct PDF link detected. Open the document via "Open PDF".',
+              )}
+            </p>
+          ) : (
+            <div className="brett-web-status">
+              <p>
+                {uebersetze(
+                  sprache,
+                  "Diese Seite liefert keinen Lesetext (z. B. Seiten, die nur per JavaScript laden).",
+                  "This page provides no reader text (e.g. pages that only load via JavaScript).",
+                )}
+              </p>
+              <div className="brett-web-status-aktionen">
+                <button
+                  type="button"
+                  className="brett-web-knopf"
+                  title={uebersetze(sprache, "Webseite erneut laden", "Reload webpage")}
+                  onClick={neuLaden}
+                >
+                  {erneutLabel}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </article>
   );
 }
