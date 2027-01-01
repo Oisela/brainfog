@@ -19,6 +19,8 @@ use super::Zweck;
 
 pub(super) const MAX_ANSICHT: usize = 30;
 pub(super) const MAX_STIFT_ORT: usize = 300;
+/// More than a place: a question about a video brings its address and the notes around it (#1873).
+const MAX_BEZUG: usize = 1200;
 pub(super) const MAX_KARTE_TEXT: usize = 1500;
 pub(super) const MAX_KARTE_LISTE: usize = 12;
 /// The newest elements of the open board that go along with each question.
@@ -1215,7 +1217,7 @@ pub(super) fn kontext_text_mit(
         let b: String = b
             .chars()
             .filter(|c| !c.is_control())
-            .take(MAX_STIFT_ORT)
+            .take(MAX_BEZUG)
             .collect();
         t.push_str(&format!(
             "Bezug seiner Frage (zeile ab 0 gezählt): {}\n",

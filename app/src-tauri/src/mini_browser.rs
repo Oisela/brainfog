@@ -12,7 +12,9 @@ use lern_core::web_kachel::{
     fremder_text, navigation_erlaubt, pruefe_und_loese_url, MAX_AUSWAHL_ZEICHEN,
 };
 use serde::{Deserialize, Serialize};
-use tauri::webview::{DownloadEvent, NewWindowResponse, PermissionResponse, WebviewBuilder};
+use tauri::webview::{
+    DownloadEvent, NewWindowResponse, PermissionResponse, PlatformWebview, WebviewBuilder,
+};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, State, Url, Webview, WebviewUrl};
 
 const PREFIX: &str = "mini-browser-";
@@ -22,8 +24,13 @@ const PREFIX: &str = "mini-browser-";
 const START: &str = "about:blank";
 /// Title and selection as JSON; more is a page playing tricks.
 const MAX_ANTWORT_BYTES: usize = 64 * 1024;
-const LESE_JS: &str = "(() => { try { return [String(document.title).slice(0, 300), \
-    String(getSelection() || '').slice(0, 8000)]; } catch (_) { return null; } })()";
+/// The third is where its video stands (#1873), none before it has one and while an ad runs in it.
+const LESE_JS: &str = "(() => { try { const v = document.querySelector('video'); \
+    return [String(document.title).slice(0, 300), String(getSelection() || '').slice(0, 8000), \
+    v && v.readyState > 0 && !v.closest('.ad-showing') ? v.currentTime : null]; \
+    } catch (_) { return null; } })()";
+/// YouTube's player in privacy-enhanced mode.
+const SPIELER_HOST: &str = "www.youtube-nocookie.com";
 /// The opener plugin puts a script into every webview that swallows `target=_blank` links and asks
 /// for a command this page may not call; as ordinary links they simply open in the tile.
 const LINK_JS: &str = "addEventListener('click', (e) => { \
@@ -65,11 +72,13 @@ pub enum Schritt {
 }
 
 /// What the tile shows of the page. Title and selection come from the foreign page: plain text only.
-#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Stand {
     url: Option<String>,
     titel: String,
     auswahl: String,
+    /// Where the video of the page stands, in seconds.
+    sekunde: Option<f64>,
     hinweis: Option<Hinweis>,
 }
 
@@ -120,6 +129,66 @@ fn navigation(app: &AppHandle, url: &Url, rahmen: bool) -> bool {
     ok
 }
 
+/// The player refuses to play (error 153) unless a `Referer` names who embeds it. An iframe in the
+/// app cannot send one from `tauri://`, so the player is the page here and the app names itself by
+/// its identifier, as YouTube asks of apps.
+fn referer(kennung: &str, url: &Url) -> Option<String> {
+    (url.scheme() == "https" && url.host_str() == Some(SPIELER_HOST))
+        .then(|| format!("https://{kennung}/"))
+}
+
+fn lade(webview: &Webview, url: Url) -> Result<(), String> {
+    match referer(&webview.config().identifier, &url) {
+        Some(referer) if cfg!(any(target_os = "linux", windows)) => webview
+            .with_webview(move |platform| lade_mit_referer(&platform, url.as_str(), &referer)),
+        _ => webview.navigate(url),
+    }
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn lade_mit_referer(platform: &PlatformWebview, url: &str, referer: &str) {
+    use webkit2gtk::{URIRequestExt, WebViewExt};
+    let anfrage = webkit2gtk::URIRequest::new(url);
+    if let Some(kopf) = anfrage.http_headers() {
+        kopf.append("Referer", referer);
+    }
+    platform.inner().load_request(&anfrage);
+}
+
+#[cfg(windows)]
+fn lade_mit_referer(platform: &PlatformWebview, url: &str, referer: &str) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Environment2, ICoreWebView2_2,
+    };
+    use windows_core::{Interface, HSTRING};
+    // SAFETY: plain COM calls on live objects, on the main thread they belong to.
+    let geladen = unsafe {
+        (|| {
+            let anfrage = platform
+                .environment()
+                .cast::<ICoreWebView2Environment2>()?
+                .CreateWebResourceRequest(
+                    &HSTRING::from(url),
+                    &HSTRING::from("GET"),
+                    None,
+                    &HSTRING::from(format!("Referer: {referer}\r\n")),
+                )?;
+            platform
+                .controller()
+                .CoreWebView2()?
+                .cast::<ICoreWebView2_2>()?
+                .NavigateWithWebResourceRequest(&anfrage)
+        })()
+    };
+    if let Err(e) = geladen {
+        eprintln!("mini_browser: {e}");
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn lade_mit_referer(_: &PlatformWebview, _: &str, _: &str) {}
+
 fn bauen(app: &AppHandle, label: &str, url: Url, lage: Lage) -> Result<(), String> {
     let (fuer_nav, fuer_neu, fuer_laden) = (app.clone(), app.clone(), app.clone());
     let eigenes = label.to_string();
@@ -162,7 +231,7 @@ fn bauen(app: &AppHandle, label: &str, url: Url, lage: Lage) -> Result<(), Strin
     // The tile shows it once it lies still and nothing covers it.
     webview.hide().map_err(|e| e.to_string())?;
     setze_lage(&webview, lage)?;
-    webview.navigate(url).map_err(|e| e.to_string())
+    lade(&webview, url)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -297,8 +366,21 @@ pub async fn mini_browser_lage(
 #[tauri::command]
 pub async fn mini_browser_laden(app: AppHandle, label: String, url: String) -> Result<(), String> {
     let url = adresse(&app, url).await?;
+    lade(&finde(&app, &label)?, url)
+}
+
+/// Moves the video of the page to this second and plays on from there (#1873).
+#[tauri::command]
+pub async fn mini_browser_springe(
+    app: AppHandle,
+    label: String,
+    sekunde: u32,
+) -> Result<(), String> {
     finde(&app, &label)?
-        .navigate(url)
+        .eval(format!(
+            "(() => {{ const v = document.querySelector('video'); if (!v) return; \
+             v.currentTime = {sekunde}; v.play().catch(() => {{}}); }})()"
+        ))
         .map_err(|e| e.to_string())
 }
 
@@ -317,15 +399,17 @@ pub async fn mini_browser_schritt(
     .map_err(|e| e.to_string())
 }
 
-/// Title and selection from the answer of [`LESE_JS`].
-fn lies_antwort(json: &str) -> (String, String) {
+/// Title, selection and time of the video from the answer of [`LESE_JS`].
+fn lies_antwort(json: &str) -> (String, String, Option<f64>) {
     if json.len() > MAX_ANTWORT_BYTES {
         return Default::default();
     }
-    let (titel, auswahl) = serde_json::from_str::<(String, String)>(json).unwrap_or_default();
+    let (titel, auswahl, sekunde) =
+        serde_json::from_str::<(String, String, Option<f64>)>(json).unwrap_or_default();
     (
         fremder_text(&titel, 200),
         fremder_text(&auswahl, MAX_AUSWAHL_ZEICHEN),
+        sekunde.filter(|s| *s >= 0.0),
     )
 }
 
@@ -348,7 +432,7 @@ pub async fn mini_browser_stand(
         .ok()
         .flatten()
         .unwrap_or_default();
-    let (titel, auswahl) = lies_antwort(&json);
+    let (titel, auswahl, sekunde) = lies_antwort(&json);
     let hinweis = state
         .hinweis
         .lock()
@@ -363,6 +447,7 @@ pub async fn mini_browser_stand(
         url,
         titel,
         auswahl,
+        sekunde,
         hinweis,
     })
 }
@@ -398,15 +483,42 @@ mod tests {
     }
 
     #[test]
+    fn only_the_player_learns_which_app_embeds_it() {
+        let fuer = |url: &str| referer("org.example.app", &url.parse().unwrap());
+        assert_eq!(
+            fuer("https://www.youtube-nocookie.com/embed/aB3_-xyz012?start=83").as_deref(),
+            Some("https://org.example.app/")
+        );
+        for url in [
+            "http://www.youtube-nocookie.com/embed/aB3_-xyz012",
+            "https://www.youtube-nocookie.com.example.org/embed/aB3_-xyz012",
+            "https://www.youtube.com/watch?v=aB3_-xyz012",
+            "https://example.org/",
+        ] {
+            assert_eq!(fuer(url), None, "{url}");
+        }
+    }
+
+    #[test]
     fn answer_of_the_page_is_untrusted_text() {
         assert_eq!(
-            lies_antwort(r#"["Titel\n2","  <b>a</b>\u0000 b "]"#),
-            ("Titel 2".into(), "<b>a</b> b".into())
+            lies_antwort(r#"["Titel\n2","  <b>a</b>\u0000 b ",83.5]"#),
+            ("Titel 2".into(), "<b>a</b> b".into(), Some(83.5))
         );
-        for kaputt in ["", "null", "{}", "[1,2]", r#"["nur titel"]"#] {
+        for ohne_zeit in [r#"["t","a",null]"#, r#"["t","a",-1]"#] {
+            assert_eq!(lies_antwort(ohne_zeit), ("t".into(), "a".into(), None));
+        }
+        for kaputt in [
+            "",
+            "null",
+            "{}",
+            "[1,2]",
+            r#"["nur titel"]"#,
+            r#"["t","a","83"]"#,
+        ] {
             assert_eq!(lies_antwort(kaputt), Default::default(), "{kaputt}");
         }
-        let riesig = format!(r#"["t","{}"]"#, "x".repeat(MAX_ANTWORT_BYTES));
+        let riesig = format!(r#"["t","{}",null]"#, "x".repeat(MAX_ANTWORT_BYTES));
         assert_eq!(lies_antwort(&riesig), Default::default());
     }
 
