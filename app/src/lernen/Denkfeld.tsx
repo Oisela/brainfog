@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 
 import { istImeKomposition } from "../layout/tastatur";
 import { Markdown } from "../markdown/Markdown";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 
 /** Strg+Enter sends once; a held key repeats and would send the same attempt again. */
 export function istAbschicken(e: {
@@ -57,6 +58,8 @@ export function Denkfeld({
   gesendet = false,
   bewahrt = false,
 }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [sicherheitAn, setSicherheitAn] = useState(false);
   const eigenesFeld = useRef<HTMLTextAreaElement>(null);
   const feld = feldRef ?? eigenesFeld;
@@ -83,7 +86,7 @@ export function Denkfeld({
     }
   }
 
-  const taste = enterSendet ? "Enter" : "Strg+Enter";
+  const taste = enterSendet ? "Enter" : tr("Strg+Enter", "Ctrl+Enter");
 
   return (
     <div className="denkfeld">
@@ -116,13 +119,13 @@ export function Denkfeld({
         <FeldDiktat feld={feld} wert={wert} onWert={onWert} deaktiviert={deaktiviert} />
       </div>
       {wert.includes("$") && (
-        <div className="denkfeld-vorschau" aria-label="Vorschau">
+        <div className="denkfeld-vorschau" aria-label={tr("Vorschau", "Preview")}>
           <Markdown text={wert} />
         </div>
       )}
       {onSicherheit && (
         <label className="denkfeld-sicherheit gedaempft">
-          Sicherheit
+          {tr("Sicherheit", "Confidence")}
           <input
             type="range"
             min={0}
@@ -135,7 +138,7 @@ export function Denkfeld({
               onSicherheit(Number(e.target.value));
             }}
           />
-          <span className="denkfeld-sicherheit-wert">{sicherheit == null ? "optional" : `${sicherheit} %`}</span>
+          <span className="denkfeld-sicherheit-wert">{sicherheit == null ? tr("optional", "optional") : `${sicherheit} %`}</span>
         </label>
       )}
       {knopf && (

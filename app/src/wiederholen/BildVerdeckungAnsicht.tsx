@@ -3,6 +3,7 @@ import type { BildVerdeckung } from "../../../typen/BildVerdeckung";
 import { useBildUrl } from "../bild/Abbildung";
 import { dateiname } from "../bild/bild";
 import { bildKlasse } from "../bild/BildDialog";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { Markdown } from "../markdown/Markdown";
 import { abfrageMasken } from "./bildVerdeckung";
 
@@ -17,6 +18,8 @@ interface Props {
  * context via "Nur Ziel verdecken"); on reveal all masks lift and solutions appear below.
  */
 export function BildVerdeckungAnsicht({ verdeckung, aufgedeckt }: Props) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const lage = useBildUrl(verdeckung.bild_pfad);
   const [aktivId, setAktivId] = useState<string>(() => verdeckung.felder[0]?.id ?? "");
   const [nurAktives, setNurAktives] = useState(false);
@@ -43,7 +46,7 @@ export function BildVerdeckungAnsicht({ verdeckung, aufgedeckt }: Props) {
             aria-pressed={nurAktives}
             onClick={() => setNurAktives((n) => !n)}
           >
-            Nur Ziel verdecken
+            {t("Nur Ziel verdecken", "Hide target only")}
           </button>
         </div>
       )}
@@ -53,7 +56,7 @@ export function BildVerdeckungAnsicht({ verdeckung, aufgedeckt }: Props) {
           <img
             className={`bild-verdeckung-bild ${bildKlasse(verdeckung.bild_pfad)}`}
             src={lage.url}
-            alt={`Verdecktes Bild: ${name}`}
+            alt={t(`Verdecktes Bild: ${name}`, `Occluded image: ${name}`)}
             draggable={false}
           />
           {verdeckung.felder.map((f, i) => {
@@ -61,10 +64,10 @@ export function BildVerdeckungAnsicht({ verdeckung, aufgedeckt }: Props) {
             const istZiel = f.id === aktuellesZiel;
             const label =
               zustand === "ziel"
-                ? `Gesuchtes verdecktes Feld ${i + 1}`
+                ? t(`Gesuchtes verdecktes Feld ${i + 1}`, `Target hidden field ${i + 1}`)
                 : zustand === "verdeckt"
-                  ? `Verdecktes Feld ${i + 1}`
-                  : `Aufgedecktes Feld ${i + 1}: ${f.loesung}`;
+                  ? t(`Verdecktes Feld ${i + 1}`, `Hidden field ${i + 1}`)
+                  : t(`Aufgedecktes Feld ${i + 1}: ${f.loesung}`, `Revealed field ${i + 1}: ${f.loesung}`);
             return (
               <button
                 key={f.id}
@@ -98,16 +101,16 @@ export function BildVerdeckungAnsicht({ verdeckung, aufgedeckt }: Props) {
           })}
         </div>
       ) : lage.art === "laedt" ? (
-        <div className="abbildung-platz gedaempft">Bild lädt …</div>
+        <div className="abbildung-platz gedaempft">{t("Bild lädt …", "Loading image …")}</div>
       ) : (
         <div className="abbildung-platz abbildung-fehlt gedaempft" data-testid="bild-verdeckung-fehlt">
-          Bild fehlt: <code>{name}</code>
+          {t("Bild fehlt:", "Missing image:")} <code>{name}</code>
         </div>
       )}
 
       {!aufgedeckt && zielFeld?.hinweis && (
         <p className="gedaempft klein" data-testid="verdeck-hinweis">
-          Hinweis: {zielFeld.hinweis}
+          {t("Hinweis:", "Hint:")} {zielFeld.hinweis}
         </p>
       )}
 

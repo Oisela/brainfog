@@ -63,6 +63,7 @@ import {
   zahlText,
   ZEIT_UM_TEXT,
 } from "./pruefungen-darstellung";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import "./probepruefung.css";
 
 type Phase = "start" | "rechnen" | "nach" | "rahmen";
@@ -120,16 +121,18 @@ function UnterpunktName({ titel }: { titel: string }) {
  * hints or the solution. Without a linked lesson the exam sheet is named instead.
  */
 function AufgabeText({ teil, blatt }: { teil: Teilaufgabe; blatt: string | null }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const texte = teil.altaufgaben ?? [];
   if (texte.length === 0) {
     const wo = teil.link ?? blatt;
-    return wo ? <p className="gedaempft klein">Aufgabenblatt: {wo}</p> : null;
+    return wo ? <p className="gedaempft klein">{tr("Aufgabenblatt:", "Problem sheet:")} {wo}</p> : null;
   }
   return (
     <div className="probe-unterpunkte">
       {texte.map((a) => (
         <details key={a.lektion} className="probe-text">
-          <summary>{texte.length > 1 ? <UnterpunktName titel={a.titel} /> : "Aufgabentext"}</summary>
+          <summary>{texte.length > 1 ? <UnterpunktName titel={a.titel} /> : tr("Aufgabentext", "Problem text")}</summary>
           <div className="probe-text-inhalt">
             {a.bilder?.map((b, i) => (
               <Abbildung key={i} pfad={b.pfad} text={b.text} />
@@ -149,13 +152,15 @@ function Aufgabenliste({
   pruefung: PruefungKurz | null;
   teile: Teilaufgabe[] | null;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   if (!pruefung) return null;
   const blatt = pruefung.link ?? null;
   if (!teile || teile.length === 0) {
-    return blatt ? <p className="gedaempft">Aufgabenblatt: {blatt}</p> : null;
+    return blatt ? <p className="gedaempft">{tr("Aufgabenblatt:", "Problem sheet:")} {blatt}</p> : null;
   }
   return (
-    <ol className="liste-schlicht probe-aufgaben" aria-label="Teilaufgaben">
+    <ol className="liste-schlicht probe-aufgaben" aria-label={tr("Teilaufgaben", "Sub-problems")}>
       {teile.map((t) => (
         <li key={t.nr} className="probe-teil">
           <span className="probe-teil-kopf">
@@ -184,9 +189,11 @@ function TeileNebenPdf({
   rahmenNr?: string | null;
   onRahmenNr?: (nr: string) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   if (!teile || teile.length === 0) return null;
   return (
-    <ol className="liste-schlicht probe-pdf-teile" aria-label="Teilaufgaben">
+    <ol className="liste-schlicht probe-pdf-teile" aria-label={tr("Teilaufgaben", "Sub-problems")}>
       {teile.map((t) => {
         const seite = seiten.get(t.nr)?.seite;
         return (
@@ -195,12 +202,12 @@ function TeileNebenPdf({
             <span className="probe-punkte">{punkteText(t.punkte)}</span>
             {seite !== undefined && (
               <button className="verweis klein" onClick={() => onSeite(seite)}>
-                Seite {seite}
+                {tr(`Seite ${seite}`, `Page ${seite}`)}
               </button>
             )}
             {onRahmenNr && (
               <button className="verweis klein" aria-pressed={rahmenNr === t.nr} onClick={() => onRahmenNr(t.nr)}>
-                {t.ausschnitt ? "Rahmen ändern" : "Rahmen setzen"}
+                {t.ausschnitt ? tr("Rahmen ändern", "Edit frame") : tr("Rahmen setzen", "Set frame")}
               </button>
             )}
           </li>
@@ -216,13 +223,15 @@ function TeileNebenPdf({
  * correction reads the task next to the points.
  */
 function Angabe({ teil, ort, blatt }: { teil: Teilaufgabe | undefined; ort: TeilOrt | undefined; blatt: string | null }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   if (!teil) return null;
   const texte = teil.altaufgaben ?? [];
   const bild = ort && teil.ausschnitt ? <AusschnittBild ort={ort} bereich={teil.ausschnitt} nr={teil.nr} /> : null;
   if (!bild && texte.length === 0 && !(teil.link ?? blatt)) return null;
   return (
     <details className="probe-text korrektur-angabe" open>
-      <summary>Aufgabe</summary>
+      <summary>{tr("Aufgabe", "Problem")}</summary>
       <div className="probe-text-inhalt">
         {bild}
         {!bild &&
@@ -234,7 +243,7 @@ function Angabe({ teil, ort, blatt }: { teil: Teilaufgabe | undefined; ort: Teil
               <Markdown text={a.aufgabe} />
             </div>
           ))}
-        {!bild && texte.length === 0 && <p className="gedaempft klein">Aufgabenblatt: {teil.link ?? blatt}</p>}
+        {!bild && texte.length === 0 && <p className="gedaempft klein">{tr("Aufgabenblatt:", "Problem sheet:")} {teil.link ?? blatt}</p>}
       </div>
     </details>
   );
@@ -242,11 +251,12 @@ function Angabe({ teil, ort, blatt }: { teil: Teilaufgabe | undefined; ort: Teil
 
 /** The solutions of a part's linked lessons, folded, for the self-correction. */
 function Loesungen({ teil }: { teil: Teilaufgabe | undefined }) {
+  const [sprache] = useAppSprache();
   const texte = (teil?.altaufgaben ?? []).filter((a) => a.loesung);
   if (texte.length === 0) return null;
   return (
     <details className="probe-text korrektur-loesung">
-      <summary>Lösung ansehen</summary>
+      <summary>{uebersetze(sprache, "Lösung ansehen", "Show solution")}</summary>
       <div className="probe-text-inhalt">
         {texte.map((a) => (
           <div key={a.lektion} className="stapel">
@@ -291,6 +301,8 @@ function KorrekturZeile({
   /** Written answer restored from the draft in read-only form. */
   antwort?: string;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [punkte, setPunkte] = useState(teil.erreicht === null ? "" : zahlText(teil.erreicht));
   const [fehlertyp, setFehlertyp] = useState<Fehlertyp | null>(teil.fehler);
   const [notiz, setNotiz] = useState(teil.notiz ?? "");
@@ -312,7 +324,7 @@ function KorrekturZeile({
   async function speichern() {
     const wert = parsePunkte(punkte, teil.max);
     if (wert === null) {
-      setMeldung(`0 bis ${zahlText(teil.max)} in halben Punkten`);
+      setMeldung(tr(`0 bis ${zahlText(teil.max)} in halben Punkten`, `0 to ${zahlText(teil.max)} in half-point steps`));
       return;
     }
     try {
@@ -357,7 +369,7 @@ function KorrekturZeile({
         {teil.familie && <span className="gedaempft klein korrektur-familie">{teil.familie}</span>}
       </span>
       <label className="korrektur-punkte">
-        <span className="gedaempft">von {zahlText(teil.max)}</span>
+        <span className="gedaempft">{tr("von", "of")} {zahlText(teil.max)}</span>
         <input
           ref={(el) => {
             punkteFeld.current = el;
@@ -365,7 +377,7 @@ function KorrekturZeile({
           }}
           inputMode="decimal"
           size={4}
-          aria-label={`Punkte für Teilaufgabe ${teil.nr}`}
+          aria-label={tr(`Punkte für Teilaufgabe ${teil.nr}`, `Points for sub-problem ${teil.nr}`)}
           value={punkte}
           onChange={(e) => {
             setPunkte(e.target.value);
@@ -378,7 +390,7 @@ function KorrekturZeile({
         className="fehlertypen"
         role="group"
         tabIndex={0}
-        aria-label="Fehlertyp, Tasten 1 bis 8, optional"
+        aria-label={tr("Fehlertyp, Tasten 1 bis 8, optional", "Error type, keys 1 to 8, optional")}
         onKeyDown={onFehlerTaste}
       >
         {FEHLERTYPEN.map((f) => (
@@ -400,8 +412,8 @@ function KorrekturZeile({
       </div>
       <input
         className="korrektur-notiz"
-        placeholder="Notiz (optional)"
-        aria-label={`Notiz zu Teilaufgabe ${teil.nr}`}
+        placeholder={tr("Notiz (optional)", "Note (optional)")}
+        aria-label={tr(`Notiz zu Teilaufgabe ${teil.nr}`, `Note for sub-problem ${teil.nr}`)}
         value={notiz}
         onChange={(e) => {
           setNotiz(e.target.value);
@@ -410,17 +422,24 @@ function KorrekturZeile({
         }}
       />
       <span className="gedaempft korrektur-status" aria-live="polite">
-        {meldung ?? (gespeichert ? "gespeichert" : uebernommen ? "Vom Tutor übernommen, Enter speichert" : "Enter speichert")}
+        {meldung ??
+          (gespeichert
+            ? tr("gespeichert", "saved")
+            : uebernommen
+              ? tr("Vom Tutor übernommen, Enter speichert", "Adopted from tutor, press Enter to save")
+              : tr("Enter speichert", "Enter saves"))}
       </span>
       {teil.vom_tutor && gespeichert && (
         <span className="gedaempft klein">
-          {teil.tutor_punkte != null ? `Vom Tutor vorgeschlagen: ${zahlText(teil.tutor_punkte)}` : "Nach einem Vorschlag des Tutors"}
+          {teil.tutor_punkte != null
+            ? tr(`Vom Tutor vorgeschlagen: ${zahlText(teil.tutor_punkte)}`, `Suggested by tutor: ${zahlText(teil.tutor_punkte)}`)
+            : tr("Nach einem Vorschlag des Tutors", "Based on a tutor suggestion")}
         </span>
       )}
       <Angabe teil={daten} ort={ort} blatt={blatt} />
       {antwort?.trim() && (
         <details className="probe-text korrektur-antwort" open>
-          <summary>Deine Antwort</summary>
+          <summary>{tr("Deine Antwort", "Your answer")}</summary>
           <div className="probe-text-inhalt">
             <Markdown text={antwort} />
           </div>
@@ -434,9 +453,10 @@ function KorrekturZeile({
 
 /** Entries the core did not count; shown during the correction too, not only at the end. */
 function NichtGewertet({ a }: { a: Auswertung }) {
+  const [sprache] = useAppSprache();
   if (a.ignoriert.length === 0) return null;
   return (
-    <ul className="liste-schlicht gedaempft hinweis" aria-label="Nicht gewertete Einträge">
+    <ul className="liste-schlicht gedaempft hinweis" aria-label={uebersetze(sprache, "Nicht gewertete Einträge", "Uncounted entries")}>
       {a.ignoriert.map((i, k) => (
         <li key={k}>{ignoriertText(i)}</li>
       ))}
@@ -445,6 +465,8 @@ function NichtGewertet({ a }: { a: Auswertung }) {
 }
 
 function AuswertungBlock({ a, onEnde }: { a: Auswertung; onEnde: () => void }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const tempo = tempoSatz(a.minuten_pro_punkt, a.soll_minuten_pro_punkt, a.minuten);
   const fehler = haeufigsteFehler(a.fehler);
   const [lage, setLage] = useState<SteuerLage | null>(null);
@@ -463,29 +485,31 @@ function AuswertungBlock({ a, onEnde }: { a: Auswertung; onEnde: () => void }) {
   }, [a.probe, korrektur]);
   return (
     <section className="karte stapel auswertung" aria-labelledby="auswertung-titel">
-      <h2 id="auswertung-titel">Auswertung</h2>
+      <h2 id="auswertung-titel">{tr("Auswertung", "Results")}</h2>
       <p className="auswertung-punkte">
-        {punkteText(a.erreicht)} von {zahlText(a.max)}
+        {punkteText(a.erreicht)} {tr("von", "of")} {zahlText(a.max)}
         {a.erwartet !== null && (
-          <span className="gedaempft"> · erwartet: {zahlText(a.erwartet)}</span>
+          <span className="gedaempft"> · {tr("erwartet:", "expected:")} {zahlText(a.erwartet)}</span>
         )}
       </p>
       {a.note && <p className="note">{noteText(a.note)}</p>}
       {a.differenz !== null && <p>{differenzSatz(a.differenz)}</p>}
       {tempo && <p>{tempo}</p>}
       {a.ueberzogen_min > 0 && (
-        <p className="gedaempft">{zahlText(a.ueberzogen_min)} Min. über dem Limit weitergerechnet.</p>
+        <p className="gedaempft">
+          {tr(`${zahlText(a.ueberzogen_min)} Min. über dem Limit weitergerechnet.`, `Worked ${zahlText(a.ueberzogen_min)} min past the limit.`)}
+        </p>
       )}
       {a.pro_familie.length > 0 && (
         <>
-          <h3>Je Familie</h3>
+          <h3>{tr("Je Familie", "By family")}</h3>
           <ul className="liste-schlicht">
             {a.pro_familie.map((f) => (
               <li key={f.familie}>
                 {f.familie}
                 <span className="gedaempft">
                   {" "}
-                  · {zahlText(f.erreicht)} von {zahlText(f.max)}
+                  · {zahlText(f.erreicht)} {tr("von", "of")} {zahlText(f.max)}
                 </span>
               </li>
             ))}
@@ -494,7 +518,7 @@ function AuswertungBlock({ a, onEnde }: { a: Auswertung; onEnde: () => void }) {
       )}
       {fehler.length > 0 && (
         <>
-          <h3>Häufigste Fehlertypen</h3>
+          <h3>{tr("Häufigste Fehlertypen", "Most frequent error types")}</h3>
           <ul className="liste-schlicht">
             {fehler.map((f) => (
               <li key={f.typ}>
@@ -507,7 +531,15 @@ function AuswertungBlock({ a, onEnde }: { a: Auswertung; onEnde: () => void }) {
       )}
       <Nachuebung probe={a.probe} korrektur={korrektur} onStart={onEnde} />
       {lage && (
-        <WasDran lage={lage} ebene="h3" ruhig="In dieser Probeprüfung hat nichts gehakt, was jetzt Vorrang hätte." vorher={onEnde} />
+        <WasDran
+          lage={lage}
+          ebene="h3"
+          ruhig={tr(
+            "In dieser Probeprüfung hat nichts gehakt, was jetzt Vorrang hätte.",
+            "Nothing in this mock exam stood out as urgent.",
+          )}
+          vorher={onEnde}
+        />
       )}
     </section>
   );
@@ -568,11 +600,12 @@ function useLokaleUhr(stand: UhrStand | null, onAblauf?: () => void): UhrDaten |
 
 /** Local 1-second clock display so `Probepruefung` itself does not re-render every second. */
 export function ProbeUhrAnzeige({ stand, onAblauf }: { stand: UhrStand | null; onAblauf?: () => void }) {
+  const [sprache] = useAppSprache();
   const aktuell = useLokaleUhr(stand, onAblauf);
   const pausiert = aktuell !== null && !aktuell.abgegeben && !aktuell.laeuft;
   return (
     <p className="rest" aria-live="off">
-      {aktuell ? (pausiert ? `${restText(aktuell.rest_s)} · pausiert` : restText(aktuell.rest_s)) : "…"}
+      {aktuell ? (pausiert ? `${restText(aktuell.rest_s)} · ${uebersetze(sprache, "pausiert", "paused")}` : restText(aktuell.rest_s)) : "…"}
     </p>
   );
 }
@@ -589,6 +622,8 @@ function ProbeZeitBalken({ stand }: { stand: UhrStand | null }) {
 }
 
 export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () => void }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const titelId = useId();
   const titel = ziel.art === "weiter" ? ziel.titel : ziel.pruefung.titel;
   const pruefung = ziel.pruefung ?? null;
@@ -826,7 +861,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
     if (ziel.art !== "neu") return Promise.resolve();
     const min = parseLimit(limit);
     if (min === null) {
-      setFehler("Das Limit braucht ganze Minuten, mindestens 1.");
+      setFehler(tr("Das Limit braucht ganze Minuten, mindestens 1.", "The limit needs whole minutes, at least 1."));
       return Promise.resolve();
     }
     return exklusiv(async () => {
@@ -890,7 +925,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
     if (!probe || !auswertung) return;
     const wert = parsePunkte(erwartung, auswertung.max);
     if (wert === null) {
-      setFehler(`Bitte 0 bis ${zahlText(auswertung.max)} in halben Punkten.`);
+      setFehler(tr(`Bitte 0 bis ${zahlText(auswertung.max)} in halben Punkten.`, `Please enter 0 to ${zahlText(auswertung.max)} in half-point steps.`));
       return;
     }
     try {
@@ -995,7 +1030,14 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
               seite={pdf.seite ?? 1}
               sprung={sprung}
               onFehler={setPdfFehler}
-              behalten={kannRahmen && rahmenNr ? { name: `als Aufgabe ${rahmenNr} speichern`, onRahmen: (seite, bereich) => void setzeRahmen(seite, bereich) } : undefined}
+              behalten={
+                kannRahmen && rahmenNr
+                  ? {
+                      name: tr(`als Aufgabe ${rahmenNr} speichern`, `save as problem ${rahmenNr}`),
+                      onRahmen: (seite, bereich) => void setzeRahmen(seite, bereich),
+                    }
+                  : undefined
+              }
             />
           </div>
         ) : (
@@ -1023,7 +1065,10 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
           <div className="probe-kopf-titel">
             <h1 id={titelId}>{titel}</h1>
             <span className="gedaempft klein">
-              <kbd>Esc</kbd> verlassen · {phase === "rahmen" ? "gesetzte Rahmen sind schon gespeichert" : "die Probeprüfung bleibt erhalten"}
+              <kbd>Esc</kbd> {tr("verlassen", "leave")} ·{" "}
+              {phase === "rahmen"
+                ? tr("gesetzte Rahmen sind schon gespeichert", "saved frames are kept")
+                : tr("die Probeprüfung bleibt erhalten", "the mock exam stays saved")}
             </span>
           </div>
           {phase === "rechnen" ? (
@@ -1032,17 +1077,17 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
               <div className="probe-knoepfe">
                 <button className="mit-symbol" disabled={aktionLaeuft} onClick={() => void pauseOderWeiter()}>
                   <SymbolBild name={pausiert ? "weiter" : "pause"} />
-                  {pausiert ? "Weiter" : "Pause"} <kbd>Leertaste</kbd>
+                  {pausiert ? tr("Weiter", "Resume") : tr("Pause", "Pause")} <kbd>{tr("Leertaste", "Space")}</kbd>
                 </button>
                 <button className="primaer mit-symbol" disabled={aktionLaeuft} onClick={() => void gibAb()}>
                   <SymbolBild name="haken" />
-                  Abgeben <kbd>Strg+Enter</kbd>
+                  {tr("Abgeben", "Submit")} <kbd>{tr("Strg+Enter", "Ctrl+Enter")}</kbd>
                 </button>
               </div>
             </div>
           ) : (
             <button type="button" className="probe-schliessen" data-testid="probe-schliessen" onClick={onEnde}>
-              {phase === "nach" && auswertung?.vollstaendig ? "Fertig" : "Schließen"}
+              {phase === "nach" && auswertung?.vollstaendig ? tr("Fertig", "Done") : tr("Schließen", "Close")}
             </button>
           )}
         </div>
@@ -1052,14 +1097,14 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
       <div className="probe-innen">
         {phase === "start" && (
           <div className="karte probe-mitte">
-            <p>Rechne auf Papier. Die Uhr startet mit „Uhr starten“.</p>
+            <p>{tr("Rechne auf Papier. Die Uhr startet mit „Uhr starten“.", "Work on paper. The timer starts when you click “Start timer”.")}</p>
             {pruefung?.einschaetzung && <p className="gedaempft klein">{einschaetzungText(pruefung)}</p>}
             {pruefung?.art === "ki_probe" && <p className="gedaempft klein">{kiStandText(pruefung)}</p>}
             <Erlaubt text={ziel.art === "neu" ? (ziel.erlaubt ?? null) : null} />
             {pdf && <PdfHinweis pdf={pdf} fehler={pdfFehler} vorStart onOrdner={() => setPdfStandNr((n) => n + 1)} />}
             <Ablauf />
             <label className="limit">
-              <span>Limit in Minuten</span>
+              <span>{tr("Limit in Minuten", "Time limit (minutes)")}</span>
               <input
                 inputMode="numeric"
                 size={5}
@@ -1073,7 +1118,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
             </label>
             <button className="primaer mit-symbol" disabled={startet} onClick={() => void starte()}>
               <SymbolBild name="uhr" />
-              Uhr starten
+              {tr("Uhr starten", "Start timer")}
             </button>
             {fehler && (
               <p className="fehler" role="alert">
@@ -1085,7 +1130,12 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
 
         {phase === "rahmen" && (
           <div className="probe-rechnen">
-            <p className="gedaempft klein">Wähle eine Aufgabe, ziehe ihren Rahmen im PDF und speichere ihn. Eine Probeprüfung wird dabei nicht gestartet.</p>
+            <p className="gedaempft klein">
+              {tr(
+                "Wähle eine Aufgabe, ziehe ihren Rahmen im PDF und speichere ihn. Eine Probeprüfung wird dabei nicht gestartet.",
+                "Select a problem, drag its frame in the PDF, and save it. This does not start a mock exam.",
+              )}
+            </p>
             {pdfBereich}
           </div>
         )}
@@ -1094,18 +1144,18 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
           <div className="probe-rechnen">
             {zeitUm && uhr && (
               <p className="gedaempft">
-                {ZEIT_UM_TEXT} {uhr.ueberzogen_s > 0 && ueberzogenText(uhr.ueberzogen_s)}
+                {tr(ZEIT_UM_TEXT, "Time is up.")} {uhr.ueberzogen_s > 0 && ueberzogenText(uhr.ueberzogen_s)}
               </p>
             )}
             <div className="probe-rechnen-kopf">
               <p className="gedaempft klein">
                 {pausiert
-                  ? "Pausiert. Die Uhr steht still."
+                  ? tr("Pausiert. Die Uhr steht still.", "Paused. The timer is stopped.")
                   : schreibModus
-                    ? "Schreibe direkt in der App. Entwürfe werden laufend gesichert."
-                    : "Rechne auf Papier. Die Uhr läuft."}
+                    ? tr("Schreibe direkt in der App. Entwürfe werden laufend gesichert.", "Write directly in the app. Drafts are saved continuously.")
+                    : tr("Rechne auf Papier. Die Uhr läuft.", "Work on paper. The timer is running.")}
               </p>
-              <span className="auswahl" role="group" aria-label="Arbeitsmodus">
+              <span className="auswahl" role="group" aria-label={tr("Arbeitsmodus", "Work mode")}>
                 <button
                   type="button"
                   aria-pressed={!schreibModus}
@@ -1120,14 +1170,14 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                     })();
                   }}
                 >
-                  Papier
+                  {tr("Papier", "Paper")}
                 </button>
                 <button type="button" aria-pressed={schreibModus} onClick={() => setSchreibModus(true)}>
-                  In der App schreiben
+                  {tr("In der App schreiben", "Write in app")}
                 </button>
               </span>
               {!schreibModus && pdfDa && hatText && (
-                <span className="auswahl" role="group" aria-label="Aufgaben ansehen als">
+                <span className="auswahl" role="group" aria-label={tr("Aufgaben ansehen als", "View problems as")}>
                   {(["text", "pdf"] as const).map((a) => (
                     <button
                       key={a}
@@ -1137,14 +1187,14 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                         schreib(ANSICHT_SCHLUESSEL, a);
                       }}
                     >
-                      {a === "pdf" ? "PDF" : "Text"}
+                      {a === "pdf" ? "PDF" : tr("Text", "Text")}
                     </button>
                   ))}
                 </span>
               )}
               {!schreibModus && zeigePdf && mitAusschnitt(teile, teilSeiten) && (
                 <button className="verweis klein" onClick={() => setGanz((g) => !g)}>
-                  {ganz ? "Nur die Aufgaben" : "Ganzes PDF"}
+                  {ganz ? tr("Nur die Aufgaben", "Problems only") : tr("Ganzes PDF", "Full PDF")}
                 </button>
               )}
             </div>
@@ -1152,7 +1202,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
               <ProbeSchreibAnsicht
                 probeId={probe}
                 teile={teile ?? []}
-                restText={uhr ? (pausiert ? `${restText(uhr.rest_s)} · pausiert` : restText(uhr.rest_s)) : "…"}
+                restText={uhr ? (pausiert ? `${restText(uhr.rest_s)} · ${tr("pausiert", "paused")}` : restText(uhr.rest_s)) : "…"}
                 linksInhalt={zeigePdf ? (
                   <PdfFenster
                     datei={pdf.datei}
@@ -1174,7 +1224,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
             {brauchtErwartung(auswertung) ? (
               <div className="karte probe-mitte">
                 <label className="limit">
-                  <span>Wie viele Punkte erwartest du?</span>
+                  <span>{tr("Wie viele Punkte erwartest du?", "How many points do you expect?")}</span>
                   <input
                     ref={erwartungFeld}
                     inputMode="decimal"
@@ -1185,13 +1235,16 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                       if (e.key === "Enter") void speichereErwartung();
                     }}
                   />
-                  <span className="gedaempft">von {zahlText(auswertung.max)}</span>
+                  <span className="gedaempft">{tr("von", "of")} {zahlText(auswertung.max)}</span>
                 </label>
                 <p className="gedaempft hinweis">
-                  Das gilt vor der Korrektur, damit der Vergleich ehrlich bleibt.
+                  {tr(
+                    "Das gilt vor der Korrektur, damit der Vergleich ehrlich bleibt.",
+                    "Enter this before grading so the comparison stays honest.",
+                  )}
                 </p>
                 <button className="primaer" onClick={() => void speichereErwartung()}>
-                  Weiter zur Korrektur
+                  {tr("Weiter zur Korrektur", "Continue to grading")}
                 </button>
                 {fehler && (
                   <p className="fehler" role="alert">
@@ -1203,27 +1256,38 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
               <div className={auswertung.vollstaendig ? "probe-nach mit-auswertung" : "probe-nach"}>
                 {auswertung.vollstaendig && <AuswertungBlock a={auswertung} onEnde={onEnde} />}
                 <section className="stapel probe-korrektur" aria-labelledby="korrektur-titel">
-                  <h2 id="korrektur-titel">Selbstkorrektur</h2>
+                  <h2 id="korrektur-titel">{tr("Selbstkorrektur", "Self-grading")}</h2>
                   <NichtGewertet a={auswertung} />
                   {hatEntwurf && (
                     <div className="pruefung-zeile-abstand">
                       <span className="gedaempft klein">
-                        Deine geschriebenen Antworten sind noch als Entwurf gespeichert.
+                        {tr(
+                          "Deine geschriebenen Antworten sind noch als Entwurf gespeichert.",
+                          "Your written answers are still saved as a draft.",
+                        )}
                       </span>
                       <button
                         type="button"
                         data-testid="probe-entwurf-loeschen"
                         onClick={() => void entwurfVerwerfen()}
                       >
-                        Entwurf löschen
+                        {tr("Entwurf löschen", "Delete draft")}
                       </button>
                     </div>
                   )}
                   <p className="gedaempft hinweis">
-                    Punkte je Teilaufgabe, <kbd>Tab</kbd> springt weiter, <kbd>Enter</kbd> speichert.
-                    Erneut speichern korrigiert.
-                    {!auswertung.vollstaendig &&
-                      ` Offen: ${auswertung.offen.join(", ")}.`}
+                    {sprache === "en" ? (
+                      <>
+                        Points per sub-problem, <kbd>Tab</kbd> moves on, <kbd>Enter</kbd> saves. Saving again updates.
+                        {!auswertung.vollstaendig && ` Open: ${auswertung.offen.join(", ")}.`}
+                      </>
+                    ) : (
+                      <>
+                        Punkte je Teilaufgabe, <kbd>Tab</kbd> springt weiter, <kbd>Enter</kbd> speichert.
+                        Erneut speichern korrigiert.
+                        {!auswertung.vollstaendig && ` Offen: ${auswertung.offen.join(", ")}.`}
+                      </>
+                    )}
                   </p>
                   <ul className="liste-schlicht korrektur-liste">
                     {auswertung.teilaufgaben.map((t, i) => (

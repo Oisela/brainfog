@@ -19,12 +19,31 @@ import {
   type Wichtigkeit,
 } from "./befehle";
 import { rateAusEingabe, rateText, STUFEN, tagAusEingabe, WOCHENTAGE } from "./darstellung";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "./cortex.css";
 
 type Meldung = { text: string; fehler: boolean } | null;
 
+const STUFEN_EN: Record<Wichtigkeit, string> = {
+  muss: "Must know",
+  behalten: "Remember",
+  nicht_vergessen: "Don't forget",
+};
+
+const WOCHENTAGE_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+
+function stufeLabel(sprache: AppSprache, wert: Wichtigkeit, de: string): string {
+  return sprache === "en" ? (STUFEN_EN[wert] ?? de) : de;
+}
+
+function wochentagLabel(sprache: AppSprache, index: number, de: string): string {
+  return sprache === "en" ? (WOCHENTAGE_EN[index] ?? de) : de;
+}
+
 /** The target retention of the three importances, saved together. */
 export function StufenZahlen() {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [eingabe, setEingabe] = useState<Record<Wichtigkeit, string> | null>(null);
   const [meldung, setMeldung] = useState<Meldung>(null);
 
@@ -47,14 +66,14 @@ export function StufenZahlen() {
     for (const s of STUFEN) {
       const g = rateAusEingabe(eingabe[s.wert]);
       if ("fehler" in g) {
-        setMeldung({ text: `${s.name}: ${g.fehler}`, fehler: true });
+        setMeldung({ text: `${stufeLabel(sprache, s.wert, s.name)}: ${g.fehler}`, fehler: true });
         return;
       }
       raten[s.wert] = g.rate;
     }
     try {
       await behaltensratenSetzen(raten as Behaltensraten);
-      setMeldung({ text: "Gespeichert.", fehler: false });
+      setMeldung({ text: tr("Gespeichert.", "Saved."), fehler: false });
     } catch (err) {
       setMeldung({ text: String(err), fehler: true });
     }
@@ -66,7 +85,7 @@ export function StufenZahlen() {
         <div className="einstellung" key={s.wert}>
           <div className="einstellung-text">
             <label className="einstellung-name" htmlFor={`rate-${s.wert}`}>
-              {s.name}
+              {stufeLabel(sprache, s.wert, s.name)}
             </label>
           </div>
           <div className="einstellung-wert">
@@ -87,7 +106,7 @@ export function StufenZahlen() {
       ))}
       <div className="zeile-knoepfe">
         <button type="submit" disabled={!eingabe}>
-          Speichern
+          {tr("Speichern", "Save")}
         </button>
         <span className={meldung?.fehler ? "klein fehler" : "klein gedaempft"} aria-live="polite">
           {meldung?.text}
@@ -99,6 +118,8 @@ export function StufenZahlen() {
 
 /** One limit per weekday, saved on leaving a field; empty means the daily limit. */
 export function LernzeitJeTag() {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [eingabe, setEingabe] = useState<string[] | null>(null);
   const [gespeichert, setGespeichert] = useState<(number | null)[]>([]);
   const [meldung, setMeldung] = useState<Meldung>(null);
@@ -119,16 +140,17 @@ export function LernzeitJeTag() {
   }, []);
 
   async function speichere(tag: number, text: string) {
+    const tagName = wochentagLabel(sprache, tag, WOCHENTAGE[tag]);
     const g = tagAusEingabe(text);
     if ("fehler" in g) {
-      setMeldung({ text: `${WOCHENTAGE[tag]}: ${g.fehler}`, fehler: true });
+      setMeldung({ text: `${tagName}: ${g.fehler}`, fehler: true });
       return;
     }
     if (g.minuten === gespeichert[tag]) return;
     try {
       await grenzeTagSetzen(tag, g.minuten);
       setGespeichert((alt) => alt.map((m, i) => (i === tag ? g.minuten : m)));
-      setMeldung({ text: `${WOCHENTAGE[tag]} gespeichert.`, fehler: false });
+      setMeldung({ text: tr(`${tagName} gespeichert.`, `${tagName} saved.`), fehler: false });
     } catch (err) {
       setMeldung({ text: String(err), fehler: true });
     }
@@ -136,32 +158,41 @@ export function LernzeitJeTag() {
 
   return (
     <div className="stapel" data-testid="lernzeit-je-tag">
-      <Hilfe name="Lernzeit je Wochentag" text="Minuten für diesen Wochentag, für alle Geräte. Leer: es gilt die Tagesobergrenze. 0: ein freier Tag.">
-        <span className="einstellung-name">Lernzeit je Wochentag</span>
+      <Hilfe
+        name={tr("Lernzeit je Wochentag", "Study time per weekday")}
+        text={tr(
+          "Minuten für diesen Wochentag, für alle Geräte. Leer: es gilt die Tagesobergrenze. 0: ein freier Tag.",
+          "Minutes for this weekday, across all devices. Empty: uses the daily cap. 0: day off.",
+        )}
+      >
+        <span className="einstellung-name">{tr("Lernzeit je Wochentag", "Study time per weekday")}</span>
       </Hilfe>
       <div className="cortex-wochentage">
-        {WOCHENTAGE.map((name, i) => (
-          <label key={name}>
-            <span className="klein">{name}</span>
-            <span className="minuten-feld">
-              <input
-                inputMode="numeric"
-                autoComplete="off"
-                placeholder="–"
-                aria-label={`Lernzeit am ${name} in Minuten`}
-                value={eingabe?.[i] ?? ""}
-                disabled={!eingabe}
-                onChange={(e) => {
-                  const wert = e.target.value;
-                  setEingabe((alt) => alt && alt.map((x, k) => (k === i ? wert : x)));
-                  setMeldung(null);
-                }}
-                onBlur={(e) => void speichere(i, e.target.value)}
-              />
-              <span className="gedaempft">min</span>
-            </span>
-          </label>
-        ))}
+        {WOCHENTAGE.map((name, i) => {
+          const label = wochentagLabel(sprache, i, name);
+          return (
+            <label key={name}>
+              <span className="klein">{label}</span>
+              <span className="minuten-feld">
+                <input
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="–"
+                  aria-label={tr(`Lernzeit am ${label} in Minuten`, `Study time on ${label} in minutes`)}
+                  value={eingabe?.[i] ?? ""}
+                  disabled={!eingabe}
+                  onChange={(e) => {
+                    const wert = e.target.value;
+                    setEingabe((alt) => alt && alt.map((x, k) => (k === i ? wert : x)));
+                    setMeldung(null);
+                  }}
+                  onBlur={(e) => void speichere(i, e.target.value)}
+                />
+                <span className="gedaempft">min</span>
+              </span>
+            </label>
+          );
+        })}
       </div>
       <p className={meldung?.fehler ? "klein fehler" : "klein gedaempft"} aria-live="polite">
         {meldung?.text}
@@ -185,6 +216,8 @@ function SkriptCacheStand({
   cortexOrdner?: string;
   autoStartRef: MutableRefObject<string | null>;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const deltaId = useId();
   const aktivRef = useRef(true);
   const ordnerRef = useRef({ dateiVault, cortexOrdner });
@@ -221,7 +254,7 @@ function SkriptCacheStand({
         (g) => istAktiv() && setGraphKanten(g?.kanten?.length ?? 0),
         () => {},
       );
-      setMeldung({ text: "Skript-Cache aktualisiert.", fehler: false });
+      setMeldung({ text: tr("Skript-Cache aktualisiert.", "Script cache updated."), fehler: false });
     } catch (e) {
       if (istAktiv()) setMeldung({ text: String(e), fehler: true });
     } finally {
@@ -277,7 +310,7 @@ function SkriptCacheStand({
       if (!aktivRef.current) return;
       setStatus(neu);
       setOffen(false);
-      setMeldung({ text: "Notations-Delta gespeichert.", fehler: false });
+      setMeldung({ text: tr("Notations-Delta gespeichert.", "Notation delta saved."), fehler: false });
     } catch (err) {
       if (aktivRef.current) setMeldung({ text: String(err), fehler: true });
     } finally {
@@ -291,19 +324,22 @@ function SkriptCacheStand({
       <div className="zeile-knoepfe">
         <span className="klein gedaempft" aria-live="polite">
           {laeuft
-            ? `Skript-Cache (${name}): wird vorbereitet …`
+            ? tr(`Skript-Cache (${name}): wird vorbereitet …`, `Script cache (${name}): preparing …`)
             : ladeFehler
-              ? `Skript-Cache (${name}): Status nicht lesbar`
+              ? tr(`Skript-Cache (${name}): Status nicht lesbar`, `Script cache (${name}): status unreadable`)
               : !status
-                ? `Skript-Cache (${name}): wird geprüft …`
+                ? tr(`Skript-Cache (${name}): wird geprüft …`, `Script cache (${name}): checking …`)
                 : status.status === "aktuell"
-                  ? `Skript-Cache aktuell (${status.toc_eintraege} Kap., ${status.formeln_anzahl} Formeln${graphKanten > 0 ? `, ${graphKanten} Voraussetzungen` : ""})`
+                  ? tr(
+                      `Skript-Cache aktuell (${status.toc_eintraege} Kap., ${status.formeln_anzahl} Formeln${graphKanten > 0 ? `, ${graphKanten} Voraussetzungen` : ""})`,
+                      `Script cache up to date (${status.toc_eintraege} ch., ${status.formeln_anzahl} formulas${graphKanten > 0 ? `, ${graphKanten} prerequisites` : ""})`,
+                    )
                   : status.status === "veraltet"
-                    ? "Skript-Cache veraltet"
-                    : "Skript-Cache fehlt"}
+                    ? tr("Skript-Cache veraltet", "Script cache outdated")
+                    : tr("Skript-Cache fehlt", "Script cache missing")}
         </span>
         <button type="button" disabled={laeuft || speichert} onClick={() => void vorverarbeiten(quelle, () => aktivRef.current)}>
-          {status?.status === "aktuell" ? "Neu analysieren" : "Vorbereiten"}
+          {status?.status === "aktuell" ? tr("Neu analysieren", "Re-analyze") : tr("Vorbereiten", "Prepare")}
         </button>
         <button
           type="button"
@@ -313,20 +349,23 @@ function SkriptCacheStand({
             setMeldung(null);
           }}
         >
-          Notation korrigieren
+          {tr("Notation korrigieren", "Correct notation")}
         </button>
       </div>
       {offen && (
         <form className="cortex-notations-delta" onSubmit={(e) => void deltaSpeichern(e)}>
           <label className="klein gedaempft" htmlFor={deltaId}>
-            Notations-Delta (eine Abweichung je Zeile, höchstens 12 Zeilen)
+            {tr(
+              "Notations-Delta (eine Abweichung je Zeile, höchstens 12 Zeilen)",
+              "Notation delta (one override per line, max 12 lines)",
+            )}
           </label>
           <textarea
             id={deltaId}
             rows={4}
             value={zeilenText}
             disabled={speichert}
-            placeholder="z. B. U statt V für Potential"
+            placeholder={tr("z. B. U statt V für Potential", "e.g. U instead of V for potential")}
             onChange={(e) => {
               setZeilenText(e.target.value);
               setMeldung(null);
@@ -334,10 +373,10 @@ function SkriptCacheStand({
           />
           <div className="zeile-knoepfe">
             <button type="submit" disabled={speichert}>
-              Notation speichern
+              {tr("Notation speichern", "Save notation")}
             </button>
             <button type="button" disabled={speichert} onClick={() => setOffen(false)}>
-              Abbrechen
+              {tr("Abbrechen", "Cancel")}
             </button>
           </div>
         </form>
@@ -368,6 +407,8 @@ export function QuellenPriorisierung({
   cortexOrdner?: string;
   onGeaendert?: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [daten, setDaten] = useState<QuellenRang | null>(null);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [meldung, setMeldung] = useState<Meldung>(null);
@@ -419,14 +460,14 @@ export function QuellenPriorisierung({
     [neu[index], neu[ziel]] = [neu[ziel], neu[index]];
     // Keep a pinned main script on Prio 1 so reloading does not undo moving another PDF to the top.
     const haupt = daten.hauptskriptum !== null ? neu[0] : null;
-    void speichern(neu, haupt, "Rangfolge gespeichert.");
+    void speichern(neu, haupt, tr("Rangfolge gespeichert.", "Order saved."));
   }
 
   function alsHauptskriptum(index: number) {
     if (!daten || index < 0 || index >= daten.quellen.length) return;
     const ziel = daten.quellen[index];
     const neu = [ziel, ...daten.quellen.filter((_, i) => i !== index)];
-    void speichern(neu, ziel, "Hauptskriptum gespeichert.");
+    void speichern(neu, ziel, tr("Hauptskriptum gespeichert.", "Main script saved."));
   }
 
   function aufTaste(e: KeyboardEvent<HTMLLIElement>, index: number) {
@@ -439,22 +480,30 @@ export function QuellenPriorisierung({
     <section className="stapel cortex-quellen-bereich" data-testid="quellen-priorisierung" aria-labelledby={`quellen-titel-${fachId}`}>
       <h3 id={`quellen-titel-${fachId}`}>
         <Hilfe
-          name="Quellen-Priorisierung"
-          text="Reihenfolge der PDF-Quellen für Suche, Notation und Übungshilfe. Platz 1 bzw. das Hauptskriptum hat Vorrang. Alt+↑/↓ verschiebt den markierten Eintrag."
+          name={tr("Quellen-Priorisierung", "Source prioritization")}
+          text={tr(
+            "Reihenfolge der PDF-Quellen für Suche, Notation und Übungshilfe. Platz 1 bzw. das Hauptskriptum hat Vorrang. Alt+↑/↓ verschiebt den markierten Eintrag.",
+            "Order of PDF sources for search, notation, and exercise help. Rank 1 or the main script takes precedence. Alt+↑/↓ moves the focused entry.",
+          )}
         >
-          Quellen-Priorisierung
+          {tr("Quellen-Priorisierung", "Source prioritization")}
         </Hilfe>
       </h3>
       {ladeFehler ? (
         <p className="klein fehler" role="alert">
-          Die Quellen-Rangfolge ließ sich nicht lesen: {ladeFehler}
+          {tr(`Die Quellen-Rangfolge ließ sich nicht lesen: ${ladeFehler}`, `Could not load source order: ${ladeFehler}`)}
         </p>
       ) : !daten ? (
-        <p className="klein gedaempft">Quellen werden gelesen …</p>
+        <p className="klein gedaempft">{tr("Quellen werden gelesen …", "Loading sources …")}</p>
       ) : daten.quellen.length === 0 ? (
-        <p className="klein gedaempft">Noch keine PDF-Quellen zugeordnet (z. B. über den Leseplan oder ein Hauptskriptum).</p>
+        <p className="klein gedaempft">
+          {tr(
+            "Noch keine PDF-Quellen zugeordnet (z. B. über den Leseplan oder ein Hauptskriptum).",
+            "No PDF sources assigned yet (e.g. via the reading plan or a main script).",
+          )}
+        </p>
       ) : (
-        <ol className="cortex-quellen" aria-label="Rangfolge der PDF-Quellen">
+        <ol className="cortex-quellen" aria-label={tr("Rangfolge der PDF-Quellen", "Order of PDF sources")}>
           {daten.quellen.map((quelle, i) => {
             const name = dateiname(quelle);
             const istHaupt = daten.hauptskriptum !== null && kurzQuelle(daten.hauptskriptum) === kurzQuelle(quelle);
@@ -462,7 +511,7 @@ export function QuellenPriorisierung({
               <li className="cortex-quelle" key={quelle} data-quelle={quelle} onKeyDown={(e) => aufTaste(e, i)}>
                 <span className="cortex-quelle-rang">
                   Prio {i + 1}
-                  {istHaupt ? " · Hauptskriptum" : ""}
+                  {istHaupt ? tr(" · Hauptskriptum", " · Main script") : ""}
                 </span>
                 <span className="cortex-quelle-name">
                   <span>{name}</span>
@@ -471,7 +520,7 @@ export function QuellenPriorisierung({
                 <span className="cortex-quelle-knoepfe">
                   <button
                     type="button"
-                    aria-label={`${name} nach oben (Alt+↑)`}
+                    aria-label={tr(`${name} nach oben (Alt+↑)`, `Move ${name} up (Alt+↑)`)}
                     disabled={speichert || i === 0}
                     onClick={() => verschiebe(i, -1)}
                   >
@@ -479,7 +528,7 @@ export function QuellenPriorisierung({
                   </button>
                   <button
                     type="button"
-                    aria-label={`${name} nach unten (Alt+↓)`}
+                    aria-label={tr(`${name} nach unten (Alt+↓)`, `Move ${name} down (Alt+↓)`)}
                     disabled={speichert || i === daten.quellen.length - 1}
                     onClick={() => verschiebe(i, 1)}
                   >
@@ -487,7 +536,7 @@ export function QuellenPriorisierung({
                   </button>
                   {!(istHaupt && i === 0) && (
                     <button type="button" disabled={speichert} onClick={() => alsHauptskriptum(i)}>
-                      Als Hauptskriptum (Prio 1) setzen
+                      {tr("Als Hauptskriptum (Prio 1) setzen", "Set as main script (Prio 1)")}
                     </button>
                   )}
                 </span>

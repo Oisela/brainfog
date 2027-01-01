@@ -6,6 +6,7 @@ import { SymbolBild } from "../design/SymbolBild";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { Formeltext } from "../markdown/Formeltext";
 import { artSymbol, seitenText, standText } from "./leseplan-darstellung";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import "./blatt.css";
 import "./leseplan.css";
 
@@ -39,6 +40,9 @@ function AbschnittZeile({
   onGeaendert: () => void;
   onFehler: (text: string | null) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+
   async function setze(gelesen: boolean) {
     try {
       await abschnittAbhaken(fach, a.nr, gelesen);
@@ -63,7 +67,7 @@ function AbschnittZeile({
       <td>
         <input
           type="checkbox"
-          aria-label={`${a.titel} gelesen`}
+          aria-label={tr(`${a.titel} gelesen`, `${a.titel} read`)}
           checked={a.gelesen}
           onChange={(e) => void setze(e.target.checked)}
         />
@@ -73,13 +77,13 @@ function AbschnittZeile({
         <span className="lese-titel">
           <SymbolBild name={artSymbol(a)} groesse={14} />
           {a.link ? (
-            <button className="verweis" title="Öffnen" onClick={() => void oeffne()}>
+            <button className="verweis" title={tr("Öffnen", "Open")} onClick={() => void oeffne()}>
               <Formeltext text={a.titel} />
             </button>
           ) : (
             <Formeltext text={a.titel} />
           )}
-          {a.optional && <span className="klein gedaempft">optional</span>}
+          {a.optional && <span className="klein gedaempft">{tr("optional", "optional")}</span>}
         </span>
         {a.themen.length > 0 && (
           <span className="lese-themen klein">
@@ -108,6 +112,8 @@ export function LeseplanListe({
   onThema: (id: string) => void;
   onGeaendert: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [fehler, setFehler] = useState<string | null>(null);
   const [filter, setFilter] = useState<LeseplanFilter>("alle");
   const [suche, setSuche] = useState("");
@@ -125,10 +131,10 @@ export function LeseplanListe({
   const suchTreffer = q ? plan.abschnitte.filter((a) => passtZurSuche(a, q)) : plan.abschnitte;
 
   const filterOptionen: Array<{ wert: LeseplanFilter; label: string; anzahl: number }> = [
-    { wert: "alle", label: "Alle", anzahl: suchTreffer.length },
-    { wert: "offen", label: "Offen", anzahl: suchTreffer.filter((a) => !a.gelesen).length },
-    { wert: "gelesen", label: "Gelesen", anzahl: suchTreffer.filter((a) => a.gelesen).length },
-    ...(hatOptional ? [{ wert: "pflicht" as const, label: "Pflicht", anzahl: suchTreffer.filter((a) => !a.optional).length }] : []),
+    { wert: "alle", label: tr("Alle", "All"), anzahl: suchTreffer.length },
+    { wert: "offen", label: tr("Offen", "Open"), anzahl: suchTreffer.filter((a) => !a.gelesen).length },
+    { wert: "gelesen", label: tr("Gelesen", "Read"), anzahl: suchTreffer.filter((a) => a.gelesen).length },
+    ...(hatOptional ? [{ wert: "pflicht" as const, label: tr("Pflicht", "Required"), anzahl: suchTreffer.filter((a) => !a.optional).length }] : []),
   ];
 
   const sichtbar = suchTreffer.filter((a) => passtZumFilter(a, aktiverFilter));
@@ -145,7 +151,10 @@ export function LeseplanListe({
       <h3 id="leseplan-titel">
         <Hilfe
           name={plan.titel}
-          text="Ein Haken merkt sich nur, wo du stehst. Auch was du auf dem E-Reader gelesen hast, hakst du hier ab, und ein Haken lässt sich wieder entfernen. Stufen und Wiederholungen ändert das nicht."
+          text={tr(
+            "Ein Haken merkt sich nur, wo du stehst. Auch was du auf dem E-Reader gelesen hast, hakst du hier ab, und ein Haken lässt sich wieder entfernen. Stufen und Wiederholungen ändert das nicht.",
+            "A checkmark only tracks where you are. Check off what you read on an e-reader too, and uncheck anytime. It does not affect stages or reviews.",
+          )}
         >
           <Formeltext text={plan.titel} />
         </Hilfe>
@@ -157,18 +166,18 @@ export function LeseplanListe({
           optionen={filterOptionen}
           wahl={aktiverFilter}
           onWahl={setFilter}
-          wahlLabel="Abschnitte nach Status filtern"
+          wahlLabel={tr("Abschnitte nach Status filtern", "Filter sections by status")}
           suche={suche}
           onSuche={setSuche}
-          sucheLabel="Abschnitte durchsuchen"
-          platzhalter="Abschnitt, Quelle oder Thema …"
+          sucheLabel={tr("Abschnitte durchsuchen", "Search sections")}
+          platzhalter={tr("Abschnitt, Quelle oder Thema …", "Section, source, or topic …")}
           sucheRef={sucheRef}
         />
       )}
       {hatAbschnitte && sichtbar.length === 0 ? (
         <FilterLeerZustand
           name="leseplan"
-          was="Abschnitte"
+          was={tr("Abschnitte", "sections")}
           suche={suche}
           filter={filterOptionen.find((o) => o.wert !== "alle" && o.wert === aktiverFilter)?.label}
           onZuruecksetzen={setzeZurueck}
@@ -177,12 +186,12 @@ export function LeseplanListe({
         <table className="blatt-tabelle">
           <thead>
             <tr>
-              <th scope="col" aria-label="Gelesen" />
-              <th scope="col">Nr</th>
-              <th scope="col">Abschnitt</th>
-              <th scope="col">Quelle</th>
-              <th scope="col">Seiten</th>
-              <th scope="col">Min</th>
+              <th scope="col" aria-label={tr("Gelesen", "Read")} />
+              <th scope="col">{tr("Nr", "No")}</th>
+              <th scope="col">{tr("Abschnitt", "Section")}</th>
+              <th scope="col">{tr("Quelle", "Source")}</th>
+              <th scope="col">{tr("Seiten", "Pages")}</th>
+              <th scope="col">{tr("Min", "Min")}</th>
             </tr>
           </thead>
           <tbody>

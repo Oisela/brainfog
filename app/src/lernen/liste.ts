@@ -1,4 +1,5 @@
 import { kapitelVon, themaNummer, type ThemaKern } from "../ansichten/faecher-darstellung";
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 import type { LektionKurz } from "./typen";
 
 // The lesson list of "Lernen": lessons grouped by subject and chapter, searched and filtered.
@@ -50,11 +51,11 @@ export function istAufgabe(l: LektionKurz): boolean {
   return !!l.rolle;
 }
 
-/** "Übung", "Altaufgabe", or the role as written; nothing for a learning path. */
-export function rollenWort(l: LektionKurz): string | null {
+/** "Übung"/"Exercise", "Altaufgabe"/"Past exam task", or the role as written; nothing for a learning path. */
+export function rollenWort(l: LektionKurz, sprache: AppSprache = leseAppSprache()): string | null {
   if (!l.rolle) return null;
-  if (l.rolle === "uebung") return "Übung";
-  if (l.rolle === "altaufgabe") return "Altaufgabe";
+  if (l.rolle === "uebung") return uebersetze(sprache, "Übung", "Exercise");
+  if (l.rolle === "altaufgabe") return uebersetze(sprache, "Altaufgabe", "Past exam task");
   return l.rolle;
 }
 
@@ -68,7 +69,11 @@ function pfadeZuerst(a: LektionKurz, b: LektionKurz): number {
  * left out. A lesson whose topic is unknown goes to "Ohne Thema" of its subject, or to
  * "Weitere Lektionen" at the end when its subject is unknown too.
  */
-export function gliedere(liste: readonly LektionKurz[], faecher: readonly FachKern[]): FachGruppe[] {
+export function gliedere(
+  liste: readonly LektionKurz[],
+  faecher: readonly FachKern[],
+  sprache: AppSprache = leseAppSprache(),
+): FachGruppe[] {
   const zumThema = new Map<string, LektionKurz[]>();
   const bekannt = new Set<string>();
   for (const f of faecher) for (const t of f.themen) bekannt.add(t.id);
@@ -88,12 +93,15 @@ export function gliedere(liste: readonly LektionKurz[], faecher: readonly FachKe
       if (eintraege.length > 0) kapitel.push({ schluessel: k.schluessel, nr: k.nr, titel: k.titel, eintraege });
     }
     const ohne = lose.filter((l) => l.fach === f.id);
-    if (ohne.length > 0) kapitel.push(loseGruppe("ohne-thema", "Ohne Thema", ohne));
+    if (ohne.length > 0) kapitel.push(loseGruppe("ohne-thema", uebersetze(sprache, "Ohne Thema", "No topic"), ohne));
     if (kapitel.length > 0) gruppen.push({ id: f.id, titel: f.titel, kapitel });
   }
   const rest = lose.filter((l) => !l.fach || !faecherIds.has(l.fach));
   if (rest.length > 0) {
-    const titel = gruppen.length > 0 ? "Weitere Lektionen" : "Lektionen";
+    const titel =
+      gruppen.length > 0
+        ? uebersetze(sprache, "Weitere Lektionen", "More lessons")
+        : uebersetze(sprache, "Lektionen", "Lessons");
     gruppen.push({ id: "weitere", titel, kapitel: [loseGruppe("weitere", titel, rest)] });
   }
   return gruppen;
@@ -173,15 +181,24 @@ export function filtere(gruppen: readonly FachGruppe[], filter: Filter): FachGru
     .filter((f) => f.kapitel.length > 0);
 }
 
-/** Umlauts next to their vowel, "Blatt 2" before "Blatt 10". */
-const TITEL_ORDNUNG = new Intl.Collator("de", { numeric: true });
+/** Umlauts next to their vowel in DE, natural numeric order ("Blatt 2" before "Blatt 10"). */
+const TITEL_ORDNUNG: Record<AppSprache, Intl.Collator> = {
+  de: new Intl.Collator("de", { numeric: true }),
+  en: new Intl.Collator("en", { numeric: true }),
+};
 
 /**
  * The filtered groups in the chosen order. Apart from "kapitel" the order runs across chapters and
  * subjects, so every entry carries its place itself. Equal entries keep the chapter order.
  */
-export function sortiere(gruppen: FachGruppe[], sortierung: Sortierung): FachGruppe[] {
+export function sortiere(
+  gruppen: FachGruppe[],
+  sortierung: Sortierung,
+  sprache: AppSprache = leseAppSprache(),
+): FachGruppe[] {
   if (sortierung === "kapitel") return gruppen;
+  const collator = TITEL_ORDNUNG[sprache];
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const alle = gruppen.flatMap((f) =>
     f.kapitel.flatMap((k) =>
       k.eintraege.map((e) => ({
@@ -194,12 +211,12 @@ export function sortiere(gruppen: FachGruppe[], sortierung: Sortierung): FachGru
   const kapitel = (
     sortierung === "offen"
       ? [
-          gruppe("offen", "Offen", alle.filter((e) => !e.lektion.abgeschlossen)),
-          gruppe("erledigt", "Erledigt", alle.filter((e) => e.lektion.abgeschlossen)),
+          gruppe("offen", tr("Offen", "Open"), alle.filter((e) => !e.lektion.abgeschlossen)),
+          gruppe("erledigt", tr("Erledigt", "Done"), alle.filter((e) => e.lektion.abgeschlossen)),
         ]
-      : [gruppe("titel", "Titel A–Z", alle.sort((a, b) => TITEL_ORDNUNG.compare(a.lektion.titel, b.lektion.titel)))]
+      : [gruppe("titel", tr("Titel A–Z", "Title A–Z"), alle.sort((a, b) => collator.compare(a.lektion.titel, b.lektion.titel)))]
   ).filter((k) => k.eintraege.length > 0);
-  return kapitel.length > 0 ? [{ id: "alle", titel: "Alle Lektionen", kapitel }] : [];
+  return kapitel.length > 0 ? [{ id: "alle", titel: tr("Alle Lektionen", "All lessons"), kapitel }] : [];
 }
 
 /** One topic inside a chapter: its learning paths first, tasks (exercises, old exams) as a group of their own. */

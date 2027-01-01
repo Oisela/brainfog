@@ -38,6 +38,7 @@ import {
   punkteText,
   vorschlagText,
 } from "./pruefungen-darstellung";
+import { appLocale, leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "./altpruefungen.css";
 
 /** "Alles üben" hides the hint for this app session only; the core stores nothing for it. */
@@ -54,21 +55,23 @@ export type ProbeZiel =
   | { art: "rahmen"; pruefung: PruefungKurz };
 
 function Heatmap({ daten }: { daten: AltpruefungenDaten }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const zeilen = balkenZeilen(daten.heatmap);
   if (zeilen.length === 0) return null;
   const hinweis = heatmapHinweis(daten.heatmap);
   return (
     <div className="stapel heat-block">
-      <h3 id="heatmap-titel">Wo die Punkte liegen</h3>
+      <h3 id="heatmap-titel">{tr("Wo die Punkte liegen", "Where the points are")}</h3>
       {hinweis && <p className="gedaempft klein">{hinweis}</p>}
       {/* PP2: one compact table, the bar is the symbol, „ohne Zuordnung“ the status. */}
       <table className="ausblick-tabelle heatmap" aria-labelledby="heatmap-titel">
         <thead>
           <tr>
-            <th scope="col">Thema</th>
-            <th scope="col">Anteil</th>
-            <th scope="col">Punkte</th>
-            <th scope="col">Antritte</th>
+            <th scope="col">{tr("Thema", "Topic")}</th>
+            <th scope="col">{tr("Anteil", "Share")}</th>
+            <th scope="col">{tr("Punkte", "Points")}</th>
+            <th scope="col">{tr("Antritte", "Attempts")}</th>
           </tr>
         </thead>
         <tbody>
@@ -80,14 +83,18 @@ function Heatmap({ daten }: { daten: AltpruefungenDaten }) {
                   className="heat-balken"
                   role="img"
                   aria-label={`${punkteText(z.punkte)}${
-                    z.anteilProzent !== null ? `, ${Math.round(z.anteilProzent)} Prozent` : ""
+                    z.anteilProzent !== null
+                      ? tr(`, ${Math.round(z.anteilProzent)} Prozent`, `, ${Math.round(z.anteilProzent)} percent`)
+                      : ""
                   }`}
                 >
                   <span className="heat-fuellung" style={{ width: `${z.breite}%` }} />
                 </span>
               </td>
               <td className="zahl">{punkteText(z.punkte)}</td>
-              <td className="zahl">{z.antritte !== null ? antrittText(z.antritte) : z.ohneFamilie ? "ohne Zuordnung" : "–"}</td>
+              <td className="zahl">
+                {z.antritte !== null ? antrittText(z.antritte) : z.ohneFamilie ? tr("ohne Zuordnung", "unassigned") : "–"}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -98,20 +105,28 @@ function Heatmap({ daten }: { daten: AltpruefungenDaten }) {
 
 /** PP3: who set the past exams and what they asked; the examiner of the next exam first. */
 function JeProfBlock({ daten }: { daten: AltpruefungenDaten }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const j = daten.je_prof;
   if (!j || j.profs.length === 0) return null;
   return (
     <div className="stapel" data-testid="je-prof">
-      <h3 id="je-prof-titel">Wer prüft was</h3>
+      <h3 id="je-prof-titel">{tr("Wer prüft was", "Who examines what")}</h3>
       <p className="gedaempft klein">
-        {j.naechster ? `Die nächste Prüfung stellt ${j.naechster}.` : "Wer die nächste Prüfung stellt, steht nicht im Fach."}
-        {j.ohne_prof > 0 && ` ${j.ohne_prof === 1 ? "Eine Prüfung nennt" : `${j.ohne_prof} Prüfungen nennen`} keinen Prüfer.`}
+        {j.naechster
+          ? tr(`Die nächste Prüfung stellt ${j.naechster}.`, `The next exam is set by ${j.naechster}.`)
+          : tr("Wer die nächste Prüfung stellt, steht nicht im Fach.", "Who sets the next exam is not recorded in the subject.")}
+        {j.ohne_prof > 0 &&
+          (j.ohne_prof === 1
+            ? tr(" Eine Prüfung nennt keinen Prüfer.", " One exam has no examiner listed.")
+            : tr(` ${j.ohne_prof} Prüfungen nennen keinen Prüfer.`, ` ${j.ohne_prof} exams have no examiner listed.`))}
       </p>
       <ul className="home-liste" aria-labelledby="je-prof-titel">
         {j.profs.map((z) => (
           <li key={z.prof}>
             <b>{z.prof}</b>
-            {z.aktuell && " (prüft jetzt)"} <span className="gedaempft klein">{profZeileText(z)}</span>
+            {z.aktuell && tr(" (prüft jetzt)", " (current examiner)")}{" "}
+            <span className="gedaempft klein">{profZeileText(z)}</span>
           </li>
         ))}
       </ul>
@@ -121,27 +136,29 @@ function JeProfBlock({ daten }: { daten: AltpruefungenDaten }) {
 
 /** What could come. Facts first; the words for how often only come with enough material. */
 function AusblickBlock({ ausblick }: { ausblick: Ausblick }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const gefragt = ausblick.themen.filter((t) => t.einordnung !== "nie");
   const nie = ausblick.themen.filter((t) => t.einordnung === "nie");
   return (
     <div className="stapel ausblick">
-      <h3 id="ausblick-titel">Was kommen könnte</h3>
+      <h3 id="ausblick-titel">{tr("Was kommen könnte", "What might come up")}</h3>
       <p className={ausblick.unsicher ? "ausblick-hinweis unsicher" : "gedaempft klein"}>{ausblick.hinweis}</p>
       {gefragt.length > 0 && (
         <table className="ausblick-tabelle" aria-labelledby="ausblick-titel">
           <thead>
             <tr>
-              <th scope="col">Thema</th>
-              <th scope="col">Wie oft</th>
+              <th scope="col">{tr("Thema", "Topic")}</th>
+              <th scope="col">{tr("Wie oft", "Frequency")}</th>
               <th scope="col">
                 <SymbolBild name="uhr" groesse={14} />
-                <span className="unsichtbar">Prüfungen</span>
+                <span className="unsichtbar">{tr("Prüfungen", "Exams")}</span>
               </th>
               <th scope="col">
                 <SymbolBild name="aufgaben" groesse={14} />
-                <span className="unsichtbar">Übungen</span>
+                <span className="unsichtbar">{tr("Übungen", "Exercises")}</span>
               </th>
-              <th scope="col">Punkte</th>
+              <th scope="col">{tr("Punkte", "Points")}</th>
             </tr>
           </thead>
           <tbody>
@@ -165,32 +182,49 @@ function AusblickBlock({ ausblick }: { ausblick: Ausblick }) {
       )}
       {nie.length > 0 && (
         <p className="gedaempft klein">
-          Bisher nicht gefragt, kann trotzdem kommen: {nie.map((t) => t.titel).join(", ")}
+          {tr("Bisher nicht gefragt, kann trotzdem kommen:", "Not asked so far, may still appear:")}{" "}
+          {nie.map((t) => t.titel).join(", ")}
         </p>
       )}
       {ausblick.ohne_thema > 0 && (
         <p className="gedaempft klein">
           {ausblick.ohne_thema === 1
-            ? "Eine Teilaufgabe nennt kein Thema und zählt deshalb nicht mit."
-            : `${ausblick.ohne_thema} Teilaufgaben nennen kein Thema und zählen deshalb nicht mit.`}
+            ? tr(
+                "Eine Teilaufgabe nennt kein Thema und zählt deshalb nicht mit.",
+                "One sub-problem lists no topic and is therefore not counted.",
+              )
+            : tr(
+                `${ausblick.ohne_thema} Teilaufgaben nennen kein Thema und zählen deshalb nicht mit.`,
+                `${ausblick.ohne_thema} sub-problems list no topic and are therefore not counted.`,
+              )}
         </p>
       )}
     </div>
   );
 }
 
-const ZUSTAND: Record<NonNullable<PruefungKurz["zustand"]>, string> = {
+const ZUSTAND_DE: Record<NonNullable<PruefungKurz["zustand"]>, string> = {
   aufgespart: "aufgespart",
   zum_ueben: "zum Üben",
   geschrieben: "geschrieben",
 };
 
+const ZUSTAND_EN: Record<NonNullable<PruefungKurz["zustand"]>, string> = {
+  aufgespart: "reserved",
+  zum_ueben: "for practice",
+  geschrieben: "taken",
+};
+
 /** State and place in the plan (0.8.20, S5): "aufgespart · Woche 11. – 17. 1.". */
-export function zustandText(p: PruefungKurz): string | null {
+export function zustandText(p: PruefungKurz, sprache: AppSprache = leseAppSprache()): string | null {
   if (!p.zustand) return null;
   const plan = p.im_plan ?? [];
-  const wo = plan.length > 0 ? plan.map((ab) => `Woche ${wochenText(ab)}`).join(", ") : "nicht geplant";
-  return `${ZUSTAND[p.zustand]} · ${wo}`;
+  const wo =
+    plan.length > 0
+      ? plan.map((ab) => uebersetze(sprache, `Woche ${wochenText(ab)}`, `Week ${wochenText(ab)}`)).join(", ")
+      : uebersetze(sprache, "nicht geplant", "not scheduled");
+  const z = sprache === "en" ? ZUSTAND_EN[p.zustand] : ZUSTAND_DE[p.zustand];
+  return `${z} · ${wo}`;
 }
 
 function PruefungZeile({
@@ -206,8 +240,10 @@ function PruefungZeile({
   onRahmen: (p: PruefungKurz) => void;
   onBestaetigen?: (p: PruefungKurz) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const ki = p.art === "ki_probe";
-  const zustand = zustandText(p);
+  const zustand = zustandText(p, sprache);
   return (
     <li
       className={markiert ? "pruefung teil-markiert" : "pruefung"}
@@ -219,17 +255,21 @@ function PruefungZeile({
         <span className="pruefung-titel">
           {ki ? p.titel : `${pruefungName(p)} · ${artText(p.art)}`}
           <span className="gedaempft"> · {punkteText(p.max)}</span>
-          {p.unberuehrt && <span className="marke">unberührt</span>}
-          {ki && <span className="marke">{p.ki === "geprueft" ? "geprüft" : "ungeprüft"}</span>}
+          {p.unberuehrt && <span className="marke">{tr("unberührt", "untouched")}</span>}
+          {ki && (
+            <span className="marke">
+              {p.ki === "geprueft" ? tr("geprüft", "verified") : tr("ungeprüft", "unverified")}
+            </span>
+          )}
         </span>
         <span className="pruefung-knoepfe">
           <button className="mit-symbol" onClick={() => onStart(p)}>
             <SymbolBild name="uhr" />
-            {p.zustand === "aufgespart" ? "Jetzt schreiben" : "Probeprüfung starten"}
+            {p.zustand === "aufgespart" ? tr("Jetzt schreiben", "Take now") : tr("Probeprüfung starten", "Start mock exam")}
           </button>
           {/* Without the clock: setting a frame is no attempt. Never for an exam kept back. */}
           {!ki && !p.unberuehrt && p.teilaufgaben && p.teilaufgaben.length > 0 && (
-            <button onClick={() => onRahmen(p)}>Rahmen setzen</button>
+            <button onClick={() => onRahmen(p)}>{tr("Rahmen setzen", "Set frames")}</button>
           )}
         </span>
       </div>
@@ -241,14 +281,15 @@ function PruefungZeile({
       )}
       {ki && p.ki !== "geprueft" && onBestaetigen && (
         <button className="klein" onClick={() => onBestaetigen(p)}>
-          Stimmt, als geprüft markieren
+          {tr("Stimmt, als geprüft markieren", "Looks good, mark verified")}
         </button>
       )}
       {/* The untouched exam shows no parts, so nothing about it is given away. */}
       {p.teilaufgaben && p.teilaufgaben.length > 0 && (
         <details className="gedaempft pruefung-teile">
           <summary>
-            {p.teilaufgaben.length} {p.teilaufgaben.length === 1 ? "Teilaufgabe" : "Teilaufgaben"}
+            {p.teilaufgaben.length}{" "}
+            {p.teilaufgaben.length === 1 ? tr("Teilaufgabe", "sub-problem") : tr("Teilaufgaben", "sub-problems")}
           </summary>
           <ul>
             {p.teilaufgaben.map((t) => (
@@ -283,6 +324,8 @@ export function Altpruefungen({
   blattZiel?: string | null;
   zielTick?: number;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const { fachZiel } = useNavigation();
   const [daten, setDaten] = useState<AltpruefungenDaten | null>(null);
   const [bereich, setBereich] = useState<Pruefbereich | null>(null);
@@ -376,7 +419,7 @@ export function Altpruefungen({
   }
 
   if (fehler) return <p className="fehler">{fehler}</p>;
-  if (!daten) return zeigeLaden ? <p className="gedaempft klein">Altprüfungen werden geladen …</p> : null;
+  if (!daten) return zeigeLaden ? <p className="gedaempft klein">{tr("Altprüfungen werden geladen …", "Loading past exams …")}</p> : null;
 
   const vorschlag =
     daten.vorschlag && !ausgeblendet.has(daten.vorschlag.pruefung) ? daten.vorschlag : null;
@@ -394,10 +437,13 @@ export function Altpruefungen({
     <section className="altpruefungen stapel" aria-labelledby={`alt-${fachId}`}>
       <h2 id={`alt-${fachId}`}>
         <Hilfe
-          name="Altprüfungen"
-          text="Altprüfungen sind echte Prüfungen früherer Jahre. Eine Probeprüfung rechnest du am Stück, mit Uhr und Selbstkorrektur."
+          name={tr("Altprüfungen", "Past exams")}
+          text={tr(
+            "Altprüfungen sind echte Prüfungen früherer Jahre. Eine Probeprüfung rechnest du am Stück, mit Uhr und Selbstkorrektur.",
+            "Past exams are real exams from previous years. Take a mock exam in one sitting, with a timer and self-grading.",
+          )}
         >
-          Altprüfungen
+          {tr("Altprüfungen", "Past exams")}
         </Hilfe>
       </h2>
 
@@ -409,26 +455,26 @@ export function Altpruefungen({
             onProbe({
               art: "weiter",
               probe: z.probe,
-              titel: z.titel ?? "Probeprüfung",
+              titel: z.titel ?? tr("Probeprüfung", "Mock exam"),
               pruefung: daten.pruefungen.find((p) => p.id === z.pruefung),
             })
           }
         >
           {z.phase === "abgegeben"
-            ? "Selbstkorrektur fortsetzen"
-            : "Laufende Probeprüfung fortsetzen"}
+            ? tr("Selbstkorrektur fortsetzen", "Continue self-grading")
+            : tr("Laufende Probeprüfung fortsetzen", "Resume active mock exam")}
           {z.titel && ` (${z.titel})`}
         </button>
       ))}
 
-      {echte.length === 0 && <p className="gedaempft">Noch keine Altprüfungen.</p>}
+      {echte.length === 0 && <p className="gedaempft">{tr("Noch keine Altprüfungen.", "No past exams yet.")}</p>}
 
       <div className="pruefung-knoepfe">
         <button type="button" onClick={() => setImportOffen(true)}>
-          PDF importieren
+          {tr("PDF importieren", "Import PDF")}
         </button>
         <button type="button" onClick={() => setMuendlichOffen(true)}>
-          Mündliche Prüfung starten
+          {tr("Mündliche Prüfung starten", "Start oral exam")}
         </button>
       </div>
 
@@ -452,19 +498,20 @@ export function Altpruefungen({
       {aufsparen.map((a) => (
         <div key={a.vorschlag} className="vorschlag" data-testid="aufsparen-vorschlag">
           <span className="klein gedaempft">
-            Vorschlag {a.quelle === "bruecke" ? "von Claude" : "vom Tutor"}
-            {a.t && `, ${new Date(a.t).toLocaleDateString("de-AT", { day: "numeric", month: "numeric" })}`}
+            {tr("Vorschlag", "Suggestion")}{" "}
+            {a.quelle === "bruecke" ? tr("von Claude", "from Claude") : tr("vom Tutor", "from tutor")}
+            {a.t && `, ${new Date(a.t).toLocaleDateString(appLocale(sprache), { day: "numeric", month: "numeric" })}`}
           </span>
           <p>
-            {a.pruefungen.map((id) => daten.pruefungen.find((p) => p.id === id)?.titel ?? "Prüfung").join(", ")} als
-            Probe aufsparen.
+            {a.pruefungen.map((id) => daten.pruefungen.find((p) => p.id === id)?.titel ?? tr("Prüfung", "Exam")).join(", ")}{" "}
+            {tr("als Probe aufsparen.", "— reserve as a mock exam.")}
             {a.grund && <span className="klein gedaempft"> {a.grund}</span>}
           </p>
           <p className="zeile">
             <button className="primaer" onClick={() => void entscheide(a.vorschlag, true)}>
-              Aufsparen
+              {tr("Aufsparen", "Reserve")}
             </button>
-            <button onClick={() => void entscheide(a.vorschlag, false)}>Nein</button>
+            <button onClick={() => void entscheide(a.vorschlag, false)}>{tr("Nein", "No")}</button>
           </p>
         </div>
       ))}
@@ -472,14 +519,14 @@ export function Altpruefungen({
       {vorschlag && vorgeschlagen && (
         <p className="vorschlag">
           <span>{vorschlagText(vorgeschlagen.datum)}</span>
-          <button onClick={() => void setzeUnberuehrt(vorgeschlagen.id, true)}>Zurückhalten</button>
+          <button onClick={() => void setzeUnberuehrt(vorgeschlagen.id, true)}>{tr("Zurückhalten", "Hold back")}</button>
           <button
             onClick={() => {
               ausgeblendet.add(vorschlag.pruefung);
               neuZeichnen((n) => n + 1);
             }}
           >
-            Alles üben
+            {tr("Alles üben", "Practice all")}
           </button>
         </p>
       )}
@@ -495,12 +542,20 @@ export function Altpruefungen({
       {unberuehrte.length > 0 && (
         <p className="gedaempft hinweis">
           {unberuehrte.length === 1
-            ? "Die unberührte Prüfung bleibt für die Probeprüfung zurückgehalten."
-            : "Die unberührten Prüfungen bleiben für die Probeprüfung zurückgehalten."}{" "}
+            ? tr(
+                "Die unberührte Prüfung bleibt für die Probeprüfung zurückgehalten.",
+                "The untouched exam stays reserved for the mock exam.",
+              )
+            : tr(
+                "Die unberührten Prüfungen bleiben für die Probeprüfung zurückgehalten.",
+                "The untouched exams stay reserved for mock exams.",
+              )}{" "}
           {/* UI3: one button per exam, named by its date once there is more than one. */}
           {unberuehrte.map((p) => (
             <button key={p.id} onClick={() => void setzeUnberuehrt(p.id, false)}>
-              {unberuehrte.length === 1 ? "Doch üben" : `${pruefungName(p)} doch üben`}
+              {unberuehrte.length === 1
+                ? tr("Doch üben", "Practice anyway")
+                : tr(`${pruefungName(p)} doch üben`, `Practice ${pruefungName(p)} anyway`)}
             </button>
           ))}
         </p>
@@ -508,8 +563,14 @@ export function Altpruefungen({
 
       <section className="stapel ki-proben" aria-labelledby={`ki-${fachId}`}>
         <h3 id={`ki-${fachId}`}>
-          <Hilfe name="KI-Probeprüfungen" text="Zählen nie als echte Prüfung, weder hier noch in „Wo die Punkte liegen“.">
-            KI-Probeprüfungen
+          <Hilfe
+            name={tr("KI-Probeprüfungen", "AI mock exams")}
+            text={tr(
+              "Zählen nie als echte Prüfung, weder hier noch in „Wo die Punkte liegen“.",
+              "Never count as real exams, neither here nor in “Where the points are”.",
+            )}
+          >
+            {tr("KI-Probeprüfungen", "AI mock exams")}
           </Hilfe>
         </h3>
         {kiProben.length > 0 && (
@@ -534,8 +595,11 @@ export function Altpruefungen({
         <details className="gedaempft kaputt">
           <summary>
             {daten.kaputt.length === 1
-              ? "Eine Prüfungsdatei konnte nicht gelesen werden."
-              : `${daten.kaputt.length} Prüfungsdateien konnten nicht gelesen werden.`}
+              ? tr("Eine Prüfungsdatei konnte nicht gelesen werden.", "One exam file could not be read.")
+              : tr(
+                  `${daten.kaputt.length} Prüfungsdateien konnten nicht gelesen werden.`,
+                  `${daten.kaputt.length} exam files could not be read.`,
+                )}
           </summary>
           <ul>
             {daten.kaputt.map((k) => (

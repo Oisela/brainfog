@@ -15,8 +15,9 @@ import { bringeInSicht, marke, mitlaufZiel, type SchrittMarke } from "./mitlaufe
 import { type Steuerung, type SpielerZustand } from "./steuerung";
 import { istBedienelement, istTextfeld, spielerTaste } from "./tasten";
 import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
-import { bilanz, lerntInLektion, messwertText, STUFEN_SATZ, stufenName } from "./spieler-darstellung";
+import { bilanz, lerntInLektion, messwertText, stufenName, stufenSatz } from "./spieler-darstellung";
 import type { Fehlertyp, HaengerWahl, SchrittAnsicht, Stand, WettAnsicht } from "./typen";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 
 export type AppletLage = { art: "laedt" } | { art: "da"; quelle: AppletQuelle } | { art: "fehlt" };
 
@@ -43,6 +44,8 @@ export function useSpieler(steuerung: Steuerung): SpielerZustand {
  * the right, and the tutor in a bar of its own beside all of it. Keyboard first, see `tasten.ts`.
  */
 export function Spieler({ steuerung, applet, onZurueck, empfehlung = null }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const z = useSpieler(steuerung);
   const farbschema = useFarbschema();
   const [auswahl, setAuswahl] = useState<number[]>([]);
@@ -138,9 +141,9 @@ export function Spieler({ steuerung, applet, onZurueck, empfehlung = null }: Pro
           aria-label={stand.titel}
         >
           <div className="spieler-schritte" ref={spalteRef}>
-            <nav className="brotkrumen klein" aria-label="Pfad">
+            <nav className="brotkrumen klein" aria-label={tr("Pfad", "Breadcrumb")}>
               <button className="verweis" onClick={onZurueck}>
-                Lektionen
+                {tr("Lektionen", "Lessons")}
               </button>
               <span aria-hidden="true">/</span>
               <span aria-current="page">{stand.titel}</span>
@@ -148,11 +151,11 @@ export function Spieler({ steuerung, applet, onZurueck, empfehlung = null }: Pro
             <header className="spieler-kopf">
               <h1>{stand.titel}</h1>
               {/* The mask as a plain letter: no stage colors while the Lernzentrale keeps the stages. */}
-              <span className="spieler-stufe" title={STUFEN_SATZ[a.stufe]}>
+              <span className="spieler-stufe" title={stufenSatz(a.stufe, sprache)}>
                 <span className="modus-zeichen" aria-hidden="true">
                   {a.stufe}
                 </span>
-                <span className="klein gedaempft">{stufenName(a.stufe)}</span>
+                <span className="klein gedaempft">{stufenName(a.stufe, sprache)}</span>
               </span>
             </header>
             <Markdown text={a.einleitung} />
@@ -161,7 +164,10 @@ export function Spieler({ steuerung, applet, onZurueck, empfehlung = null }: Pro
             ))}
             {ausDemKopf && (
               <p className="spieler-kopfbild klein">
-                Ohne Applet: skizziere das Bild selbst, auf Papier oder im Kopf, bevor du weitergehst.
+                {tr(
+                  "Ohne Applet: skizziere das Bild selbst, auf Papier oder im Kopf, bevor du weitergehst.",
+                  "No applet: sketch the figure yourself, on paper or in your head, before continuing.",
+                )}
               </p>
             )}
             {a.schritte.map((s, i) => (
@@ -196,9 +202,9 @@ export function Spieler({ steuerung, applet, onZurueck, empfehlung = null }: Pro
                   onKeinApplet={() => steuerung.appletFehlt()}
                 />
               ) : applet.art === "laedt" ? (
-                <p className="gedaempft">Applet lädt …</p>
+                <p className="gedaempft">{tr("Applet lädt …", "Loading applet …")}</p>
               ) : (
-                <p className="gedaempft">Ohne Applet.</p>
+                <p className="gedaempft">{tr("Ohne Applet.", "No applet.")}</p>
               )}
             </div>
           )}
@@ -247,6 +253,13 @@ interface SchrittProps {
 
 /** One revealed step in the left column. Only the current one highlights new terms. */
 export function SchrittBlock({ s, aktuell, onErklaerung }: SchrittProps) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const checkNamen = sprache === "en" ? CHECK_NAME_EN : CHECK_NAME_DE;
+  const pflichtTitel = tr(
+    "Dieser Fehlertyp hat sich bei dir gehäuft. Der Check bleibt Pflicht, bis er dreimal sauber war.",
+    "This error type has come up repeatedly. The check stays mandatory until it is clean three times.",
+  );
   return (
     <article className={aktuell ? "schritt aktuell" : "schritt"} data-schritt={s.id}>
       <h2>{s.titel}</h2>
@@ -254,10 +267,10 @@ export function SchrittBlock({ s, aktuell, onErklaerung }: SchrittProps) {
         <Markdown text={s.erklaerung} />
       ) : s.erklaerung_verfuegbar ? (
         aktuell && (
-          <button onClick={onErklaerung}>Erklärung zeigen</button>
+          <button onClick={onErklaerung}>{tr("Erklärung zeigen", "Show explanation")}</button>
         )
       ) : (
-        <p className="gedaempft">Verdeckt. Erst dein eigener Versuch.</p>
+        <p className="gedaempft">{tr("Verdeckt. Erst dein eigener Versuch.", "Hidden. Try on your own first.")}</p>
       )}
       {s.bilder.map((b, i) => (
         <Abbildung key={i} pfad={b.pfad} text={b.text} />
@@ -274,7 +287,7 @@ export function SchrittBlock({ s, aktuell, onErklaerung }: SchrittProps) {
       )}
       {s.loesung !== null && (
         <div className="schritt-loesung">
-          <p className="gedaempft">Lösung</p>
+          <p className="gedaempft">{tr("Lösung", "Solution")}</p>
           <Markdown text={s.loesung} />
         </div>
       )}
@@ -283,10 +296,10 @@ export function SchrittBlock({ s, aktuell, onErklaerung }: SchrittProps) {
           {s.checks.map((c) => (
             <li key={c.buchstabe} className={c.pflicht ? "pflicht" : undefined} data-pflicht={c.pflicht ? "" : undefined}>
               <span className="schritt-check-name">
-                {CHECK_NAME[c.buchstabe] ?? c.buchstabe}
+                {checkNamen[c.buchstabe] ?? c.buchstabe}
                 {c.pflicht && (
-                  <span className="schritt-check-pflicht" title={PFLICHT_TITEL}>
-                    Pflicht
+                  <span className="schritt-check-pflicht" title={pflichtTitel}>
+                    {tr("Pflicht", "Required")}
                   </span>
                 )}
               </span>
@@ -300,38 +313,47 @@ export function SchrittBlock({ s, aktuell, onErklaerung }: SchrittProps) {
 }
 
 /** The check bar E/G/V/O, written out: a lone letter in front of a sentence reads like a stray mark. */
-const CHECK_NAME: Record<string, string> = {
+const CHECK_NAME_DE: Record<string, string> = {
   E: "Einheit",
   G: "Grenzfall",
   V: "Vorzeichen",
   O: "Größenordnung",
 };
 
-/** The one line that explains a mandatory check (docs/PLAN.md: every duty explains itself once). */
-const PFLICHT_TITEL = "Dieser Fehlertyp hat sich bei dir gehäuft. Der Check bleibt Pflicht, bis er dreimal sauber war.";
+const CHECK_NAME_EN: Record<string, string> = {
+  E: "Units",
+  G: "Limiting case",
+  V: "Sign",
+  O: "Order of magnitude",
+};
 
 /** The answers of „Woran lag's?“ in the order of docs/PLAN.md §4. */
-const FEHLERTYPEN: readonly { typ: Fehlertyp; text: string }[] = [
-  { typ: "modell", text: "Modell" },
-  { typ: "gueltigkeit", text: "Gültigkeit" },
-  { typ: "konzept", text: "Konzept" },
-  { typ: "faktor", text: "Faktor/Vorzeichen" },
-  { typ: "einheit", text: "Einheit" },
-  { typ: "mathe", text: "Mathe" },
-  { typ: "lesen", text: "Lesen" },
-  { typ: "zeit", text: "Zeit" },
-];
+function fehlertypenOptionen(sprache: AppSprache): readonly { typ: Fehlertyp; text: string }[] {
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  return [
+    { typ: "modell", text: tr("Modell", "Model") },
+    { typ: "gueltigkeit", text: tr("Gültigkeit", "Validity") },
+    { typ: "konzept", text: tr("Konzept", "Concept") },
+    { typ: "faktor", text: tr("Faktor/Vorzeichen", "Factor/sign") },
+    { typ: "einheit", text: tr("Einheit", "Unit") },
+    { typ: "mathe", text: tr("Mathe", "Math") },
+    { typ: "lesen", text: tr("Lesen", "Reading") },
+    { typ: "zeit", text: tr("Zeit", "Time") },
+  ];
+}
 
 /**
  * „Woran lag's?“ after a wrong answer of unknown type, once the solution is in view: one click
  * names the type, Esc or „Überspringen“ drops the question. Neither costs anything.
  */
 export function WoranFrage({ steuerung }: { steuerung: Steuerung }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
-    <div className="feld-woran" role="group" aria-label="Woran lag's?" data-testid="woran-frage">
-      <p className="klein">Woran lag's?</p>
+    <div className="feld-woran" role="group" aria-label={tr("Woran lag's?", "What went wrong?")} data-testid="woran-frage">
+      <p className="klein">{tr("Woran lag's?", "What went wrong?")}</p>
       <div className="feld-woran-typen">
-        {FEHLERTYPEN.map((f) => (
+        {fehlertypenOptionen(sprache).map((f) => (
           <button key={f.typ} data-typ={f.typ} onClick={() => void steuerung.tu({ art: "fehlertyp", typ: f.typ })}>
             {f.text}
           </button>
@@ -339,22 +361,30 @@ export function WoranFrage({ steuerung }: { steuerung: Steuerung }) {
         <button
           className="feld-woran-weg"
           data-testid="woran-weg"
-          title="Überspringen, kostet nichts"
+          title={tr("Überspringen, kostet nichts", "Skip, no penalty")}
           onClick={() => void steuerung.tu({ art: "fehlertyp_weg" })}
         >
-          Überspringen <kbd>Esc</kbd>
+          {tr("Überspringen", "Skip")} <kbd>Esc</kbd>
         </button>
       </div>
     </div>
   );
 }
 
-const ERGEBNIS: Record<string, string> = {
+const ERGEBNIS_DE: Record<string, string> = {
   richtig: "Stimmt.",
   falsch: "Noch nicht.",
   faktor_vorzeichen: "Fast: bis auf einen Faktor.",
   einheit: "Die Einheit passt nicht.",
   unlesbar: "Das kann ich nicht lesen.",
+};
+
+const ERGEBNIS_EN: Record<string, string> = {
+  richtig: "Correct.",
+  falsch: "Not quite.",
+  faktor_vorzeichen: "Close: off by a factor.",
+  einheit: "The unit does not match.",
+  unlesbar: "I cannot read that.",
 };
 
 /** Unsent answers by session, phase and step; a sent one leaves. */
@@ -372,6 +402,9 @@ interface FeldProps {
 
 /** The right column: what the learner does now. */
 export function Feld({ steuerung, stand, aktuell, auswahl, setAuswahl, onZurueck, empfehlung = null }: FeldProps) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const ergebnisMap = sprache === "en" ? ERGEBNIS_EN : ERGEBNIS_DE;
   const a = stand.ansicht;
   // A draft lives beyond the player, so a switch of the tutor window or the view loses nothing.
   const schluessel = `${a.phase}:${aktuell?.id ?? ""}`;
@@ -409,9 +442,9 @@ export function Feld({ steuerung, stand, aktuell, auswahl, setAuswahl, onZurueck
   if (stand.papier) {
     return (
       <div className="feld-papier">
-        <p>Auf Papier. Die Uhr steht.</p>
+        <p>{tr("Auf Papier. Die Uhr steht.", "On paper. Timer paused.")}</p>
         <button onClick={() => void tu({ art: "papier", an: false })}>
-          Zurück <kbd>Esc</kbd>
+          {tr("Zurück", "Back")} <kbd>Esc</kbd>
         </button>
       </div>
     );
@@ -420,9 +453,9 @@ export function Feld({ steuerung, stand, aktuell, auswahl, setAuswahl, onZurueck
   if (stand.pause) {
     return (
       <div className="feld-papier">
-        <p>Pause. Die Uhr steht.</p>
+        <p>{tr("Pause. Die Uhr steht.", "Paused. Timer stopped.")}</p>
         <button onClick={() => void tu({ art: "pause_ende" })}>
-          Zurück zur Aufgabe <kbd>Esc</kbd>
+          {tr("Zurück zur Aufgabe", "Back to problem")} <kbd>Esc</kbd>
         </button>
       </div>
     );
@@ -431,7 +464,7 @@ export function Feld({ steuerung, stand, aktuell, auswahl, setAuswahl, onZurueck
   if (a.phase === "einleitung") {
     return (
       <button className="primaer" data-testid="los" onClick={() => void tu({ art: "weiter" })}>
-        Los <kbd>→</kbd>
+        {tr("Los", "Start")} <kbd>→</kbd>
       </button>
     );
   }
@@ -439,11 +472,11 @@ export function Feld({ steuerung, stand, aktuell, auswahl, setAuswahl, onZurueck
   if (a.phase === "kernaussage") {
     return (
       <Denkfeld
-        titel="Deine Kernaussage in einem Satz"
+        titel={tr("Deine Kernaussage in einem Satz", "Your key takeaway in one sentence")}
         wert={text}
         onWert={setText}
         feldRef={feldRef}
-        knopf="Abschließen"
+        knopf={tr("Abschließen", "Finish")}
         bewahrt
         onAbschicken={() => {
           gesendetHaben();
@@ -457,40 +490,40 @@ export function Feld({ steuerung, stand, aktuell, auswahl, setAuswahl, onZurueck
     const b = bilanz(a.schritte);
     return (
       <div className="feld-ende" data-testid="lektion-ende">
-        <div className="bilanz" aria-label="Bilanz der Lektion">
-          <p className="etikett">Bilanz</p>
+        <div className="bilanz" aria-label={tr("Bilanz der Lektion", "Lesson summary")}>
+          <p className="etikett">{tr("Bilanz", "Summary")}</p>
           <ul>
             <li>
-              <b>{b.allein}</b> allein gelöst
+              <b>{b.allein}</b> {tr("allein gelöst", "solved alone")}
             </li>
             <li>
-              <b>{b.mitHilfe}</b> mit Hinweis oder Lösung
+              <b>{b.mitHilfe}</b> {tr("mit Hinweis oder Lösung", "with hint or solution")}
             </li>
             <li>
-              <b>{b.offen}</b> übersprungen oder offen
+              <b>{b.offen}</b> {tr("übersprungen oder offen", "skipped or open")}
             </li>
           </ul>
         </div>
         {a.eigene_kernaussage && (
           <>
-            <p className="gedaempft">Deine Kernaussage</p>
+            <p className="gedaempft">{tr("Deine Kernaussage", "Your key takeaway")}</p>
             <Markdown text={a.eigene_kernaussage} />
           </>
         )}
         {a.kernaussage && (
           <>
-            <p className="gedaempft">Kernaussage der Lektion</p>
+            <p className="gedaempft">{tr("Kernaussage der Lektion", "Lesson key takeaway")}</p>
             <Markdown text={a.kernaussage} />
           </>
         )}
         <div className="feld-weiter">
           {empfehlung && (
             <button className="primaer" onClick={empfehlung.onStart}>
-              Weiter mit {empfehlung.titel}
+              {tr(`Weiter mit ${empfehlung.titel}`, `Continue with ${empfehlung.titel}`)}
             </button>
           )}
           <button className={empfehlung ? "" : "primaer"} onClick={onZurueck}>
-            Andere Lektion
+            {tr("Andere Lektion", "Other lesson")}
           </button>
         </div>
       </div>
@@ -533,7 +566,7 @@ export function Feld({ steuerung, stand, aktuell, auswahl, setAuswahl, onZurueck
           ))}
           {versuch && (
             <button className="primaer" disabled={auswahl.length === 0} onClick={abschicken}>
-              Prüfen <kbd>Strg+Enter</kbd>
+              {tr("Prüfen", "Check")} <kbd>{tr("Strg+Enter", "Ctrl+Enter")}</kbd>
             </button>
           )}
         </fieldset>
@@ -541,7 +574,7 @@ export function Feld({ steuerung, stand, aktuell, auswahl, setAuswahl, onZurueck
 
       {versuch && frage?.art !== "auswahl" && (
         <Denkfeld
-          titel={frage ? "Deine Antwort" : "Was kommt als Nächstes? Erst aus dem Kopf."}
+          titel={frage ? tr("Deine Antwort", "Your answer") : tr("Was kommt als Nächstes? Erst aus dem Kopf.", "What comes next? From memory first.")}
           wert={text}
           onWert={(t) => {
             setText(t);
@@ -553,7 +586,7 @@ export function Feld({ steuerung, stand, aktuell, auswahl, setAuswahl, onZurueck
           onFokus={(fokus) => void tu({ art: "denkfeld", fokus })}
           sicherheit={sicherheit}
           onSicherheit={setSicherheit}
-          knopf="Prüfen"
+          knopf={tr("Prüfen", "Check")}
           onAbschicken={abschicken}
         />
       )}
@@ -562,7 +595,7 @@ export function Feld({ steuerung, stand, aktuell, auswahl, setAuswahl, onZurueck
 
       {s.ergebnis && (
         <div className="feld-ergebnis" data-testid="ergebnis" data-ergebnis={s.ergebnis}>
-          <p>{ERGEBNIS[s.ergebnis]}</p>
+          <p>{ergebnisMap[s.ergebnis]}</p>
           {s.meldung && <p className="gedaempft">{s.meldung}</p>}
           {s.rueckfrage && <Markdown text={s.rueckfrage} />}
         </div>
@@ -577,39 +610,41 @@ export function Feld({ steuerung, stand, aktuell, auswahl, setAuswahl, onZurueck
 
       {weissNicht && !s.ergebnis && !s.geloest && (
         <div className="feld-weissnicht" role="status">
-          <p>Kein Problem. So kommst du weiter:</p>
+          <p>{tr("Kein Problem. So kommst du weiter:", "No problem. Here is how to move on:")}</p>
           <div className="feld-knoepfe">
             {s.erklaerung === null && s.erklaerung_verfuegbar && (
-              <button onClick={() => void tu({ art: "erklaerung" })}>Erklärung lesen</button>
+              <button onClick={() => void tu({ art: "erklaerung" })}>{tr("Erklärung lesen", "Read explanation")}</button>
             )}
             {s.hinweis_stufen > 0 && s.hinweis_verfuegbar && (
               <button className="primaer" onClick={() => void tu({ art: "hinweis" })}>
-                Hinweis <kbd>H</kbd>
+                {tr("Hinweis", "Hint")} <kbd>H</kbd>
               </button>
             )}
             {s.loesung_verfuegbar && s.loesung === null && (
-              <button onClick={() => void tu({ art: "loesung" })}>Lösung zeigen</button>
+              <button onClick={() => void tu({ art: "loesung" })}>{tr("Lösung zeigen", "Show solution")}</button>
             )}
           </div>
         </div>
       )}
 
       {falschOffen && versuch && (
-        <p className="gedaempft klein">Versuch es noch einmal, oder nimm einen Hinweis.</p>
+        <p className="gedaempft klein">
+          {tr("Versuch es noch einmal, oder nimm einen Hinweis.", "Try again, or take a hint.")}
+        </p>
       )}
 
       {s.vergleich_offen && (
         <div className="feld-vergleich">
-          <p>Vergleiche deine Antwort mit der Lösung.</p>
-          <button onClick={() => void tu({ art: "selbstvergleich", richtig: true })}>Passt</button>{" "}
-          <button onClick={() => void tu({ art: "selbstvergleich", richtig: false })}>Passt nicht</button>
+          <p>{tr("Vergleiche deine Antwort mit der Lösung.", "Compare your answer with the solution.")}</p>
+          <button onClick={() => void tu({ art: "selbstvergleich", richtig: true })}>{tr("Passt", "Matches")}</button>{" "}
+          <button onClick={() => void tu({ art: "selbstvergleich", richtig: false })}>{tr("Passt nicht", "Does not match")}</button>
         </div>
       )}
 
       <div className="feld-knoepfe">
         {versuch && !weissNicht && (
           <button data-testid="weiss-nicht" onClick={() => void tu({ art: "weiss_nicht" })}>
-            Weiß ich nicht <kbd>W</kbd>
+            {tr("Weiß ich nicht", "I don't know")} <kbd>W</kbd>
           </button>
         )}
         {s.hinweis_stufen > 0 && !(weissNicht && !s.ergebnis) && (
@@ -624,22 +659,24 @@ export function Feld({ steuerung, stand, aktuell, auswahl, setAuswahl, onZurueck
             ]
               .filter(Boolean)
               .join(" ")}
-            aria-label="Hinweis"
+            aria-label={tr("Hinweis", "Hint")}
             data-testid="hinweis"
             title={
-              s.tor === "zu" ? "Hinweise gibt es nach deinem ersten Versuch" : "Hinweis (H, im Feld Alt+H)"
+              s.tor === "zu"
+                ? tr("Hinweise gibt es nach deinem ersten Versuch", "Hints unlock after your first attempt")
+                : tr("Hinweis (H, im Feld Alt+H)", "Hint (H, inside input Alt+H)")
             }
             onClick={() => void tu({ art: "hinweis" })}
           >
-            {hinweisZuerst ? "Hinweis H" : "H"}
+            {hinweisZuerst ? tr("Hinweis H", "Hint H") : "H"}
           </button>
         )}
         {/* After „Weiß ich nicht“ the box above already offers the solution; once is enough. */}
         {s.loesung_verfuegbar && !(weissNicht && !s.ergebnis && !s.geloest) && (
-          <button onClick={() => void tu({ art: "loesung" })}>Lösung zeigen</button>
+          <button onClick={() => void tu({ art: "loesung" })}>{tr("Lösung zeigen", "Show solution")}</button>
         )}
         <button onClick={() => void tu({ art: "papier", an: true })}>
-          Rechne auf Papier <kbd>P</kbd>
+          {tr("Rechne auf Papier", "Work on paper")} <kbd>P</kbd>
         </button>
       </div>
 
@@ -650,21 +687,28 @@ export function Feld({ steuerung, stand, aktuell, auswahl, setAuswahl, onZurueck
           disabled={!a.weiter_moeglich}
           onClick={() => void tu({ art: "weiter" })}
         >
-          Weiter <kbd>→</kbd>
+          {tr("Weiter", "Next")} <kbd>→</kbd>
         </button>
-        <button data-testid="spaeter" onClick={() => void tu({ art: "ueberspringen" })} title="Straffrei, die Aufgabe bleibt offen">
-          Später <kbd>Esc</kbd>
+        <button
+          data-testid="spaeter"
+          onClick={() => void tu({ art: "ueberspringen" })}
+          title={tr("Straffrei, die Aufgabe bleibt offen", "No penalty; the problem stays open")}
+        >
+          {tr("Später", "Later")} <kbd>Esc</kbd>
         </button>
       </div>
     </div>
   );
 }
 
-const HAENGER_OPTIONEN: readonly { wahl: HaengerWahl; text: string; taste: string; titel: string }[] = [
-  { wahl: "kleiner_machen", text: "Kleiner machen", taste: "Alt+1", titel: "Der nächste Hinweis als Brücke" },
-  { wahl: "parken", text: "Parken", taste: "Alt+2", titel: "Straffrei offen lassen und weiter" },
-  { wahl: "pause", text: "Pause", taste: "Alt+3", titel: "Die Uhr hält an, bis du zurückkommst" },
-];
+function haengerOptionen(sprache: AppSprache): readonly { wahl: HaengerWahl; text: string; taste: string; titel: string }[] {
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  return [
+    { wahl: "kleiner_machen", text: tr("Kleiner machen", "Break down"), taste: "Alt+1", titel: tr("Der nächste Hinweis als Brücke", "Use the next hint as a bridge") },
+    { wahl: "parken", text: tr("Parken", "Park"), taste: "Alt+2", titel: tr("Straffrei offen lassen und weiter", "Leave open without penalty and move on") },
+    { wahl: "pause", text: tr("Pause", "Pause"), taste: "Alt+3", titel: tr("Die Uhr hält an, bis du zurückkommst", "Pauses the timer until you return") },
+  ];
+}
 
 /**
  * The Haenger line (K6): quiet, under the thinking field, never together with the glowing `H`
@@ -672,14 +716,16 @@ const HAENGER_OPTIONEN: readonly { wahl: HaengerWahl; text: string; taste: strin
  * hint „Kleiner machen“ stays visible but greyed out, so the line keeps its shape.
  */
 export function HaengerZeile({ steuerung, kleinerMoeglich }: { steuerung: Steuerung; kleinerMoeglich: boolean }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const aus = (wahl: HaengerWahl) => wahl === "kleiner_machen" && !kleinerMoeglich;
   return (
-    <div className="feld-haenger gedaempft" role="group" aria-label="Hänger">
-      {HAENGER_OPTIONEN.map((o, i) => (
+    <div className="feld-haenger gedaempft" role="group" aria-label={tr("Hänger", "Stuck")}>
+      {haengerOptionen(sprache).map((o, i) => (
         <Fragment key={o.wahl}>
           {i > 0 && <span aria-hidden="true">·</span>}
           <button
-            title={aus(o.wahl) ? "Kleiner geht dieser Schritt nicht" : o.titel}
+            title={aus(o.wahl) ? tr("Kleiner geht dieser Schritt nicht", "This step cannot be broken down further") : o.titel}
             disabled={aus(o.wahl)}
             onClick={() => steuerung.haenger({ art: "haenger_wahl", wahl: o.wahl })}
           >
@@ -689,8 +735,8 @@ export function HaengerZeile({ steuerung, kleinerMoeglich }: { steuerung: Steuer
       ))}
       <button
         className="feld-haenger-weg"
-        aria-label="Wegwischen"
-        title="Wegwischen (Esc)"
+        aria-label={tr("Wegwischen", "Dismiss")}
+        title={tr("Wegwischen (Esc)", "Dismiss (Esc)")}
         onClick={() => steuerung.haenger({ art: "haenger_weg" })}
       >
         ×
@@ -700,6 +746,8 @@ export function HaengerZeile({ steuerung, kleinerMoeglich }: { steuerung: Steuer
 }
 
 function Wette({ w, onWetten }: { w: WettAnsicht; onWetten: (wahl: number | string) => void }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [zahl, setZahl] = useState("");
   const st = w.stand;
   return (
@@ -728,15 +776,18 @@ function Wette({ w, onWetten }: { w: WettAnsicht; onWetten: (wahl: number | stri
               value={zahl}
               onChange={(e) => setZahl(e.target.value)}
             />{" "}
-            <button type="submit">Wetten</button>
+            <button type="submit">{tr("Wetten", "Predict")}</button>
           </form>
         ))}
-      {st.stand === "misst" && <p className="gedaempft">Schau zu, das Applet misst …</p>}
+      {st.stand === "misst" && <p className="gedaempft">{tr("Schau zu, das Applet misst …", "Watch, the applet is measuring …")}</p>}
       {st.stand === "fertig" && (
         <p className="gedaempft">
           {st.gemessen === null
-            ? "Keine Messung, die Wette zählt nicht."
-            : `Gemessen: ${messwertText(st.gemessen)}. ${st.richtig ? "Deine Vorhersage trifft." : "Anders als vorhergesagt. Woran liegt das?"}`}
+            ? tr("Keine Messung, die Wette zählt nicht.", "No measurement; prediction not counted.")
+            : tr(
+                `Gemessen: ${messwertText(st.gemessen, sprache)}. ${st.richtig ? "Deine Vorhersage trifft." : "Anders als vorhergesagt. Woran liegt das?"}`,
+                `Measured: ${messwertText(st.gemessen, sprache)}. ${st.richtig ? "Your prediction matches." : "Different from predicted. Why?"}`,
+              )}
         </p>
       )}
     </div>

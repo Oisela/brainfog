@@ -20,6 +20,7 @@ import {
 } from "./steckbrief";
 import { WasFehltNochBanner } from "./WasFehltNochBanner";
 import type { OrdnerCortex } from "./CortexUebersicht";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 
 export interface CortexDetailAnsichtProps {
   cortex: OrdnerCortex;
@@ -44,6 +45,8 @@ export function CortexDetailAnsicht({
   cortexWahl,
   onGeaendert,
 }: CortexDetailAnsichtProps) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const { geheZu } = useNavigation();
   const [durchsicht, setDurchsicht] = useState<CortexDurchsicht | null>(null);
   const [assistentSchritt, setAssistentSchritt] = useState<SteckbriefSchritt | null>(startSchritt ?? null);
@@ -164,10 +167,17 @@ export function CortexDetailAnsicht({
         setDurchsicht(res.durchsicht);
       }
       const n = res.neueDateien.length;
+      const namen = res.neueDateien.map((d) => dateiName(d.pfad)).join(", ");
       setStatusMeldung(
         n === 0
-          ? "Ordner neu geprüft: keine neuen Dateien gefunden. Manuelle Rollen blieben erhalten."
-          : `Ordner neu geprüft: ${n} neue ${n === 1 ? "Datei" : "Dateien"} hinzugefügt (${res.neueDateien.map((d) => dateiName(d.pfad)).join(", ")}). Manuelle Rollen blieben erhalten.`,
+          ? tr(
+              "Ordner neu geprüft: keine neuen Dateien gefunden. Manuelle Rollen blieben erhalten.",
+              "Folder re-checked: no new files found. Manual roles were preserved.",
+            )
+          : tr(
+              `Ordner neu geprüft: ${n} neue ${n === 1 ? "Datei" : "Dateien"} hinzugefügt (${namen}). Manuelle Rollen blieben erhalten.`,
+              `Folder re-checked: added ${n} new ${n === 1 ? "file" : "files"} (${namen}). Manual roles were preserved.`,
+            ),
       );
       window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
       onGeaendert?.();
@@ -211,9 +221,9 @@ export function CortexDetailAnsicht({
   const meta = [
     angaben?.pruefer,
     angaben?.form,
-    angaben?.dauer_min ? `${angaben.dauer_min} Min.` : null,
+    angaben?.dauer_min ? tr(`${angaben.dauer_min} Min.`, `${angaben.dauer_min} min`) : null,
     angaben?.termin,
-    erlaubt ? `Hilfsmittel: ${erlaubt}` : null,
+    erlaubt ? tr(`Hilfsmittel: ${erlaubt}`, `Aids: ${erlaubt}`) : null,
   ].filter(Boolean);
 
   return (
@@ -223,11 +233,11 @@ export function CortexDetailAnsicht({
           <button
             type="button"
             className="verweis klein"
-            aria-label="Zurück zu allen Cortexen"
-            title="Zurück zur Cortex-Übersicht"
+            aria-label={tr("Zurück zu allen Cortexen", "Back to all Cortices")}
+            title={tr("Zurück zur Cortex-Übersicht", "Back to Cortex overview")}
             onClick={onZurueck}
           >
-            ← Alle Cortexe
+            {tr("← Alle Cortexe", "← All Cortices")}
           </button>
           <h1>{cortex.ordner}</h1>
           {meta.length > 0 && <p className="klein gedaempft">{meta.join(" · ")}</p>}
@@ -237,57 +247,63 @@ export function CortexDetailAnsicht({
           <button
             type="button"
             disabled={auffrischt}
-            aria-label="Cortex-Ordner auffrischen"
-            title="Neue Dateien im Ordner ergänzen, ohne bestehende Rollen zu überschreiben"
+            aria-label={tr("Cortex-Ordner auffrischen", "Refresh Cortex folder")}
+            title={tr(
+              "Neue Dateien im Ordner ergänzen, ohne bestehende Rollen zu überschreiben",
+              "Add new files in the folder without overwriting existing roles",
+            )}
             data-testid="cortex-auffrischen-btn"
             onClick={() => void auffrischen()}
           >
-            {auffrischt ? "Frischt auf …" : "Auffrischen"}
+            {auffrischt ? tr("Frischt auf …", "Refreshing …") : tr("Auffrischen", "Refresh")}
           </button>
           <button
             type="button"
-            aria-label="Steckbrief bearbeiten"
-            title="5-Schritt-Steckbrief-Assistent öffnen"
+            aria-label={tr("Steckbrief bearbeiten", "Edit profile")}
+            title={tr("5-Schritt-Steckbrief-Assistent öffnen", "Open 5-step profile wizard")}
             data-testid="cortex-steckbrief-bearbeiten"
             onClick={() => setAssistentSchritt(1)}
           >
-            Steckbrief bearbeiten
+            {tr("Steckbrief bearbeiten", "Edit profile")}
           </button>
           <button
             type="button"
             className="primaer"
-            aria-label="Lektion starten"
-            title="Direkt eine Lektion in diesem Cortex starten"
+            aria-label={tr("Lektion starten", "Start lesson")}
+            title={tr("Direkt eine Lektion in diesem Cortex starten", "Start a lesson in this Cortex directly")}
             data-testid="cortex-direkt-lektion"
             onClick={() => direktStart("lektion")}
           >
-            Lektion starten
+            {tr("Lektion starten", "Start lesson")}
           </button>
           <button
             type="button"
-            aria-label="Übung starten"
-            title="Direkt eine Übung in diesem Cortex starten"
+            aria-label={tr("Übung starten", "Start exercise")}
+            title={tr("Direkt eine Übung in diesem Cortex starten", "Start an exercise in this Cortex directly")}
             data-testid="cortex-direkt-uebung"
             onClick={() => direktStart("uebung")}
           >
-            Übung starten
+            {tr("Übung starten", "Start exercise")}
           </button>
           <button
             type="button"
-            aria-label="Probeprüfung starten"
-            title="Direkt eine Probeprüfung mit den gespeicherten Hilfsmitteln starten"
+            aria-label={tr("Probeprüfung starten", "Start mock exam")}
+            title={tr(
+              "Direkt eine Probeprüfung mit den gespeicherten Hilfsmitteln starten",
+              "Start a mock exam directly with the saved exam aids",
+            )}
             data-testid="cortex-direkt-probe"
             onClick={() => direktStart("probe")}
           >
-            Probeprüfung
+            {tr("Probeprüfung", "Mock exam")}
           </button>
           <button
             type="button"
-            aria-label="In Dateien öffnen"
-            title="Ordner in der Dateien-Ansicht öffnen"
+            aria-label={tr("In Dateien öffnen", "Open in Files")}
+            title={tr("Ordner in der Dateien-Ansicht öffnen", "Open folder in Files view")}
             onClick={() => geheZu("dateien")}
           >
-            In Dateien öffnen
+            {tr("In Dateien öffnen", "Open in Files")}
           </button>
         </div>
       </header>
@@ -298,8 +314,8 @@ export function CortexDetailAnsicht({
           <button
             type="button"
             className="verweis klein"
-            aria-label="Statusmeldung ausblenden"
-            title="Hinweis schließen"
+            aria-label={tr("Statusmeldung ausblenden", "Dismiss status message")}
+            title={tr("Hinweis schließen", "Close notice")}
             onClick={() => setStatusMeldung(null)}
           >
             <SymbolBild name="schliessen" groesse={12} />
@@ -318,9 +334,11 @@ export function CortexDetailAnsicht({
       {/* KaTeX Notation Table — always visible & directly editable */}
       <section className="cortex-karte" aria-labelledby="cortex-notation-titel">
         <div className="cortex-karte-kopf">
-          <h2 id="cortex-notation-titel">Verbindliche Notation (KaTeX)</h2>
+          <h2 id="cortex-notation-titel">{tr("Verbindliche Notation (KaTeX)", "Binding notation (KaTeX)")}</h2>
           <span className="klein gedaempft">
-            {hauptskriptPfad ? `Quelle: ${kurzPfad(hauptskriptPfad)}` : "Kein Hauptskriptum festgelegt"}
+            {hauptskriptPfad
+              ? tr(`Quelle: ${kurzPfad(hauptskriptPfad)}`, `Source: ${kurzPfad(hauptskriptPfad)}`)
+              : tr("Kein Hauptskriptum festgelegt", "No main script set")}
           </span>
         </div>
         <NotationsTabelle
@@ -328,7 +346,10 @@ export function CortexDetailAnsicht({
           onAendern={
             angaben
               ? (neu: CortexNotationsEintrag[]) =>
-                  void speichernTeil((alt) => ({ ...alt, notation: neu }), "Notationstabelle gespeichert.")
+                  void speichernTeil(
+                    (alt) => ({ ...alt, notation: neu }),
+                    tr("Notationstabelle gespeichert.", "Notation table saved."),
+                  )
               : undefined
           }
         />
@@ -337,13 +358,16 @@ export function CortexDetailAnsicht({
       {/* Collapsible Lists (WF6 Step 5) */}
       <details className="cortex-klapp" data-testid="cortex-klapp-quellen">
         <summary>
-          <span>Quellen &amp; Altprüfungen</span>
+          <span>{tr("Quellen & Altprüfungen", "Sources & past exams")}</span>
           <span className="klein gedaempft">
-            {dateien.length} Dateien · {alte.length} Altprüfungen ({aufgespartSet.size} aufgespart)
+            {tr(
+              `${dateien.length} Dateien · ${alte.length} Altprüfungen (${aufgespartSet.size} aufgespart)`,
+              `${dateien.length} files · ${alte.length} past exams (${aufgespartSet.size} reserved)`,
+            )}
           </span>
         </summary>
         {dateien.length === 0 ? (
-          <p className="klein gedaempft">Noch keine Dateien in diesem Cortex-Ordner.</p>
+          <p className="klein gedaempft">{tr("Noch keine Dateien in diesem Cortex-Ordner.", "No files in this Cortex folder yet.")}</p>
         ) : (
           <ul className="cortex-quellen-liste">
             {dateien.map((d) => {
@@ -361,23 +385,29 @@ export function CortexDetailAnsicht({
                       type="button"
                       role="switch"
                       aria-checked={istAufgespart}
-                      aria-label={`Aufgespart für ${kurzPfad(d.pfad)}`}
+                      aria-label={tr(`Aufgespart für ${kurzPfad(d.pfad)}`, `Reserved for ${kurzPfad(d.pfad)}`)}
                       title={
                         istAufgespart
-                          ? "Aufgespart aktiv: für Lektionen & Übungen gesperrt"
-                          : "Für Probeprüfung aufsparen"
+                          ? tr("Aufgespart aktiv: für Lektionen & Übungen gesperrt", "Reserved active: locked for lessons & exercises")
+                          : tr("Für Probeprüfung aufsparen", "Reserve for mock exam")
                       }
                       className={istAufgespart ? "cortex-aufgespart-btn aktiv" : "cortex-aufgespart-btn"}
                       onClick={() =>
                         void speichernTeil(
                           (alt) => aufgespartUmschalten(alt, d.kennung, !istAufgespart),
                           istAufgespart
-                            ? `„${kurzPfad(d.pfad)}“ wieder für Übungen freigegeben.`
-                            : `„${kurzPfad(d.pfad)}“ aufgespart (für Lektionen & Übungen gesperrt).`,
+                            ? tr(
+                                `„${kurzPfad(d.pfad)}“ wieder für Übungen freigegeben.`,
+                                `“${kurzPfad(d.pfad)}” unlocked for exercises again.`,
+                              )
+                            : tr(
+                                `„${kurzPfad(d.pfad)}“ aufgespart (für Lektionen & Übungen gesperrt).`,
+                                `“${kurzPfad(d.pfad)}” reserved (locked for lessons & exercises).`,
+                              ),
                         )
                       }
                     >
-                      {istAufgespart ? "Aufgespart (gesperrt)" : "Aufsparen"}
+                      {istAufgespart ? tr("Aufgespart (gesperrt)", "Reserved (locked)") : tr("Aufsparen", "Reserve")}
                     </button>
                   )}
                 </li>
@@ -390,17 +420,19 @@ export function CortexDetailAnsicht({
       {(angaben?.vorwissen || (angaben?.verknuepft?.length ?? 0) > 0) && (
         <details className="cortex-klapp" data-testid="cortex-klapp-vorwissen">
           <summary>
-            <span>Vorwissen &amp; Verknüpfungen</span>
-            <span className="klein gedaempft">{(angaben?.verknuepft ?? []).length} verknüpft</span>
+            <span>{tr("Vorwissen & Verknüpfungen", "Prior knowledge & links")}</span>
+            <span className="klein gedaempft">
+              {tr(`${(angaben?.verknuepft ?? []).length} verknüpft`, `${(angaben?.verknuepft ?? []).length} linked`)}
+            </span>
           </summary>
           {angaben?.vorwissen && (
             <p className="klein">
-              <strong>Vorwissen:</strong> {angaben.vorwissen}
+              <strong>{tr("Vorwissen:", "Prior knowledge:")}</strong> {angaben.vorwissen}
             </p>
           )}
           {(angaben?.verknuepft?.length ?? 0) > 0 && (
             <p className="klein gedaempft">
-              <strong>Verknüpfte Cortexe:</strong> {angaben!.verknuepft!.join(", ")}
+              <strong>{tr("Verknüpfte Cortexe:", "Linked Cortices:")}</strong> {angaben!.verknuepft!.join(", ")}
             </p>
           )}
         </details>

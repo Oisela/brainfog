@@ -9,6 +9,7 @@ import {
   type ThemenAuswertung,
   type ThemenStand,
 } from "./api";
+import { appLocale, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "./pruefung.css";
 
 /** Maximum number of follow-up rounds per topic, matching `lern-agent::muendlich_modus`. */
@@ -54,18 +55,22 @@ export interface MuendlichPruefungProps {
   aufnahme?: Aufnahme;
 }
 
-const STAND_META: Record<ThemenStand, { symbol: string; text: string; klasse: string }> = {
-  unsicher: { symbol: "●", text: "Unsicher", klasse: "unsicher" },
-  offen: { symbol: "○", text: "Offen", klasse: "offen" },
-  sitzt: { symbol: "✓", text: "Sitzt", klasse: "sitzt" },
-};
+function standMeta(sprache: AppSprache): Record<ThemenStand, { symbol: string; text: string; klasse: string }> {
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  return {
+    unsicher: { symbol: "●", text: tr("Unsicher", "Uncertain"), klasse: "unsicher" },
+    offen: { symbol: "○", text: tr("Offen", "Open"), klasse: "offen" },
+    sitzt: { symbol: "✓", text: tr("Sitzt", "Solid"), klasse: "sitzt" },
+  };
+}
 
-const SPRACH_TEXT: Record<SprachStatus, string> = {
-  inaktiv: "Sprache: Aus",
-  bereit: "Sprache: Bereit",
-  hoert_zu: "Sprache: Hört zu",
-  nicht_verfuegbar: "Sprache: Nicht verfügbar",
-};
+function sprachText(sprache: AppSprache, status: SprachStatus): string {
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  if (status === "inaktiv") return tr("Sprache: Aus", "Voice: Off");
+  if (status === "bereit") return tr("Sprache: Bereit", "Voice: Ready");
+  if (status === "hoert_zu") return tr("Sprache: Hört zu", "Voice: Listening");
+  return tr("Sprache: Nicht verfügbar", "Voice: Unavailable");
+}
 
 function formatiereQuote(quote?: number | null): string | null {
   if (quote == null || !Number.isFinite(quote)) return null;
@@ -73,32 +78,43 @@ function formatiereQuote(quote?: number | null): string | null {
   return `${prozent} %`;
 }
 
-function formatiereDatum(iso?: string | null): string | null {
+function formatiereDatum(iso: string | null | undefined, sprache: AppSprache): string | null {
   const ms = iso ? Date.parse(iso) : NaN;
   if (!Number.isFinite(ms)) return null;
-  return new Date(ms).toLocaleDateString("de-AT");
+  return new Date(ms).toLocaleDateString(appLocale(sprache));
 }
 
-function phaseBezeichnung(phase: PruefPhase): string {
+function phaseBezeichnung(phase: PruefPhase, sprache: AppSprache): string {
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   switch (phase.phase) {
     case "bereit":
-      return "Bereit";
+      return tr("Bereit", "Ready");
     case "frage":
-      return "Frage";
+      return tr("Frage", "Question");
     case "nachbohren":
-      return `Nachbohren ${phase.runde}/${MAX_NACHBOHR_RUNDEN}`;
+      return tr(`Nachbohren ${phase.runde}/${MAX_NACHBOHR_RUNDEN}`, `Follow-up ${phase.runde}/${MAX_NACHBOHR_RUNDEN}`);
     case "bewertet":
-      return "Bewertet";
+      return tr("Bewertet", "Rated");
   }
 }
 
-function standardFrageText(thema: string, phase: PruefPhase): string {
+function standardFrageText(thema: string, phase: PruefPhase, sprache: AppSprache): string {
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   if (phase.phase === "nachbohren") {
     return phase.runde >= MAX_NACHBOHR_RUNDEN
-      ? `Letzte Nachfrage (${phase.runde}/${MAX_NACHBOHR_RUNDEN}) zu „${thema}“: Welcher Grenzfall oder welche Voraussetzung gilt hier?`
-      : `Nachfrage (${phase.runde}/${MAX_NACHBOHR_RUNDEN}) zu „${thema}“: Präzisiere deinen zentralen Schritt ohne Hilfsmittel.`;
+      ? tr(
+          `Letzte Nachfrage (${phase.runde}/${MAX_NACHBOHR_RUNDEN}) zu „${thema}“: Welcher Grenzfall oder welche Voraussetzung gilt hier?`,
+          `Final follow-up (${phase.runde}/${MAX_NACHBOHR_RUNDEN}) on “${thema}”: Which limiting case or assumption applies here?`,
+        )
+      : tr(
+          `Nachfrage (${phase.runde}/${MAX_NACHBOHR_RUNDEN}) zu „${thema}“: Präzisiere deinen zentralen Schritt ohne Hilfsmittel.`,
+          `Follow-up (${phase.runde}/${MAX_NACHBOHR_RUNDEN}) on “${thema}”: Clarify your key step without aids.`,
+        );
   }
-  return `Erkläre „${thema}“ frei in eigenen Worten – ohne Hinweise oder Zwischenschritte.`;
+  return tr(
+    `Erkläre „${thema}“ frei in eigenen Worten – ohne Hinweise oder Zwischenschritte.`,
+    `Explain “${thema}” freely in your own words — without hints or intermediate steps.`,
+  );
 }
 
 /**
@@ -117,13 +133,17 @@ function FachPruefung({
   initialDauerMin,
   initialThemen,
   sprachStatus,
-  frageText = standardFrageText,
+  frageText,
   onPrueferPrompt,
   onAntwortGesendet,
   onBewertet,
   onRundeBeendet,
   aufnahme,
 }: MuendlichPruefungProps) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const metaMap = standMeta(sprache);
+  const frageErzeugen = frageText ?? ((thema: string, p: PruefPhase) => standardFrageText(thema, p, sprache));
   const antwortId = useId();
   const begruendungId = useId();
   const antwortFeldRef = useRef<HTMLTextAreaElement>(null);
@@ -249,8 +269,8 @@ function FachPruefung({
     const bereinigteBegruendung =
       begruendung.trim() ||
       (urteil === "sitzt"
-        ? "Sicher und eigenständig erklärt."
-        : "Noch unsicher – erneut abfragen.");
+        ? tr("Sicher und eigenständig erklärt.", "Explained confidently and independently.")
+        : tr("Noch unsicher – erneut abfragen.", "Still uncertain — revisit later."));
     const ergebnis: ThemenErgebnis = {
       thema: aktuellesThema,
       urteil,
@@ -273,12 +293,12 @@ function FachPruefung({
     <>
       {zeigeStart && (
         <p className="klein gedaempft" role="status">
-          Prüfung wird vorbereitet …
+          {tr("Prüfung wird vorbereitet …", "Preparing exam …")}
         </p>
       )}
       {startFehler && (
         <div className="pruefung-fehler-box" role="alert" data-testid="mp-start-fehler">
-          Die Prüfung konnte nicht starten, versuche es noch einmal: {startFehler}
+          {tr("Die Prüfung konnte nicht starten, versuche es noch einmal:", "Could not start the exam, please try again:")} {startFehler}
         </div>
       )}
     </>
@@ -286,21 +306,24 @@ function FachPruefung({
 
   if (phase.phase === "bereit") {
     return (
-      <section className="stapel" aria-label="Mündliche Prüfung – Themenübersicht">
+      <section className="stapel" aria-label={tr("Mündliche Prüfung – Themenübersicht", "Oral exam — topic overview")}>
         <div className="pruefung-zeile-abstand">
           <div>
-            <h2 className="mp-titel">Mündliche Prüfung</h2>
+            <h2 className="mp-titel">{tr("Mündliche Prüfung", "Oral exam")}</h2>
             <p className="klein gedaempft">
-              Reihenfolge nach Priorität: Unsicher zuerst, dann offen, zuletzt älteste sichere Themen.
+              {tr(
+                "Reihenfolge nach Priorität: Unsicher zuerst, dann offen, zuletzt älteste sichere Themen.",
+                "Ordered by priority: uncertain first, then open, then oldest solid topics.",
+              )}
             </p>
             {(initialStil || initialDauerMin !== undefined) && (
               <p className="klein gedaempft" data-testid="mp-rahmen">
                 {[
-                  initialStil ? `Prüfer-Stil: ${initialStil}` : null,
+                  initialStil ? tr(`Prüfer-Stil: ${initialStil}`, `Examiner style: ${initialStil}`) : null,
                   initialDauerMin !== undefined
                     ? initialDauerMin === null
-                      ? "Dauer: offen"
-                      : `Dauer: ${initialDauerMin} min`
+                      ? tr("Dauer: offen", "Duration: open")
+                      : tr(`Dauer: ${initialDauerMin} min`, `Duration: ${initialDauerMin} min`)
                     : null,
                 ]
                   .filter(Boolean)
@@ -313,12 +336,12 @@ function FachPruefung({
               type="button"
               className="primaer"
               data-testid="mp-runde-starten"
-              title="Mündliche Prüfungsrunde in Prioritätsreihenfolge starten"
-              aria-label="Prüfungsrunde starten"
+              title={tr("Mündliche Prüfungsrunde in Prioritätsreihenfolge starten", "Start oral exam round in priority order")}
+              aria-label={tr("Prüfungsrunde starten", "Start exam round")}
               disabled={startet}
               onClick={() => void themaStarten(themen.map((t) => t.thema), 0)}
             >
-              Prüfungsrunde starten
+              {tr("Prüfungsrunde starten", "Start exam round")}
             </button>
           )}
         </div>
@@ -327,37 +350,39 @@ function FachPruefung({
 
         {ladeFehler ? (
           <div className="pruefung-fehler-box" role="alert" data-testid="mp-lade-fehler">
-            <span>Der Themen-Stand konnte nicht geladen werden: {ladeFehler}</span>
+            <span>{tr(`Der Themen-Stand konnte nicht geladen werden: ${ladeFehler}`, `Could not load topic status: ${ladeFehler}`)}</span>
             <button
               type="button"
               data-testid="mp-neu-laden"
-              title="Themen-Stand noch einmal laden"
-              aria-label="Themen-Stand noch einmal laden"
+              title={tr("Themen-Stand noch einmal laden", "Reload topic status")}
+              aria-label={tr("Themen-Stand noch einmal laden", "Reload topic status")}
               onClick={() => {
                 setLadeFehler(null);
                 setLadeVersuch((n) => n + 1);
               }}
             >
-              Erneut versuchen
+              {tr("Erneut versuchen", "Try again")}
             </button>
           </div>
         ) : themen === null ? (
           zeigeLaden && (
             <p className="klein gedaempft" role="status">
-              Themen-Stand wird geladen …
+              {tr("Themen-Stand wird geladen …", "Loading topic status …")}
             </p>
           )
         ) : themen.length === 0 ? (
           <div className="pruefung-hinweis" role="status">
-            Keine Themen für die mündliche Prüfung vorhanden. Sie erscheinen hier, sobald du in
-            diesem Fach eine mündliche Prüfung gestartet hast.
+            {tr(
+              "Keine Themen für die mündliche Prüfung vorhanden. Sie erscheinen hier, sobald du in diesem Fach eine mündliche Prüfung gestartet hast.",
+              "No topics for oral exams yet. They appear here once you start an oral exam in this subject.",
+            )}
           </div>
         ) : (
-          <ul className="mp-themen-liste" aria-label="Priorisierte Themenliste">
+          <ul className="mp-themen-liste" aria-label={tr("Priorisierte Themenliste", "Prioritized topic list")}>
             {themen.map((eintrag) => {
-              const meta = STAND_META[eintrag.stand];
+              const meta = metaMap[eintrag.stand];
               const quote = formatiereQuote(eintrag.trefferquote);
-              const zuletzt = formatiereDatum(eintrag.letzte_abfrage);
+              const zuletzt = formatiereDatum(eintrag.letzte_abfrage, sprache);
               return (
                 <li
                   key={eintrag.thema}
@@ -372,22 +397,25 @@ function FachPruefung({
                       <strong>{eintrag.thema}</strong>
                     </div>
                     <span className="klein gedaempft">
-                      {quote ? `Trefferquote: ${quote}` : "Noch nicht geprüft"}
-                      {zuletzt ? ` · Zuletzt: ${zuletzt}` : ""}
+                      {quote ? tr(`Trefferquote: ${quote}`, `Accuracy: ${quote}`) : tr("Noch nicht geprüft", "Not examined yet")}
+                      {zuletzt ? tr(` · Zuletzt: ${zuletzt}`, ` · Last: ${zuletzt}`) : ""}
                       {eintrag.versuche && eintrag.versuche > 0
-                        ? ` · ${eintrag.versuche} ${eintrag.versuche === 1 ? "Versuch" : "Versuche"}`
+                        ? tr(
+                            ` · ${eintrag.versuche} ${eintrag.versuche === 1 ? "Versuch" : "Versuche"}`,
+                            ` · ${eintrag.versuche} ${eintrag.versuche === 1 ? "attempt" : "attempts"}`,
+                          )
                         : ""}
                     </span>
                   </div>
                   <button
                     type="button"
                     data-testid="mp-thema-starten"
-                    title={`Mündliche Prüfung direkt für „${eintrag.thema}“ starten`}
-                    aria-label={`Thema ${eintrag.thema} prüfen`}
+                    title={tr(`Mündliche Prüfung direkt für „${eintrag.thema}“ starten`, `Start oral exam directly for “${eintrag.thema}”`)}
+                    aria-label={tr(`Thema ${eintrag.thema} prüfen`, `Examine topic ${eintrag.thema}`)}
                     disabled={startet}
                     onClick={() => void themaStarten([eintrag.thema], 0)}
                   >
-                    Prüfen
+                    {tr("Prüfen", "Examine")}
                   </button>
                 </li>
               );
@@ -403,58 +431,62 @@ function FachPruefung({
   const naechsteNachbohrNr = phase.phase === "nachbohren" ? phase.runde + 1 : 1;
 
   return (
-    <section className="stapel" aria-label="Mündliche Prüfung – Prüfungsmodus">
+    <section className="stapel" aria-label={tr("Mündliche Prüfung – Prüfungsmodus", "Oral exam — examination mode")}>
       <div
         className="mp-banner"
         role="status"
         aria-live="polite"
         data-testid="mp-keine-hilfe-banner"
       >
-        <strong>Prüfungsmodus · keine Hilfe</strong>
+        <strong>{tr("Prüfungsmodus · keine Hilfe", "Exam mode · no help")}</strong>
         <span className="klein">
-          Keine Tipps, keine Zwischenschritte und keine Musterlösung während der Abfrage.
+          {tr(
+            "Keine Tipps, keine Zwischenschritte und keine Musterlösung während der Abfrage.",
+            "No hints, no intermediate steps, and no sample solution during questioning.",
+          )}
         </span>
       </div>
 
       <div className="pruefung-zeile-abstand">
         <div className="pruefung-zeile">
           <span className="pruefung-chip-stand mp-phase-chip" data-testid="mp-phase-anzeige">
-            {phaseBezeichnung(phase)}
+            {phaseBezeichnung(phase, sprache)}
           </span>
           <span className="klein gedaempft">
-            Thema {index + 1} von {warteschlange.length}: <strong>{aktuellesThema}</strong>
+            {tr(`Thema ${index + 1} von ${warteschlange.length}:`, `Topic ${index + 1} of ${warteschlange.length}:`)}{" "}
+            <strong>{aktuellesThema}</strong>
           </span>
         </div>
         <div className="pruefung-zeile">
           {sprachStatus && (
             <span className="pruefung-chip-stand" data-testid="mp-sprach-status">
-              {SPRACH_TEXT[sprachStatus]}
+              {sprachText(sprache, sprachStatus)}
             </span>
           )}
           <button
             type="button"
             data-testid="mp-abbrechen"
-            title="Prüfung abbrechen und zur Themenübersicht zurückkehren"
-            aria-label="Prüfung abbrechen"
+            title={tr("Prüfung abbrechen und zur Themenübersicht zurückkehren", "Cancel exam and return to topic overview")}
+            aria-label={tr("Prüfung abbrechen", "Cancel exam")}
             onClick={zuruecksetzen}
           >
-            Abbrechen
+            {tr("Abbrechen", "Cancel")}
           </button>
         </div>
       </div>
 
       {phase.phase !== "bewertet" && aktuellesThema && (
         <>
-          <div className="muendlich-frage-box" aria-label="Aktuelle Prüfungsfrage">
-            <span className="klein gedaempft">{phaseBezeichnung(phase)}</span>
-            <p className="mp-frage-text">{frageText(aktuellesThema, phase)}</p>
+          <div className="muendlich-frage-box" aria-label={tr("Aktuelle Prüfungsfrage", "Current exam question")}>
+            <span className="klein gedaempft">{phaseBezeichnung(phase, sprache)}</span>
+            <p className="mp-frage-text">{frageErzeugen(aktuellesThema, phase)}</p>
           </div>
 
           {antworten.length > 0 && (
-            <div className="muendlich-verlauf" aria-label="Bisherige Antworten in diesem Thema">
+            <div className="muendlich-verlauf" aria-label={tr("Bisherige Antworten in diesem Thema", "Previous answers for this topic")}>
               {antworten.map((text, idx) => (
                 <div key={idx} className="muendlich-nachricht nutzer">
-                  <span className="muendlich-nachricht-rolle">Antwort {idx + 1}</span>
+                  <span className="muendlich-nachricht-rolle">{tr(`Antwort ${idx + 1}`, `Answer ${idx + 1}`)}</span>
                   <span>{text}</span>
                 </div>
               ))}
@@ -463,7 +495,7 @@ function FachPruefung({
 
           <div className="pruefung-feld">
             <div className="pruefung-zeile-abstand">
-              <label htmlFor={antwortId}>Deine Antwort</label>
+              <label htmlFor={antwortId}>{tr("Deine Antwort", "Your answer")}</label>
               <FeldDiktat feld={antwortFeldRef} wert={antwort} onWert={setAntwort} aufnahme={aufnahme} />
             </div>
             <textarea
@@ -471,7 +503,7 @@ function FachPruefung({
               ref={antwortFeldRef}
               data-testid="mp-antwort-eingabe"
               rows={3}
-              placeholder="Formuliere oder diktiere deine Antwort frei in eigenen Worten …"
+              placeholder={tr("Formuliere oder diktiere deine Antwort frei in eigenen Worten …", "Write or dictate your answer in your own words …")}
               value={antwort}
               onChange={(e) => setAntwort(e.target.value)}
             />
@@ -483,11 +515,11 @@ function FachPruefung({
               className="primaer"
               data-testid="mp-antwort-absenden"
               disabled={!antwort.trim()}
-              title="Aktuelle Antwort einreichen"
-              aria-label="Antwort absenden"
+              title={tr("Aktuelle Antwort einreichen", "Submit current answer")}
+              aria-label={tr("Antwort absenden", "Submit answer")}
               onClick={antwortAbsenden}
             >
-              Antwort absenden
+              {tr("Antwort absenden", "Submit answer")}
             </button>
             <button
               type="button"
@@ -495,26 +527,41 @@ function FachPruefung({
               disabled={!kannNachbohren}
               title={
                 kannNachbohren
-                  ? `Nachbohr-Runde ${naechsteNachbohrNr} von ${MAX_NACHBOHR_RUNDEN} starten`
-                  : `Maximal ${MAX_NACHBOHR_RUNDEN} Nachbohr-Runden erreicht`
+                  ? tr(
+                      `Nachbohr-Runde ${naechsteNachbohrNr} von ${MAX_NACHBOHR_RUNDEN} starten`,
+                      `Start follow-up round ${naechsteNachbohrNr} of ${MAX_NACHBOHR_RUNDEN}`,
+                    )
+                  : tr(
+                      `Maximal ${MAX_NACHBOHR_RUNDEN} Nachbohr-Runden erreicht`,
+                      `Maximum of ${MAX_NACHBOHR_RUNDEN} follow-up rounds reached`,
+                    )
               }
               aria-label={
                 kannNachbohren
-                  ? `Nachbohren Runde ${naechsteNachbohrNr} von ${MAX_NACHBOHR_RUNDEN}`
-                  : "Maximale Nachbohr-Runden erreicht"
+                  ? tr(
+                      `Nachbohren Runde ${naechsteNachbohrNr} von ${MAX_NACHBOHR_RUNDEN}`,
+                      `Follow-up round ${naechsteNachbohrNr} of ${MAX_NACHBOHR_RUNDEN}`,
+                    )
+                  : tr("Maximale Nachbohr-Runden erreicht", "Maximum follow-up rounds reached")
               }
               onClick={weiterNachbohren}
             >
               {kannNachbohren
-                ? `Nachbohren (${naechsteNachbohrNr}/${MAX_NACHBOHR_RUNDEN})`
-                : `Nachbohren (${MAX_NACHBOHR_RUNDEN}/${MAX_NACHBOHR_RUNDEN} erreicht)`}
+                ? tr(
+                    `Nachbohren (${naechsteNachbohrNr}/${MAX_NACHBOHR_RUNDEN})`,
+                    `Follow-up (${naechsteNachbohrNr}/${MAX_NACHBOHR_RUNDEN})`,
+                  )
+                : tr(
+                    `Nachbohren (${MAX_NACHBOHR_RUNDEN}/${MAX_NACHBOHR_RUNDEN} erreicht)`,
+                    `Follow-up (${MAX_NACHBOHR_RUNDEN}/${MAX_NACHBOHR_RUNDEN} reached)`,
+                  )}
             </button>
           </div>
 
           <div className="muendlich-bewertung">
             <div className="pruefung-feld">
               <div className="pruefung-zeile-abstand">
-                <label htmlFor={begruendungId}>Kurze Begründung für die Bewertung (optional)</label>
+                <label htmlFor={begruendungId}>{tr("Kurze Begründung für die Bewertung (optional)", "Brief reason for rating (optional)")}</label>
                 <FeldDiktat feld={begruendungFeldRef} wert={begruendung} onWert={setBegruendung} aufnahme={aufnahme} />
               </div>
               <input
@@ -522,7 +569,7 @@ function FachPruefung({
                 ref={begruendungFeldRef}
                 type="text"
                 data-testid="mp-begruendung"
-                placeholder="z. B. Herleitung sicher, Grenzfall noch unscharf"
+                placeholder={tr("z. B. Herleitung sicher, Grenzfall noch unscharf", "e.g. derivation solid, limiting case unclear")}
                 value={begruendung}
                 onChange={(e) => setBegruendung(e.target.value)}
               />
@@ -531,20 +578,20 @@ function FachPruefung({
               <button
                 type="button"
                 data-testid="mp-bewerten-sitzt"
-                title="Thema als „sitzt“ bewerten und abschließen"
-                aria-label="Thema als sitzt bewerten"
+                title={tr("Thema als „sitzt“ bewerten und abschließen", "Rate topic as solid and finish")}
+                aria-label={tr("Thema als sitzt bewerten", "Rate topic as solid")}
                 onClick={() => themaBewerten("sitzt")}
               >
-                ✓ Sitzt
+                ✓ {tr("Sitzt", "Solid")}
               </button>
               <button
                 type="button"
                 data-testid="mp-bewerten-unsicher"
-                title="Thema als „unsicher“ bewerten und abschließen"
-                aria-label="Thema als unsicher bewerten"
+                title={tr("Thema als „unsicher“ bewerten und abschließen", "Rate topic as uncertain and finish")}
+                aria-label={tr("Thema als unsicher bewerten", "Rate topic as uncertain")}
                 onClick={() => themaBewerten("unsicher")}
               >
-                ● Unsicher
+                ● {tr("Unsicher", "Uncertain")}
               </button>
             </div>
           </div>
@@ -554,14 +601,14 @@ function FachPruefung({
       {phase.phase === "bewertet" && aktuellesErgebnis && (
         <div className="muendlich-bewertung" data-testid="mp-ergebnis-box">
           <div className="pruefung-zeile-abstand">
-            <strong>Ergebnis: {aktuellesErgebnis.thema}</strong>
-            <span className={`pruefung-chip-stand ${STAND_META[aktuellesErgebnis.urteil].klasse}`}>
-              <span aria-hidden="true">{STAND_META[aktuellesErgebnis.urteil].symbol}</span>{" "}
-              {STAND_META[aktuellesErgebnis.urteil].text}
+            <strong>{tr("Ergebnis:", "Result:")} {aktuellesErgebnis.thema}</strong>
+            <span className={`pruefung-chip-stand ${metaMap[aktuellesErgebnis.urteil].klasse}`}>
+              <span aria-hidden="true">{metaMap[aktuellesErgebnis.urteil].symbol}</span>{" "}
+              {metaMap[aktuellesErgebnis.urteil].text}
             </span>
           </div>
           <p className="klein gedaempft">
-            Nachbohr-Runden: {aktuellesErgebnis.nachbohr_runden} / {MAX_NACHBOHR_RUNDEN}
+            {tr("Nachbohr-Runden:", "Follow-up rounds:")} {aktuellesErgebnis.nachbohr_runden} / {MAX_NACHBOHR_RUNDEN}
           </p>
           <p className="mp-frage-text">{aktuellesErgebnis.begruendung}</p>
           {startMeldung}
@@ -571,23 +618,23 @@ function FachPruefung({
                 type="button"
                 className="primaer"
                 data-testid="mp-naechstes-thema"
-                title="Mit dem nächsten priorisierten Thema fortfahren"
-                aria-label="Weiter zum nächsten Thema"
+                title={tr("Mit dem nächsten priorisierten Thema fortfahren", "Continue with the next prioritized topic")}
+                aria-label={tr("Weiter zum nächsten Thema", "Continue to next topic")}
                 disabled={startet}
                 onClick={() => void themaStarten(warteschlange, index + 1)}
               >
-                Nächstes Thema
+                {tr("Nächstes Thema", "Next topic")}
               </button>
             ) : (
               <button
                 type="button"
                 className="primaer"
                 data-testid="mp-runde-abschliessen"
-                title="Prüfungsrunde abschließen und zur Themenübersicht zurückkehren"
-                aria-label="Runde abschließen"
+                title={tr("Prüfungsrunde abschließen und zur Themenübersicht zurückkehren", "Finish exam round and return to topic overview")}
+                aria-label={tr("Runde abschließen", "Finish round")}
                 onClick={rundeAbschliessen}
               >
-                Runde abschließen
+                {tr("Runde abschließen", "Finish round")}
               </button>
             )}
           </div>

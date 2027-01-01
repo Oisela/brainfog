@@ -10,13 +10,17 @@ import {
   type MuendlichProtokoll,
   type PrueferStil,
 } from "./api";
+import { appLocale, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "./pruefung.css";
 
-const STILE: { wert: PrueferStil; text: string }[] = [
-  { wert: "wohlwollend", text: "Wohlwollend" },
-  { wert: "nachbohrend", text: "Nachbohrend" },
-  { wert: "streng", text: "Streng" },
-];
+function stileOptionen(sprache: AppSprache): { wert: PrueferStil; text: string }[] {
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  return [
+    { wert: "wohlwollend", text: tr("Wohlwollend", "Supportive") },
+    { wert: "nachbohrend", text: tr("Nachbohrend", "Probing") },
+    { wert: "streng", text: tr("Streng", "Strict") },
+  ];
+}
 
 /**
  * Configuration view for an oral exam (Feynman examiner mode) and list of past
@@ -46,6 +50,9 @@ export function MuendlichStart({
   onProtokollOeffnen: (protokoll: MuendlichProtokoll) => void;
   onVerbindungenOeffnen?: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const stile = stileOptionen(sprache);
   const alleThemen = Array.from(new Set([...themen, ...(initialThemen ?? [])]));
   const [gewaehlteThemen, setGewaehlteThemen] = useState<string[]>(() => initialThemen ?? []);
   const [dauer, setDauer] = useState(() =>
@@ -85,12 +92,22 @@ export function MuendlichStart({
   async function starten() {
     if (startet) return;
     if (!kiBereit) {
-      setFehler("Kein KI-Zugang eingerichtet. Öffne die Verbindungen, um eine mündliche Prüfung zu starten.");
+      setFehler(
+        tr(
+          "Kein KI-Zugang eingerichtet. Öffne die Verbindungen, um eine mündliche Prüfung zu starten.",
+          "No AI connection configured. Open Connections to start an oral exam.",
+        ),
+      );
       return;
     }
     const dauerZahl = dauer.trim() ? Number(dauer) : null;
     if (dauerZahl !== null && (!Number.isFinite(dauerZahl) || dauerZahl < 1)) {
-      setFehler("Die Dauer muss mindestens 1 Minute betragen oder leer bleiben.");
+      setFehler(
+        tr(
+          "Die Dauer muss mindestens 1 Minute betragen oder leer bleiben.",
+          "Duration must be at least 1 minute or left empty.",
+        ),
+      );
       return;
     }
     const konfig: MuendlichKonfig = {
@@ -115,21 +132,26 @@ export function MuendlichStart({
   }
 
   return (
-    <div className="stapel" aria-label={`Mündliche Prüfung ${fachTitel}`}>
+    <div className="stapel" aria-label={tr(`Mündliche Prüfung ${fachTitel}`, `Oral exam ${fachTitel}`)}>
       {!kiBereit && (
         <div className="pruefung-fehler-box" role="alert">
-          <span>Kein KI-Zugang aktiv. Für den Feynman-Prüfer wird eine KI-Verbindung benötigt.</span>
+          <span>
+            {tr(
+              "Kein KI-Zugang aktiv. Für den Feynman-Prüfer wird eine KI-Verbindung benötigt.",
+              "No AI connection active. An AI connection is required for the Feynman examiner.",
+            )}
+          </span>
           <a className="verweis" href={hashFuer("verbindungen")} onClick={onVerbindungenOeffnen}>
-            Zu Verbindungen
+            {tr("Zu Verbindungen", "Open connections")}
           </a>
         </div>
       )}
 
       <div className="pruefung-raster">
         <label className="pruefung-feld">
-          <span>Prüfer-Stil</span>
+          <span>{tr("Prüfer-Stil", "Examiner style")}</span>
           <select value={stil} onChange={(e) => setStil(e.target.value as PrueferStil)}>
-            {STILE.map((s) => (
+            {stile.map((s) => (
               <option key={s.wert} value={s.wert}>
                 {s.text}
               </option>
@@ -137,7 +159,7 @@ export function MuendlichStart({
           </select>
         </label>
         <label className="pruefung-feld">
-          <span>Dauer in Minuten (leer = offen)</span>
+          <span>{tr("Dauer in Minuten (leer = offen)", "Duration in minutes (empty = open)")}</span>
           <input
             inputMode="numeric"
             value={dauer}
@@ -148,8 +170,8 @@ export function MuendlichStart({
       </div>
 
       <div className="pruefung-zeile-abstand">
-        <span className="klein gedaempft">Eingabe-Modus</span>
-        <div className="auswahl" role="group" aria-label="Eingabe-Modus">
+        <span className="klein gedaempft">{tr("Eingabe-Modus", "Input mode")}</span>
+        <div className="auswahl" role="group" aria-label={tr("Eingabe-Modus", "Input mode")}>
           <button
             type="button"
             data-testid="muendlich-modus-stimme"
@@ -157,7 +179,7 @@ export function MuendlichStart({
             disabled
             onClick={() => setEingabe("stimme")}
           >
-            Stimme (folgt)
+            {tr("Stimme (folgt)", "Voice (coming soon)")}
           </button>
           <button
             type="button"
@@ -165,14 +187,14 @@ export function MuendlichStart({
             aria-pressed={eingabe === "tippen"}
             onClick={() => setEingabe("tippen")}
           >
-            Tippen
+            {tr("Tippen", "Typing")}
           </button>
         </div>
       </div>
 
       {alleThemen.length > 0 && (
         <fieldset className="muendlich-themen">
-          <legend>Themen (keines gewählt = ganzes Fach)</legend>
+          <legend>{tr("Themen (keines gewählt = ganzes Fach)", "Topics (none selected = full subject)")}</legend>
           {alleThemen.map((thema) => (
             <label key={thema} className="pruefung-zeile klein">
               <input
@@ -192,12 +214,12 @@ export function MuendlichStart({
 
       <div className="pruefung-zeile">
         <Schalter an={mitWhiteboard} onWechsel={setMitWhiteboard}>
-          Whiteboard einbeziehen
+          {tr("Whiteboard einbeziehen", "Include whiteboard")}
         </Schalter>
       </div>
       <div className="pruefung-zeile">
         <Schalter an={blindesLos} onWechsel={setBlindesLos}>
-          Blindes Los (Themenname bleibt verborgen)
+          {tr("Blindes Los (Themenname bleibt verborgen)", "Blind draw (topic name stays hidden)")}
         </Schalter>
       </div>
 
@@ -215,24 +237,27 @@ export function MuendlichStart({
           disabled={startet || !kiBereit}
           onClick={() => void starten()}
         >
-          {startet ? "Prüfung wird gestartet …" : "Mündliche Prüfung starten"}
+          {startet ? tr("Prüfung wird gestartet …", "Starting exam …") : tr("Mündliche Prüfung starten", "Start oral exam")}
         </button>
       </div>
 
-      <section className="stapel" aria-label="Bisherige mündliche Prüfungen">
-        <strong>Bisherige Protokolle</strong>
-        {zeigeLaden && <p className="gedaempft klein">Protokolle werden geladen …</p>}
+      <section className="stapel" aria-label={tr("Bisherige mündliche Prüfungen", "Past oral exams")}>
+        <strong>{tr("Bisherige Protokolle", "Past protocols")}</strong>
+        {zeigeLaden && <p className="gedaempft klein">{tr("Protokolle werden geladen …", "Loading protocols …")}</p>}
         {protokollFehler && (
           <div className="pruefung-fehler-box" role="alert">
-            <span>Protokolle konnten nicht geladen werden: {protokollFehler}</span>
+            <span>{tr(`Protokolle konnten nicht geladen werden: ${protokollFehler}`, `Could not load protocols: ${protokollFehler}`)}</span>
             <button type="button" onClick={ladeProtokolle}>
-              Erneut laden
+              {tr("Erneut laden", "Reload")}
             </button>
           </div>
         )}
         {!laedt && !protokollFehler && protokolle && protokolle.length === 0 && (
           <p className="gedaempft klein">
-            Noch keine mündlichen Prüfungen für dieses Fach. Starte oben deine erste Runde.
+            {tr(
+              "Noch keine mündlichen Prüfungen für dieses Fach. Starte oben deine erste Runde.",
+              "No oral exams for this subject yet. Start your first round above.",
+            )}
           </p>
         )}
         {!laedt && !protokollFehler && protokolle && protokolle.length > 0 && (
@@ -240,14 +265,14 @@ export function MuendlichStart({
             {protokolle.map((p) => (
               <li key={p.id} className="muendlich-protokoll-zeile">
                 <span>
-                  {p.gestartet_am ? new Date(p.gestartet_am).toLocaleDateString("de-AT") : "Sitzung"} ·{" "}
-                  {p.fragen.length} {p.fragen.length === 1 ? "Frage" : "Fragen"}
+                  {p.gestartet_am ? new Date(p.gestartet_am).toLocaleDateString(appLocale(sprache)) : tr("Sitzung", "Session")} ·{" "}
+                  {p.fragen.length} {p.fragen.length === 1 ? tr("Frage", "question") : tr("Fragen", "questions")}
                   {p.haenger.length > 0 && (
-                    <span className="gedaempft klein"> · offen: {p.haenger.join(", ")}</span>
+                    <span className="gedaempft klein"> · {tr("offen:", "open:")} {p.haenger.join(", ")}</span>
                   )}
                 </span>
                 <button type="button" onClick={() => onProtokollOeffnen(p)}>
-                  Protokoll öffnen
+                  {tr("Protokoll öffnen", "Open protocol")}
                 </button>
               </li>
             ))}
