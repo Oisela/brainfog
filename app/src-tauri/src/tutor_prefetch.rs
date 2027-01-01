@@ -49,6 +49,7 @@ pub struct PrefetchKey {
     pub plan_id: String,
     pub ziel: PrefetchZiel,
     pub frei_stand: u64,
+    pub verlauf_len: usize,
     pub log_len: usize,
 }
 
@@ -171,12 +172,19 @@ pub fn schluessel_fuer(
         .map(|l| l.len())
         .map_err(|e| e.to_string())?;
     let frei_stand = tutor.frei_stand.load(Ordering::SeqCst);
+    let verlauf_len = tutor
+        .frei
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .verlauf()
+        .len();
     Ok(Some((
         PrefetchKey {
             brett: brett.to_string(),
             plan_id,
             ziel,
             frei_stand,
+            verlauf_len,
             log_len,
         },
         auftrag,
@@ -343,8 +351,9 @@ pub(crate) async fn fuehre_prefetch_aus<A: Anbieter + Sync>(
     let wahl = wahl_fuer_prefetch(vault, kontext, &geholt);
     let begleit = begleit_lage(vault, kontext, &auftrag, false, Zweck::Gespraech).map(|b| *b);
     let grenze = fachgrenze_fuer(vault, kontext, &auftrag);
-    let kein_zeige_pdf = sperre_zeige_pdf(kontext, false, &auftrag);
-    let mut innen = TutorKasten::mit_werkzeugen(
+    // Always suppress PDF stage switches during speculative background prefetch so live read tools
+    // like `suche` never flip the user's open PDF in the background.
+    let innen = TutorKasten::mit_werkzeugen(
         lern_mcp::Werkzeuge::new(vault.clone()).mit_index_extern_aktuell(index_extern_aktuell),
         &wahl,
         jetzt,
@@ -353,10 +362,8 @@ pub(crate) async fn fuehre_prefetch_aus<A: Anbieter + Sync>(
     .mit_begleit(begleit.clone())
     .mit_offener_datei(kontext.datei.clone())
     .mit_offenem_brett(kontext.brett.as_ref().map(|b| b.id.clone()))
-    .mit_grenze(grenze.clone());
-    if kein_zeige_pdf {
-        innen = innen.ohne_pdf_buehne();
-    }
+    .mit_grenze(grenze.clone())
+    .ohne_pdf_buehne();
     let mut kasten = PufferKasten::neu(innen, vault.clone());
     let rk_text = frage_kontext(vault, kontext, jetzt);
     let didaktik = didaktik_zustand(vault, kontext, &verlauf, Some(&auftrag), Zweck::Gespraech);
@@ -389,8 +396,16 @@ pub(crate) async fn fuehre_prefetch_aus<A: Anbieter + Sync>(
         ) => res.map_err(|e| e.to_string()),
     };
 
+    let verlauf_unveraendert = tutor
+        .frei
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .verlauf()
+        .len()
+        == key.verlauf_len;
     let noch_gueltig = !*abbruch_rx.borrow()
         && tutor.frei_stand.load(Ordering::SeqCst) == key.frei_stand
+        && verlauf_unveraendert
         && crate::pruefung::pruefe_tutor_nicht_stumm(vault).is_ok();
 
     let ergebnis = match lauf {
@@ -454,12 +469,22 @@ pub(crate) fn committen(
     let mut karten = Vec::new();
     let mut vorhaben_roh = Vec::new();
     if !erg.gepuffert.is_empty() {
+        // Include skills dynamically fetched via `faehigkeit_holen` during prefetch so replayed
+        // write tools from those skills are authorized on commit.
+        let mut commit_wahl = erg.wahl;
+        for name in &alle_geholt {
+            if !commit_wahl.iter().any(|s| s.name == *name) {
+                if let Some((skill, _)) = skills::geholt(name) {
+                    commit_wahl.push(skill);
+                }
+            }
+        }
         let kein_zeige_pdf = sperre_zeige_pdf(kontext, false, &auftrag);
         let _ = index_extern_aktuell;
         // Write-tool replay touches board/hour logs only, never search index rebuilds.
         let mut kasten = TutorKasten::mit_werkzeugen(
             lern_mcp::Werkzeuge::new(vault.clone()).mit_index_extern_aktuell(true),
-            &erg.wahl,
+            &commit_wahl,
             jetzt,
         )?
         .mit_auftrag(&auftrag)
@@ -1112,6 +1137,69 @@ mod tests {
         assert!(
             !prefetch_erlaubt(&vault, &api),
             "insufficient API budget headroom must block prefetch"
+        );
+    }
+
+    #[tokio::test]
+    async fn zwischenfrage_im_chat_ohne_board_write_verwirft_prefetch() {
+        let (_dir, vault, brett, kontext) = test_lektion();
+        let tutor = TutorState::default();
+        let prefetch = PrefetchState::default();
+        let aufrufe = Arc::new(AtomicUsize::new(0));
+        let mock = MockAnbieter {
+            aufrufe: Arc::clone(&aufrufe),
+            brett: brett.clone(),
+            text: "Der elektrische Fluss misst die Feldlinien durch eine Fläche.".into(),
+            verzoegrung: None,
+        };
+
+        let (key_vorher, auftrag) = schluessel_fuer(&vault, &tutor, &brett).unwrap().unwrap();
+        fuehre_prefetch_aus(
+            &mock,
+            &prefetch,
+            &tutor,
+            &vault,
+            key_vorher.clone(),
+            auftrag,
+            &kontext,
+            "mock-modell",
+            "mittel",
+            "",
+            false,
+        )
+        .await
+        .unwrap();
+
+        // Simulate a chat side-question that appends to `tutor.frei` without bumping `frei_stand`
+        // or writing anything to the whiteboard log.
+        let stand = tutor.frei_stand.load(Ordering::SeqCst);
+        let jetzt = Local::now().fixed_offset();
+        let messung = gemessen(Instant::now(), None, 0);
+        merke_mit_aufruf(
+            &tutor,
+            &vault,
+            stand,
+            jetzt,
+            "Was genau bedeutet das Flächennormalenvektor-Zeichen?",
+            "Es zeigt senkrecht nach außen von der Fläche weg.",
+            "mock-modell",
+            "mittel",
+            &messung,
+        )
+        .unwrap();
+
+        let (key_nachher, _) = schluessel_fuer(&vault, &tutor, &brett).unwrap().unwrap();
+        assert_eq!(key_nachher.frei_stand, key_vorher.frei_stand);
+        assert_eq!(key_nachher.log_len, key_vorher.log_len);
+        assert_eq!(key_nachher.verlauf_len, key_vorher.verlauf_len + 1);
+        assert!(
+            prefetch.hole_oder_join(&key_nachher).await.is_none(),
+            "chat side-question without board write must invalidate stale prefetch"
+        );
+        assert_eq!(
+            wb_block_anzahl(&vault, &brett),
+            0,
+            "discarded prefetch must leave 0 leaked board writes"
         );
     }
 }
