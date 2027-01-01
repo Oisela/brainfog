@@ -5,6 +5,8 @@
 // Every scaffold follows the same backbone so it is predictable for the tutor:
 // orient → ask for a prediction → show and couple → name it → check at a limit.
 
+import { leseAppSprache, type AppSprache } from "../../einstellungen/appSprache";
+
 export interface GeruestSchritt {
   /** Where on the tile the tutor points. */
   wo: string;
@@ -264,14 +266,267 @@ export const VORLAGEN_GERUEST: Readonly<Record<string, VorlageGeruest>> = {
   },
 };
 
+const GERUEST_ALLGEMEIN_EN: VorlageGeruest = {
+  schritte: [
+    { wo: "Full visual", tun: "State what is shown and what the axes or parts mean." },
+    { wo: "Key spot", tun: "Ask for a prediction before moving or revealing anything." },
+    { wo: "Visual and formula", tun: "Point to one place showing which part of the visual matches which term." },
+    { wo: "Limit case", tun: "Check a boundary case: does the visual match the formula?" },
+  ],
+  nieUeberspringen: "The prediction before showing.",
+  kontrollfrage: "Explain in one sentence what changes and why.",
+};
+
+const VORLAGEN_GERUEST_EN: Readonly<Record<string, VorlageGeruest>> = {
+  "funktion-regler": {
+    schritte: [
+      { wo: "Curve axes", tun: "State what is on x and what is on y." },
+      { wo: "Formula, colored parameter", tun: "Ask first: what does the curve do when this parameter grows? Wait for an answer." },
+      { wo: "One slider", tun: "Move only one slider, slowly. Show what changes on the curve and what stays the same." },
+      { wo: "Marked readout on curve", tun: "Read one value (e.g. the half-value point) and verify it with the formula." },
+      { wo: "Slider at edge", tun: "Limit case: parameter 0 or very large. Does the visual match the formula?" },
+    ],
+    nieUeberspringen: "The prediction before moving a slider.",
+    kontrollfrage: "Which parameter changes the height, and which changes the shape of the curve?",
+  },
+  "ableitung-integral": {
+    schritte: [
+      { wo: "Upper curve f(x)", tun: "Show what the curve describes and where it dips below the axis." },
+      { wo: "Area up to bound x", tun: "Have the learner estimate: is the area growing fast or slowly here? Positive or negative?" },
+      { wo: "Bound slider", tun: "Nudge the bound slightly. Show the new strip above and how F(x) rises or falls below." },
+      { wo: "Lower curve F(x)", tun: "Name the coupling: the slope below is the height above, F′(x) = f(x)." },
+      { wo: "Zero of f", tun: "Check there: F has a maximum or minimum at this point." },
+    ],
+    nieUeberspringen: "The sign: area below the axis counts as negative.",
+    kontrollfrage: "Where is F largest, and what is f doing right there?",
+  },
+  "verteilung-grenzwert": {
+    schritte: [
+      { wo: "One bar", tun: "Explain what a bar means: the probability of exactly k hits in N trials." },
+      { wo: "N slider at small N", tun: "Ask for a prediction: how does the chart look with many more trials?" },
+      { wo: "Raise N slider", tun: "Show how bars grow under the smooth curve. Center sits at N·p, width grows only like √N." },
+      { wo: "σ² readout", tun: "Name when the approximation holds: σ² = N·p·(1−p) greater than 9." },
+      { wo: "p slider at edge", tun: "Counter-check: p near 0 or 1. Bars turn skewed, the bell fits worse." },
+    ],
+    nieUeberspringen: "The condition for when the approximation holds.",
+    kontrollfrage: "You double N. How do the center and width change?",
+  },
+  "vektoren-ebene": {
+    schritte: [
+      { wo: "Reference axes", tun: "State first what we decompose relative to and from which axis the angle is measured." },
+      { wo: "Vector arrow", tun: "Ask for an estimate: which component is larger at this angle?" },
+      { wo: "Projection lines", tun: "Show the right triangle: each component is magnitude times cos or sin of the angle." },
+      { wo: "Component equation", tun: "Read both components and check magnitude with Pythagoras. For intensities, the squared component counts." },
+      { wo: "Angle slider at 0° and 90°", tun: "Limit cases: one component vanishes completely." },
+    ],
+    nieUeberspringen: "Stating which angle is meant and where it is measured from.",
+    kontrollfrage: "At which angle are both components equal?",
+  },
+  "feldlinien-2d": {
+    schritte: [
+      { wo: "Charges", tun: "Show the sources: lines start on positive and end on negative charges." },
+      { wo: "Test charge on a field line", tun: "Ask for a prediction: which way does the force point here? Tangent to the line." },
+      { wo: "Line density", tun: "Compare a dense and sparse region: where lines pack tightly, the field is strong." },
+      { wo: "Dashed equipotentials", tun: "Show they are perpendicular to field lines everywhere. Moving along them costs zero work." },
+      { wo: "Distance slider and comparison bar", tun: "Double the distance and read off: point charge drops as 1/r², dipole as 1/r³." },
+    ],
+    nieUeberspringen: "That field lines show direction and strength, not particle trajectories.",
+    kontrollfrage: "Why can two field lines never cross?",
+  },
+  "3d-feld": {
+    schritte: [
+      { wo: "Whole scene, rotate once", tun: "Orient first: where is the charge, which surface is imaginary?" },
+      { wo: "Normal arrows on wall and caps", tun: "Ask for a prediction: which part of the surface has field passing through?" },
+      { wo: "Cylinder wall", tun: "Show: field and normal are parallel and E is constant across the wall, so the integral becomes E times area." },
+      { wo: "Top and bottom caps", tun: "Show: field lies in the surface, normal is perpendicular, contribution is 0." },
+      { wo: "Radius slider", tun: "Change radius: area grows as r, field drops as 1/r, flux stays constant." },
+    ],
+    nieUeberspringen: "The symmetry argument for pulling E out of the integral.",
+    kontrollfrage: "How does the flux change if the cylinder is twice as long?",
+  },
+  "koordinaten-element": {
+    schritte: [
+      { wo: "Point with r, θ, φ", tun: "Show how each of the three coordinates moves the point." },
+      { wo: "Highlighted volume element", tun: "Ask for a prediction: does the patch grow larger further out?" },
+      { wo: "Three edges, one by one", tun: "Point to each edge in turn and state its length: dr, r·dθ, r·sin θ·dφ. An angle alone is not a length." },
+      { wo: "Product formula", tun: "Multiply the three edges: dV = r² sin θ dr dθ dφ." },
+      { wo: "θ slider toward the pole", tun: "Limit case: at the pole the φ edge shrinks to 0 and the patch vanishes." },
+    ],
+    nieUeberspringen: "Where r and sin θ come from: arc length equals radius times angle.",
+    kontrollfrage: "Which of the three edges depends on θ, and why?",
+  },
+  "welle-phase": {
+    schritte: [
+      { wo: "Two individual waves", tun: "Show both waves and what distinguishes them: only the phase." },
+      { wo: "Phase slider at 0", tun: "Ask for a prediction: what happens to the sum at half a wavelength offset?" },
+      { wo: "One fixed position x", tun: "Drag slider slowly to π. Add both displacements at x and compare with the sum wave." },
+      { wo: "Path-difference readout", tun: "Translate: phase Δφ corresponds to path difference Δs = Δφ/2π · λ." },
+      { wo: "Δφ = 0, π, 2π", tun: "Name the three cases: reinforce, cancel, reinforce again." },
+    ],
+    nieUeberspringen: "Adding the displacements at one fixed point.",
+    kontrollfrage: "At what path difference do two equal waves cancel out?",
+  },
+  "phasor-komplex": {
+    schritte: [
+      { wo: "Phasor on the left", tun: "Show on the phasor: length is amplitude, angle is phase." },
+      { wo: "Real axis", tun: "Ask for a prediction: where does the phasor point when the wave crosses zero?" },
+      { wo: "Line from phasor to wave", tun: "Let the phasor rotate: its shadow on the real axis is the wave displacement." },
+      { wo: "Formula", tun: "Name it: the real part of A·e^(i(ωt+φ)) is A·cos(ωt+φ)." },
+      { wo: "Phase slider", tun: "Change starting angle: the wave shifts, its shape stays the same." },
+    ],
+    nieUeberspringen: "That only the real part is the measurable quantity.",
+    kontrollfrage: "The phasor points straight up. What is the displacement right now?",
+  },
+  "komplexe-ebene": {
+    schritte: [
+      { wo: "Axes and poles (×)", tun: "Show where the function is undefined." },
+      { wo: "Contour with arrow", tun: "State orientation (counter-clockwise is positive). Ask for a prediction: which poles lie inside?" },
+      { wo: "Radius slider", tun: "Grow the contour until a pole slips inside. Only interior poles count." },
+      { wo: "Residue box", tun: "Compute the residue for each interior pole, then multiply the sum by 2πi." },
+      { wo: "Arc", tun: "Justify why the arc contributes nothing as R → ∞. Only then does the contour integral equal the real integral." },
+    ],
+    nieUeberspringen: "The arc estimate and the orientation.",
+    kontrollfrage: "The path runs clockwise. What changes in the result?",
+  },
+  strahlengang: {
+    schritte: [
+      { wo: "Optical axis, lens, focal points", tun: "Show f on both sides and the object distance g." },
+      { wo: "Object", tun: "Ask for a prediction: does the image form behind the lens or on the object's side?" },
+      { wo: "Three principal rays, one by one", tun: "Draw in order: parallel ray through focus, center ray straight through, focal ray emerges parallel." },
+      { wo: "Ray intersection", tun: "Read image distance b and verify with 1/f = 1/g + 1/b. The sign of V = −b/g tells upright vs. inverted." },
+      { wo: "g slider across g = f", tun: "Show the transition: at g = f rays run parallel, below it a virtual image forms." },
+    ],
+    nieUeberspringen: "The third ray as a check. Two rays locate the image, the third verifies it.",
+    kontrollfrage: "Where must the object stand so the image has the same size?",
+  },
+  "geometrie-schnitt": {
+    schritte: [
+      { wo: "Interface, normal, media", tun: "Show n₁, n₂, and the normal. All angles are measured from the normal." },
+      { wo: "Incident ray", tun: "Ask for a prediction: does the ray bend toward or away from the normal in the denser medium?" },
+      { wo: "Angle slider θ₁", tun: "Drag slowly. Reflection angle equals incidence angle; read refraction angle from Snell's law." },
+      { wo: "Angle between reflected and refracted ray", tun: "Point to the 90° marker: at Brewster's angle the p-component vanishes in reflection." },
+      { wo: "θ_B readout", tun: "Verify the value with tan θ_B = n₂/n₁ and compare with the slider." },
+    ],
+    nieUeberspringen: "Stating which polarization is meant: p lies in the plane of incidence, s is perpendicular.",
+    kontrollfrage: "Why does only the p-component vanish and not the s-component?",
+  },
+  "herleitung-fluss": {
+    schritte: [
+      { wo: "Target formula at top", tun: "Show the target first and state where we start." },
+      { wo: "First line", tun: "Ask: what is still in our way here on the path to the target?" },
+      { wo: "Each line, one by one", tun: "Change only one term. Highlight the changed term and state the Why column." },
+      { wo: "Gap", tun: "Have the learner do one step themselves before revealing it." },
+      { wo: "Final line and target formula", tun: "Compare: does it match the target exactly? Sanity-check once with a number." },
+    ],
+    nieUeberspringen: "The Why of every line. A line without a reason is just copying.",
+    kontrollfrage: "Which step brings in the physics, and which are pure algebra?",
+  },
+  "vergleich-zwei-faelle": {
+    schritte: [
+      { wo: "Column headers", tun: "Name both cases and say what they have in common." },
+      { wo: "First row", tun: "Ask for a prediction: how will the two differ?" },
+      { wo: "Row by row", tun: "Always show the same row left and right together. Never read one column straight down." },
+      { wo: "Core difference row", tun: "Highlight the one decisive difference and explain why." },
+      { wo: "Takeaway", tun: "Have the learner state in one sentence how to tell the cases apart." },
+    ],
+    nieUeberspringen: "The reason for the core difference. A table without why is just rote memorization.",
+    kontrollfrage: "How do you recognize in a problem which of the two cases applies?",
+  },
+  "prozess-system": {
+    schritte: [
+      { wo: "Start block", tun: "State the entry question for the flow." },
+      { wo: "First branch", tun: "Ask the decision question and get an answer before lighting up the path." },
+      { wo: "Active path", tun: "Follow block by block. At every arrow, state why we go that way." },
+      { wo: "Other paths", tun: "Give a short counter-example for every other outcome." },
+      { wo: "End block", tun: "End with an action: what do I actually compute now?" },
+    ],
+    nieUeberspringen: "The condition on each arrow. Without it, the tree is just a list.",
+    kontrollfrage: "Which example leads down the other branch?",
+  },
+  "potential-niveaus": {
+    schritte: [
+      { wo: "Potential V(x)", tun: "Show floor, walls, and width L. Vertical height in the plot is energy." },
+      { wo: "Energy level E_n", tun: "Ask for a prediction: is the level higher or lower in a finite well than an infinite one?" },
+      { wo: "Wavefunction on the level", tun: "Count nodes: state n has n − 1 nodes. Stronger curvature means higher energy." },
+      { wo: "Region inside the wall", tun: "In a finite well ψ decays into the wall instead of dropping to 0. More room means lower E_n." },
+      { wo: "Width slider", tun: "Widen the well: all levels drop, scaling as 1/L² in the infinite well." },
+    ],
+    nieUeberspringen: "That ψ is drawn on top of the level line — its amplitude is not energy.",
+    kontrollfrage: "Why does the ground state not have energy 0?",
+  },
+  "matrix-abbildung": {
+    schritte: [
+      { wo: "Grid and matrix", tun: "Show basis vectors e₁ and e₂. The matrix columns are their images." },
+      { wo: "Slider", tun: "Ask for a prediction: which vector keeps its direction?" },
+      { wo: "Deformed grid", tun: "Drag the slider and watch both basis vectors: one stays on its line, the other tilts." },
+      { wo: "Eigendirection", tun: "Name it: if the direction stays fixed, it is an eigenvector. The stretch factor is the eigenvalue λ." },
+      { wo: "One grid cell", tun: "Read the determinant: it gives the factor by which area scales." },
+    ],
+    nieUeberspringen: "That an eigenvector may be stretched — only its direction stays unchanged.",
+    kontrollfrage: "What does eigenvalue 1 mean for a vector?",
+  },
+  "bloch-poincare-3d": {
+    schritte: [
+      { wo: "Poles and equator", tun: "Show which states sit at the poles and which sit on the equator." },
+      { wo: "State arrow", tun: "Ask for a prediction: where does the arrow move if only phase φ increases?" },
+      { wo: "θ slider", tun: "θ changes the weights: 100% one state at a pole, 50/50 on the equator." },
+      { wo: "φ slider", tun: "φ rotates around the axis: weights stay fixed, only the relative phase changes." },
+      { wo: "Two opposite points", tun: "Show: they are orthogonal. That is why the formula uses the half-angle." },
+    ],
+    nieUeberspringen: "The factor of 2 between the angle on the sphere and the angle in the state.",
+    kontrollfrage: "Which point on the sphere corresponds to equal |0⟩ and |1⟩ with 90° phase?",
+  },
+  "abfrage-sortieren": {
+    schritte: [
+      { wo: "Task", tun: "Name the target of the derivation. Do not read any line aloud." },
+      { wo: "Shuffled steps", tun: "Ask: what must we start with, and why?" },
+      { wo: "Red-marked lines", tun: "Don't give the answer. Ask: what do you need before this step works?" },
+      { wo: "Correct order", tun: "Have the learner justify every transition in one sentence." },
+    ],
+    nieUeberspringen: "Justifying the order. Lucky guessing does not count.",
+    kontrollfrage: "Which step brings in the physics, and which are pure algebra?",
+  },
+  "abfrage-regler-abgleich": {
+    schritte: [
+      { wo: "Target curve", tun: "Read off first: how high is the peak, where does the curve start at x = 0?" },
+      { wo: "Sliders", tun: "Have the learner state a number before dragging. Only then adjust." },
+      { wo: "Own curve and target curve", tun: "Name the mismatch: too high, too flat, shifted left or right." },
+      { wo: "Check button", tun: "After a match, ask: how did you tell the phase?" },
+    ],
+    nieUeberspringen: "Reading off values before dragging. Without that it's just trial and error.",
+    kontrollfrage: "You increase the phase by 180°. How does the curve look then?",
+  },
+  "abfrage-fehler-finden": {
+    schritte: [
+      { wo: "Calculation", tun: "Say: exactly one step is wrong. Don't reveal what kind of error it is." },
+      { wo: "Each line", tun: "Check line by line: does it follow from the previous line?" },
+      { wo: "Clicked line", tun: "If wrong choice, explain why that line holds. Separate downstream errors from the root cause." },
+      { wo: "Found error", tun: "Have them redo it correctly and check the result on a limit case." },
+    ],
+    nieUeberspringen: "The sanity check at the end: sign, unit, limit case.",
+    kontrollfrage: "How could you have spotted from the final result alone that something was off?",
+  },
+};
+
 /** Scaffold of a template; templates without their own get the general one. */
-export function geruestFuer(key: string): VorlageGeruest {
+export function geruestFuer(key: string, sprache: AppSprache = leseAppSprache()): VorlageGeruest {
+  if (sprache === "en") {
+    return VORLAGEN_GERUEST_EN[key] ?? GERUEST_ALLGEMEIN_EN;
+  }
   return VORLAGEN_GERUEST[key] ?? GERUEST_ALLGEMEIN;
 }
 
 /** The scaffold as plain lines for the tutor briefing. */
-export function geruestAlsText(key: string): string {
-  const geruest = geruestFuer(key);
+export function geruestAlsText(key: string, sprache: AppSprache = leseAppSprache()): string {
+  const geruest = geruestFuer(key, sprache);
+  if (sprache === "en") {
+    return [
+      `EXPLANATION SCAFFOLD FOR ${key} (fixed order, do not skip):`,
+      ...geruest.schritte.map((s, i) => `${i + 1}. [${s.wo}] ${s.tun}`),
+      `Never skip: ${geruest.nieUeberspringen}`,
+      `Check question: ${geruest.kontrollfrage}`,
+    ].join("\n");
+  }
   return [
     `ERKLÄR-ABLAUF ZU ${key} (feste Reihenfolge, nichts auslassen):`,
     ...geruest.schritte.map((s, i) => `${i + 1}. [${s.wo}] ${s.tun}`),

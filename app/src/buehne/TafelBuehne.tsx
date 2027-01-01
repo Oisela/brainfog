@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { AppletRahmen, type AppletHandle } from "../applet/AppletRahmen";
 import type { AppletQuelle } from "../applet/rahmen";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { useFarbschema } from "../lernen/farbschema";
 
 /** What the shell's `tafel_quelle` gives (`lern_core::tafeln::Inhalt`). */
@@ -69,6 +70,7 @@ export function TafelAnsicht({ quelle }: { quelle: AppletQuelle }) {
 }
 
 export function TafelFlaeche({ id, api = tauriTafelApi }: { id: string; api?: TafelApi }) {
+  const [sprache] = useAppSprache();
   const [quelle, setQuelle] = useState<AppletQuelle | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
 
@@ -88,6 +90,6 @@ export function TafelFlaeche({ id, api = tauriTafelApi }: { id: string; api?: Ta
   ) : fehler ? (
     <p className="fehler">{fehler}</p>
   ) : (
-    <p className="gedaempft">Tafel lädt …</p>
+    <p className="gedaempft">{uebersetze(sprache, "Tafel lädt …", "Loading board …")}</p>
   );
 }

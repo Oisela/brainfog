@@ -1,10 +1,11 @@
 import { useState } from "react";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import type { AdminAbBereich } from "./AdminRegieDaten";
 import {
   berechneFuehrungsGrad,
-  GEDAECHTNISSE,
+  gedaechtnisseFuer,
   VORLAGE_GRUPPEN,
-  ZUGRIFFS_MATRIX,
+  zugriffsMatrixFuer,
   type CortexThemaStand,
   type DeltaBaustein,
   type Ebene,
@@ -12,15 +13,23 @@ import {
   type VorlageGrundtyp,
 } from "./daten";
 
-const PFEIL_INFOS: Record<string, string> = {
-  "g-zu-assembler":
-    "Gedächtnisse → Rust-Assembler: Deterministischer Code zieht nur relevante Bausteine aus G1–G5 + Top-3-Vorlagen (< 3.000 Token).",
-  "assembler-zu-tutor":
-    "Rust-Assembler → Tutor: Übergibt ein fertiges kompaktes Briefing inkl. Sweller-Führungsgrad & 5-Fragen-Checkliste.",
-  "feedback-zu-reflector":
-    "Feedback & A/B → Reflector (Hintergrund-KI): Läuft erst nach Sitzungsende mit 0 Chat-Token; wertet Hänger, Messen-Stand & A/B-Urteile aus.",
-  "curator-zu-g":
-    "Curator → G3/G4 (Auto + 1-Klick-Undo) · G1/G2 nur nach deiner Freigabe: Hält den Gold-Kern stabil und verhindert Prompt-Drift.",
+const PFEIL_INFOS: Record<string, { de: string; en: string }> = {
+  "g-zu-assembler": {
+    de: "Gedächtnisse → Rust-Assembler: Deterministischer Code zieht nur relevante Bausteine aus G1–G5 + Top-3-Vorlagen (< 3.000 Token).",
+    en: "Memories → Rust Assembler: Deterministic code pulls only relevant blocks from G1–G5 + Top-3 templates (< 3,000 tokens).",
+  },
+  "assembler-zu-tutor": {
+    de: "Rust-Assembler → Tutor: Übergibt ein fertiges kompaktes Briefing inkl. Sweller-Führungsgrad & 5-Fragen-Checkliste.",
+    en: "Rust Assembler → Tutor: Hands over a compact briefing incl. Sweller guidance level & 5-question checklist.",
+  },
+  "feedback-zu-reflector": {
+    de: "Feedback & A/B → Reflector (Hintergrund-KI): Läuft erst nach Sitzungsende mit 0 Chat-Token; wertet Hänger, Messen-Stand & A/B-Urteile aus.",
+    en: "Feedback & A/B → Reflector (background AI): Runs after session end with 0 chat tokens; analyzes blockers, metrics & A/B ratings.",
+  },
+  "curator-zu-g": {
+    de: "Curator → G3/G4 (Auto + 1-Klick-Undo) · G1/G2 nur nach deiner Freigabe: Hält den Gold-Kern stabil und verhindert Prompt-Drift.",
+    en: "Curator → G3/G4 (Auto + 1-click Undo) · G1/G2 only with your approval: Keeps Gold Core stable and prevents prompt drift.",
+  },
 };
 
 /**
@@ -53,6 +62,7 @@ export function UebersichtTab({
   onOeffnePlaybookEbene: (ebene: Ebene | "alle") => void;
   onOeffneVorlagen: () => void;
 }) {
+  const [sprache] = useAppSprache();
   const [gewaehltG, setGewaehltG] = useState<GedaechtnisInfo["id"]>("G1");
   const [gewaehltThemaId, setGewaehltThemaId] = useState<string>(themen[0]?.id ?? "");
   const [gewaehltPfeil, setGewaehltPfeil] = useState<string | null>(null);
@@ -63,9 +73,11 @@ export function UebersichtTab({
   const aktivPers = bausteine.filter((b) => b.aktiv && b.ebene === "persoenlich").length;
   const aktivModell = bausteine.filter((b) => b.aktiv && b.ebene === "modell").length;
 
-  const gInfo = GEDAECHTNISSE.find((g) => g.id === gewaehltG) ?? GEDAECHTNISSE[0];
+  const gedaechtnisse = gedaechtnisseFuer(sprache);
+  const zugriffsMatrix = zugriffsMatrixFuer(sprache);
+  const gInfo = gedaechtnisse.find((g) => g.id === gewaehltG) ?? gedaechtnisse[0];
   const thema = themen.find((t) => t.id === gewaehltThemaId) ?? themen[0];
-  const fuehrung = thema ? berechneFuehrungsGrad(thema) : null;
+  const fuehrung = thema ? berechneFuehrungsGrad(thema, sprache) : null;
 
   return (
     <div className="cw-stapel">
@@ -73,19 +85,31 @@ export function UebersichtTab({
       <div className="cw-banner-zeile">
         <div className="cw-banner cw-banner-warn">
           <div>
-            <strong>Proaktiver Cortex-Trigger:</strong> Bei <code>herleitung-fluss</code> gab es in den letzten 7 Tagen{" "}
-            <strong>3× Hänger</strong> (Optik &amp; Analysis III).
-            <div className="cw-klein cw-muted">
-              Statt blind Regeln anzuhängen: kurzes individuelles A/B-Training (60 Sek.) kalibriert deinen Herleitungs-Stil.
-            </div>
+            {sprache === "en" ? (
+              <>
+                <strong>Proactive Cortex Trigger:</strong> <code>herleitung-fluss</code> had{" "}
+                <strong>3 blockers</strong> in the last 7 days (Optics &amp; Calculus III).
+                <div className="cw-klein cw-muted">
+                  Instead of blindly appending rules: a short personal A/B training (60 sec) calibrates your derivation style.
+                </div>
+              </>
+            ) : (
+              <>
+                <strong>Proaktiver Cortex-Trigger:</strong> Bei <code>herleitung-fluss</code> gab es in den letzten 7 Tagen{" "}
+                <strong>3× Hänger</strong> (Optik &amp; Analysis III).
+                <div className="cw-klein cw-muted">
+                  Statt blind Regeln anzuhängen: kurzes individuelles A/B-Training (60 Sek.) kalibriert deinen Herleitungs-Stil.
+                </div>
+              </>
+            )}
           </div>
           <div className="cw-aktionen">
             <button type="button" className="cw-knopf cw-knopf-primaer" onClick={onStartIndividuellAb}>
-              Individuelles A/B öffnen →
+              {uebersetze(sprache, "Individuelles A/B öffnen →", "Open Personal A/B →")}
             </button>
             {onStartAdminAb && (
               <button type="button" className="cw-knopf" onClick={onStartAdminAb}>
-                Admin-A/B hier öffnen
+                {uebersetze(sprache, "Admin-A/B hier öffnen", "Open Admin A/B here")}
               </button>
             )}
           </div>
@@ -93,13 +117,24 @@ export function UebersichtTab({
 
         <div className="cw-banner">
           <div>
-            <strong>Reflector &amp; Curator:</strong> {offeneDiffs} offene Delta-Vorschläge warten auf dein OK.
-            <div className="cw-klein cw-muted">
-              Keine stillen Überschreibungen am Gold-Kern — jeder neue oder geschärfte Baustein läuft über Diff &amp; Verlauf.
-            </div>
+            {sprache === "en" ? (
+              <>
+                <strong>Reflector &amp; Curator:</strong> {offeneDiffs} open delta proposals awaiting your approval.
+                <div className="cw-klein cw-muted">
+                  No silent overwrites to Gold Core — every new or refined block goes through diff &amp; log.
+                </div>
+              </>
+            ) : (
+              <>
+                <strong>Reflector &amp; Curator:</strong> {offeneDiffs} offene Delta-Vorschläge warten auf dein OK.
+                <div className="cw-klein cw-muted">
+                  Keine stillen Überschreibungen am Gold-Kern — jeder neue oder geschärfte Baustein läuft über Diff &amp; Verlauf.
+                </div>
+              </>
+            )}
           </div>
           <button type="button" className="cw-knopf" onClick={onOeffneReflector}>
-            Diffs ansehen ({offeneDiffs})
+            {uebersetze(sprache, "Diffs ansehen", "View diffs")} ({offeneDiffs})
           </button>
         </div>
       </div>
@@ -108,11 +143,27 @@ export function UebersichtTab({
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
-            <h3>Wie der Cortex als System arbeitet (anklickbare Architektur-Karte)</h3>
+            <h3>
+              {uebersetze(
+                sprache,
+                "Wie der Cortex als System arbeitet (anklickbare Architektur-Karte)",
+                "How Cortex works as a system (clickable architecture map)",
+              )}
+            </h3>
             <p className="cw-klein cw-muted">
-              Auf einen Blick: <strong>Code sammelt aus 6 Gedächtnissen ein schlankes Paket</strong> →{" "}
-              <strong>Tutor erklärt</strong> → <strong>Hintergrund-Reflector &amp; Curator schlagen kleine Delta-Updates vor</strong> →{" "}
-              <strong>du bestätigst</strong>. Klick auf jeden Block öffnet den passenden Bereich.
+              {sprache === "en" ? (
+                <>
+                  At a glance: <strong>Code collects a lean package from 6 memories</strong> →{" "}
+                  <strong>Tutor explains</strong> → <strong>Background Reflector &amp; Curator propose small delta updates</strong> →{" "}
+                  <strong>you approve</strong>. Click any block to open its section.
+                </>
+              ) : (
+                <>
+                  Auf einen Blick: <strong>Code sammelt aus 6 Gedächtnissen ein schlankes Paket</strong> →{" "}
+                  <strong>Tutor erklärt</strong> → <strong>Hintergrund-Reflector &amp; Curator schlagen kleine Delta-Updates vor</strong> →{" "}
+                  <strong>du bestätigst</strong>. Klick auf jeden Block öffnet den passenden Bereich.
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -121,7 +172,11 @@ export function UebersichtTab({
           className="cw-arch-svg"
           viewBox="0 0 980 286"
           role="img"
-          aria-label="Architektur-Karte: 6 Gedächtnisse, Rust-Cortex-Assembler, Lernstunde und Hintergrund-Pflege"
+          aria-label={uebersetze(
+            sprache,
+            "Architektur-Karte: 6 Gedächtnisse, Rust-Cortex-Assembler, Lernstunde und Hintergrund-Pflege",
+            "Architecture map: 6 memories, Rust Cortex Assembler, study session, and background maintenance",
+          )}
         >
           <defs>
             <marker id="cw-arch-pfeil" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -132,19 +187,27 @@ export function UebersichtTab({
           {/* Spalte 1: 6 Gedächtnisse */}
           <rect x="8" y="12" width="268" height="238" rx="4" fill="var(--paper)" stroke="var(--rule-stark)" strokeWidth="1.2" />
           <text x="22" y="34" fontSize="11" fontWeight="700" fill="var(--muted)" letterSpacing="0.04em">
-            6 GEDÄCHTNISSE (REPO / VAULT / LOGS)
+            {uebersetze(sprache, "6 GEDÄCHTNISSE (REPO / VAULT / LOGS)", "6 MEMORIES (REPO / VAULT / LOGS)")}
           </text>
 
           <g className="cw-svg-klick" onClick={() => onOeffnePlaybookEbene("gold")}>
             <rect x="20" y="48" width="118" height="54" rx="4" fill="var(--sheet)" stroke="var(--x1)" strokeWidth="1.3" />
-            <text x="30" y="70" fontSize="12" fontWeight="700" fill="var(--ink)">G1 Gold-Kern</text>
-            <text x="30" y="88" fontSize="10.5" fill="var(--muted)">{aktivGold} fest · Repo</text>
+            <text x="30" y="70" fontSize="12" fontWeight="700" fill="var(--ink)">
+              {uebersetze(sprache, "G1 Gold-Kern", "G1 Gold Core")}
+            </text>
+            <text x="30" y="88" fontSize="10.5" fill="var(--muted)">
+              {aktivGold} {uebersetze(sprache, "fest · Repo", "locked · Repo")}
+            </text>
           </g>
 
           <g className="cw-svg-klick" onClick={onOeffneVorlagen}>
             <rect x="146" y="48" width="118" height="54" rx="4" fill="var(--sheet)" stroke="var(--x1)" strokeWidth="1.3" />
-            <text x="156" y="70" fontSize="12" fontWeight="700" fill="var(--ink)">G2 Vorlagen</text>
-            <text x="156" y="88" fontSize="10.5" fill="var(--muted)">{katalog.length}+ Typen → Top 3</text>
+            <text x="156" y="70" fontSize="12" fontWeight="700" fill="var(--ink)">
+              {uebersetze(sprache, "G2 Vorlagen", "G2 Templates")}
+            </text>
+            <text x="156" y="88" fontSize="10.5" fill="var(--muted)">
+              {katalog.length}+ {uebersetze(sprache, "Typen → Top 3", "types → Top 3")}
+            </text>
           </g>
 
           <g className="cw-svg-klick" onClick={() => onOeffnePlaybookEbene("persoenlich")}>
@@ -155,22 +218,36 @@ export function UebersichtTab({
 
           <g className="cw-svg-klick" onClick={() => onOeffnePlaybookEbene("fach")}>
             <rect x="146" y="112" width="118" height="54" rx="4" fill="var(--sheet)" stroke="var(--ok)" strokeWidth="1.3" />
-            <text x="156" y="134" fontSize="12" fontWeight="700" fill="var(--ink)">G4 Fach</text>
-            <text x="156" y="152" fontSize="10.5" fill="var(--muted)">{aktivFach} Regeln · Vault</text>
+            <text x="156" y="134" fontSize="12" fontWeight="700" fill="var(--ink)">
+              {uebersetze(sprache, "G4 Fach", "G4 Subject")}
+            </text>
+            <text x="156" y="152" fontSize="10.5" fill="var(--muted)">
+              {aktivFach} {uebersetze(sprache, "Regeln · Vault", "rules · Vault")}
+            </text>
           </g>
 
           <g className="cw-svg-klick" onClick={() => setGewaehltG("G5")}>
             <rect x="20" y="176" width="118" height="58" rx="4" fill="var(--sheet)" stroke="var(--rule-stark)" strokeWidth="1.2" />
-            <text x="30" y="196" fontSize="12" fontWeight="700" fill="var(--ink)">G5 Stand</text>
-            <text x="30" y="212" fontSize="10" fill="var(--muted)">Lang-/Kurzzeit</text>
+            <text x="30" y="196" fontSize="12" fontWeight="700" fill="var(--ink)">
+              {uebersetze(sprache, "G5 Stand", "G5 State")}
+            </text>
+            <text x="30" y="212" fontSize="10" fill="var(--muted)">
+              {uebersetze(sprache, "Lang-/Kurzzeit", "Long/short-term")}
+            </text>
             <text x="30" y="226" fontSize="10" fill="var(--muted)">cortex_frage</text>
           </g>
 
           <g className="cw-svg-klick" onClick={onOeffneReflector}>
             <rect x="146" y="176" width="118" height="58" rx="4" fill="var(--sheet)" stroke="var(--due)" strokeWidth="1.3" />
-            <text x="156" y="196" fontSize="12" fontWeight="700" fill="var(--due)">G6 Pflege</text>
-            <text x="156" y="212" fontSize="10" fill="var(--muted)">{offeneDiffs} offene Diffs</text>
-            <text x="156" y="226" fontSize="10" fill="var(--muted)">0 Token im Chat</text>
+            <text x="156" y="196" fontSize="12" fontWeight="700" fill="var(--due)">
+              {uebersetze(sprache, "G6 Pflege", "G6 Curator")}
+            </text>
+            <text x="156" y="212" fontSize="10" fill="var(--muted)">
+              {offeneDiffs} {uebersetze(sprache, "offene Diffs", "open diffs")}
+            </text>
+            <text x="156" y="226" fontSize="10" fill="var(--muted)">
+              {uebersetze(sprache, "0 Token im Chat", "0 chat tokens")}
+            </text>
           </g>
 
           {/* Pfeil 1 → 2 (klickbar, 90°) */}
@@ -189,18 +266,30 @@ export function UebersichtTab({
           <g className="cw-svg-klick" onClick={() => thema && onOeffneAssemblerFuer(thema.id)}>
             <rect x="310" y="12" width="206" height="238" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1.5" />
             <text x="324" y="34" fontSize="11" fontWeight="700" fill="var(--accent)" letterSpacing="0.04em">
-              CODE VOR KI (RUST-KERN)
+              {uebersetze(sprache, "CODE VOR KI (RUST-KERN)", "CODE BEFORE AI (RUST CORE)")}
             </text>
             <rect x="322" y="48" width="182" height="186" rx="4" fill="var(--sheet)" stroke="var(--rule)" strokeWidth="1.1" />
-            <text x="334" y="72" fontSize="13" fontWeight="700" fill="var(--ink)">Cortex-Assembler</text>
-            <text x="334" y="96" fontSize="11" fill="var(--muted)">• Filtert nach Fach &amp; Modus</text>
-            <text x="334" y="114" fontSize="11" fill="var(--muted)">• Top-3-Vorlagen-Router</text>
-            <text x="334" y="132" fontSize="11" fill="var(--muted)">• Sweller Führungs-Grad</text>
-            <text x="334" y="150" fontSize="11" fill="var(--muted)">• 5-Fragen-Checkliste</text>
-            <text x="334" y="168" fontSize="11" fill="var(--muted)">• Kürzen / Streichen</text>
+            <text x="334" y="72" fontSize="13" fontWeight="700" fill="var(--ink)">
+              {uebersetze(sprache, "Cortex-Assembler", "Cortex Assembler")}
+            </text>
+            <text x="334" y="96" fontSize="11" fill="var(--muted)">
+              {uebersetze(sprache, "• Filtert nach Fach & Modus", "• Filters by subject & mode")}
+            </text>
+            <text x="334" y="114" fontSize="11" fill="var(--muted)">
+              {uebersetze(sprache, "• Top-3-Vorlagen-Router", "• Top-3 template router")}
+            </text>
+            <text x="334" y="132" fontSize="11" fill="var(--muted)">
+              {uebersetze(sprache, "• Sweller Führungs-Grad", "• Sweller guidance level")}
+            </text>
+            <text x="334" y="150" fontSize="11" fill="var(--muted)">
+              {uebersetze(sprache, "• 5-Fragen-Checkliste", "• 5-question checklist")}
+            </text>
+            <text x="334" y="168" fontSize="11" fill="var(--muted)">
+              {uebersetze(sprache, "• Kürzen / Streichen", "• Trim / Skip")}
+            </text>
             <rect x="334" y="192" width="158" height="26" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1" />
             <text x="413" y="209" textAnchor="middle" fontSize="11" fontWeight="700" fill="var(--accent)">
-              Paket &lt; 3.000 Token
+              {uebersetze(sprache, "Paket < 3.000 Token", "Package < 3,000 tokens")}
             </text>
           </g>
 
@@ -219,21 +308,29 @@ export function UebersichtTab({
           {/* Spalte 3: Lernstunde (Generator) */}
           <rect x="548" y="12" width="186" height="238" rx="4" fill="var(--paper)" stroke="var(--rule-stark)" strokeWidth="1.2" />
           <text x="562" y="34" fontSize="11" fontWeight="700" fill="var(--muted)" letterSpacing="0.04em">
-            LERNSTUNDE (GENERATOR)
+            {uebersetze(sprache, "LERNSTUNDE (GENERATOR)", "STUDY SESSION (GENERATOR)")}
           </text>
 
           <g className="cw-svg-klick" onClick={() => thema && onOeffneAssemblerFuer(thema.id)}>
             <rect x="560" y="48" width="162" height="84" rx="4" fill="var(--sheet)" stroke="var(--rule)" strokeWidth="1.1" />
             <text x="572" y="72" fontSize="12.5" fontWeight="700" fill="var(--ink)">Tutor (Generator)</text>
-            <text x="572" y="92" fontSize="10.5" fill="var(--muted)">Denkt 5 Fragen durch,</text>
-            <text x="572" y="108" fontSize="10.5" fill="var(--muted)">baut Kachel &amp; Drehbuch</text>
+            <text x="572" y="92" fontSize="10.5" fill="var(--muted)">
+              {uebersetze(sprache, "Denkt 5 Fragen durch,", "Thinks through 5 questions,")}
+            </text>
+            <text x="572" y="108" fontSize="10.5" fill="var(--muted)">
+              {uebersetze(sprache, "baut Kachel & Drehbuch", "builds tile & script")}
+            </text>
           </g>
 
           <g className="cw-svg-klick" onClick={onStartAdminAb ?? onStartIndividuellAb}>
             <rect x="560" y="144" width="162" height="90" rx="4" fill="var(--sheet)" stroke="var(--ok)" strokeWidth="1.2" />
             <text x="572" y="168" fontSize="12.5" fontWeight="700" fill="var(--ink)">Feedback &amp; A/B</text>
-            <text x="572" y="188" fontSize="10.5" fill="var(--muted)">Abschluss-Rating, Hänger,</text>
-            <text x="572" y="204" fontSize="10.5" fill="var(--muted)">Admin- &amp; Nutzer-A/B</text>
+            <text x="572" y="188" fontSize="10.5" fill="var(--muted)">
+              {uebersetze(sprache, "Abschluss-Rating, Hänger,", "Closing rating, blockers,")}
+            </text>
+            <text x="572" y="204" fontSize="10.5" fill="var(--muted)">
+              {uebersetze(sprache, "Admin- & Nutzer-A/B", "Admin & User A/B")}
+            </text>
           </g>
 
           {/* Pfeil 3 → 4 (sauber 90°-orthogonal & klickbar!) */}
@@ -251,21 +348,29 @@ export function UebersichtTab({
           {/* Spalte 4: Hintergrund-Pflege (ACE) */}
           <rect x="766" y="12" width="206" height="238" rx="4" fill="var(--paper)" stroke="var(--due)" strokeWidth="1.2" strokeDasharray="5 4" />
           <text x="780" y="34" fontSize="11" fontWeight="700" fill="var(--due)" letterSpacing="0.04em">
-            HINTERGRUND-PFLEGE (ACE)
+            {uebersetze(sprache, "HINTERGRUND-PFLEGE (ACE)", "BACKGROUND CARE (ACE)")}
           </text>
 
           <g className="cw-svg-klick" onClick={onOeffneReflector}>
             <rect x="778" y="48" width="182" height="86" rx="4" fill="var(--sheet)" stroke="var(--due)" strokeWidth="1.2" />
-            <text x="790" y="70" fontSize="12" fontWeight="700" fill="var(--due)">Reflector (Hintergrund-KI)</text>
-            <text x="790" y="90" fontSize="10.5" fill="var(--muted)">Liest Logs, Hänger &amp; Feedback</text>
-            <text x="790" y="106" fontSize="10.5" fill="var(--muted)">→ diagnostiziert Ursache</text>
+            <text x="790" y="70" fontSize="12" fontWeight="700" fill="var(--due)">
+              {uebersetze(sprache, "Reflector (Hintergrund-KI)", "Reflector (background AI)")}
+            </text>
+            <text x="790" y="90" fontSize="10.5" fill="var(--muted)">
+              {uebersetze(sprache, "Liest Logs, Hänger & Feedback", "Reads logs, blockers & feedback")}
+            </text>
+            <text x="790" y="106" fontSize="10.5" fill="var(--muted)">
+              {uebersetze(sprache, "→ diagnostiziert Ursache", "→ diagnoses root cause")}
+            </text>
           </g>
 
           <g className="cw-svg-klick" onClick={onOeffneReflector}>
             <rect x="778" y="144" width="182" height="90" rx="4" fill="var(--sheet)" stroke="var(--rule-stark)" strokeWidth="1.2" />
             <text x="790" y="166" fontSize="12" fontWeight="700" fill="var(--ink)">Curator (Delta-Diff)</text>
             <text x="790" y="186" fontSize="10.5" fill="var(--muted)">G3/G4 auto (+ Undo),</text>
-            <text x="790" y="202" fontSize="10.5" fill="var(--muted)">prüft Budget &amp; G1-Schutz</text>
+            <text x="790" y="202" fontSize="10.5" fill="var(--muted)">
+              {uebersetze(sprache, "prüft Budget & G1-Schutz", "checks budget & G1 guard")}
+            </text>
           </g>
 
           {/* Rückkopplungs-Linie unten (90°-orthogonal & klickbar!) */}
@@ -281,13 +386,19 @@ export function UebersichtTab({
             />
           </g>
           <text x="505" y="269" textAnchor="middle" fontSize="10" fill="var(--muted)">
-            Delta-Rückfluss in G3 / G4 (Auto + Undo) · G1/G2 nur nach OK (Pfeile anklickbar)
+            {uebersetze(
+              sprache,
+              "Delta-Rückfluss in G3 / G4 (Auto + Undo) · G1/G2 nur nach OK (Pfeile anklickbar)",
+              "Delta feedback into G3 / G4 (Auto + Undo) · G1/G2 only with approval (arrows clickable)",
+            )}
           </text>
         </svg>
         {gewaehltPfeil && PFEIL_INFOS[gewaehltPfeil] && (
           <div className="cw-subkarte cw-subkarte-fokus">
             <div className="cw-zeile-abstand">
-              <span className="cw-klein">{PFEIL_INFOS[gewaehltPfeil]}</span>
+              <span className="cw-klein">
+                {uebersetze(sprache, PFEIL_INFOS[gewaehltPfeil].de, PFEIL_INFOS[gewaehltPfeil].en)}
+              </span>
               <button type="button" className="cw-mini-knopf" onClick={() => setGewaehltPfeil(null)}>
                 ×
               </button>
@@ -300,49 +411,71 @@ export function UebersichtTab({
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
-            <h3>Wie der Cortex kategorisiert (Live-Bestand je Kategorie)</h3>
+            <h3>
+              {uebersetze(
+                sprache,
+                "Wie der Cortex kategorisiert (Live-Bestand je Kategorie)",
+                "How Cortex categorizes (live inventory per category)",
+              )}
+            </h3>
             <p className="cw-klein cw-muted">
-              Jeder Baustein und jede Vorlage sitzt in genau einer Kategorie — Klick springt direkt in die gefilterte Ansicht.
+              {uebersetze(
+                sprache,
+                "Jeder Baustein und jede Vorlage sitzt in genau einer Kategorie — Klick springt direkt in die gefilterte Ansicht.",
+                "Every block and template lives in exactly one category — click to jump straight to the filtered view.",
+              )}
             </p>
           </div>
         </div>
 
         <div className="cw-spalten-2">
           <div className="cw-subkarte">
-            <h4>Playbook-Kategorien (Delta-Bausteine)</h4>
+            <h4>{uebersetze(sprache, "Playbook-Kategorien (Delta-Bausteine)", "Playbook categories (delta blocks)")}</h4>
             <div className="cw-kat-grid">
               <button type="button" className="cw-kat-chip" onClick={() => onOeffnePlaybookEbene("gold")}>
                 <div className="cw-zeile-abstand">
-                  <strong>G1 Gold-Kern (fest)</strong>
-                  <span className="cw-pille cw-pille-info">{aktivGold} aktiv</span>
+                  <strong>{uebersetze(sprache, "G1 Gold-Kern (fest)", "G1 Gold Core (locked)")}</strong>
+                  <span className="cw-pille cw-pille-info">
+                    {aktivGold} {uebersetze(sprache, "aktiv", "active")}
+                  </span>
                 </div>
                 <span className="cw-klein cw-muted">App-Release</span>
               </button>
               <button type="button" className="cw-kat-chip" onClick={() => onOeffnePlaybookEbene("modus")}>
                 <div className="cw-zeile-abstand">
-                  <strong>Modus-Bausteine</strong>
-                  <span className="cw-pille cw-pille-info">{aktivModus} aktiv</span>
+                  <strong>{uebersetze(sprache, "Modus-Bausteine", "Mode blocks")}</strong>
+                  <span className="cw-pille cw-pille-info">
+                    {aktivModus} {uebersetze(sprache, "aktiv", "active")}
+                  </span>
                 </div>
-                <span className="cw-klein cw-muted">Lektion/Übung/VO</span>
+                <span className="cw-klein cw-muted">
+                  {uebersetze(sprache, "Lektion/Übung/VO", "Lesson/Exercise/Lecture")}
+                </span>
               </button>
               <button type="button" className="cw-kat-chip" onClick={() => onOeffnePlaybookEbene("fach")}>
                 <div className="cw-zeile-abstand">
-                  <strong>G4 Fach-Cortex</strong>
-                  <span className="cw-pille cw-pille-info">{aktivFach} aktiv</span>
+                  <strong>{uebersetze(sprache, "G4 Fach-Cortex", "G4 Subject Cortex")}</strong>
+                  <span className="cw-pille cw-pille-info">
+                    {aktivFach} {uebersetze(sprache, "aktiv", "active")}
+                  </span>
                 </div>
-                <span className="cw-klein cw-muted">Optik · Ana3 · QM</span>
+                <span className="cw-klein cw-muted">{uebersetze(sprache, "Optik · Ana3 · QM", "Optics · Calc3 · QM")}</span>
               </button>
               <button type="button" className="cw-kat-chip" onClick={() => onOeffnePlaybookEbene("persoenlich")}>
                 <div className="cw-zeile-abstand">
-                  <strong>G3 Persönlicher Stil</strong>
-                  <span className="cw-pille cw-pille-ok">{aktivPers} aktiv</span>
+                  <strong>{uebersetze(sprache, "G3 Persönlicher Stil", "G3 Personal Style")}</strong>
+                  <span className="cw-pille cw-pille-ok">
+                    {aktivPers} {uebersetze(sprache, "aktiv", "active")}
+                  </span>
                 </div>
                 <span className="cw-klein cw-muted">global · Vault</span>
               </button>
               <button type="button" className="cw-kat-chip" onClick={() => onOeffnePlaybookEbene("modell")}>
                 <div className="cw-zeile-abstand">
-                  <strong>G3 Modell-Zusatz</strong>
-                  <span className="cw-pille cw-pille-info">{aktivModell} aktiv</span>
+                  <strong>{uebersetze(sprache, "G3 Modell-Zusatz", "G3 Model addendum")}</strong>
+                  <span className="cw-pille cw-pille-info">
+                    {aktivModell} {uebersetze(sprache, "aktiv", "active")}
+                  </span>
                 </div>
                 <span className="cw-klein cw-muted">Claude · Gemini</span>
               </button>
@@ -350,7 +483,11 @@ export function UebersichtTab({
           </div>
 
           <div className="cw-subkarte">
-            <h4>Kachel-Vorlagen nach kognitiver Funktion ({katalog.length} Grundmuster)</h4>
+            <h4>
+              {sprache === "en"
+                ? `Tile templates by cognitive function (${katalog.length} base patterns)`
+                : `Kachel-Vorlagen nach kognitiver Funktion (${katalog.length} Grundmuster)`}
+            </h4>
             <div className="cw-kat-grid">
               {VORLAGE_GRUPPEN.map((gruppe) => {
                 const anzahl = katalog.filter((v) => v.gruppe === gruppe).length;
@@ -358,9 +495,13 @@ export function UebersichtTab({
                   <button key={gruppe} type="button" className="cw-kat-chip" onClick={onOeffneVorlagen}>
                     <div className="cw-zeile-abstand">
                       <strong>{gruppe}</strong>
-                      <span className="cw-pille cw-pille-ok">{anzahl} Typen</span>
+                      <span className="cw-pille cw-pille-ok">
+                        {anzahl} {uebersetze(sprache, "Typen", "types")}
+                      </span>
                     </div>
-                    <span className="cw-klein cw-muted">Top-3-Code-Router fähig</span>
+                    <span className="cw-klein cw-muted">
+                      {uebersetze(sprache, "Top-3-Code-Router fähig", "Top-3 code router ready")}
+                    </span>
                   </button>
                 );
               })}
@@ -373,15 +514,19 @@ export function UebersichtTab({
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
-            <h3>Die 6 Gedächtnisse im Detail (G1–G6)</h3>
+            <h3>{uebersetze(sprache, "Die 6 Gedächtnisse im Detail (G1–G6)", "The 6 Memories in Detail (G1–G6)")}</h3>
             <p className="cw-klein cw-muted">
-              Klick auf eine Kachel zeigt Speicherort, Update-Verhalten, CX-Bezug und echte Beispiele.
+              {uebersetze(
+                sprache,
+                "Klick auf eine Kachel zeigt Speicherort, Update-Verhalten, CX-Bezug und echte Beispiele.",
+                "Click a tile to see storage location, update behavior, CX link, and real examples.",
+              )}
             </p>
           </div>
         </div>
 
         <div className="cw-g-grid">
-          {GEDAECHTNISSE.map((g) => (
+          {gedaechtnisse.map((g) => (
             <button
               key={g.id}
               type="button"
@@ -406,10 +551,11 @@ export function UebersichtTab({
             <span className="cw-pille cw-pille-info">{gInfo.ort}</span>
           </div>
           <p className="cw-klein">
-            <strong>Kurz gesagt (Alltag):</strong> {gInfo.alltagKurz}
+            <strong>{uebersetze(sprache, "Kurz gesagt (Alltag):", "In short (daily use):")}</strong> {gInfo.alltagKurz}
           </p>
           <p className="cw-klein cw-muted">
-            <strong>Wo trainiere / ändere ich das?</strong> {gInfo.woTrainieren}
+            <strong>{uebersetze(sprache, "Wo trainiere / ändere ich das?", "Where do I train / edit this?")}</strong>{" "}
+            {gInfo.woTrainieren}
           </p>
           <div className="cw-aktionen">
             {gInfo.id === "G1" && onStartAdminAbBereich && (
@@ -419,14 +565,14 @@ export function UebersichtTab({
                   className="cw-knopf cw-knopf-primaer"
                   onClick={() => onStartAdminAbBereich("regie")}
                 >
-                  In Admin-A/B: Wann / Wo / Wie trainieren →
+                  {uebersetze(sprache, "In Admin-A/B: Wann / Wo / Wie trainieren →", "In Admin A/B: Train When / Where / How →")}
                 </button>
                 <button
                   type="button"
                   className="cw-knopf"
                   onClick={() => onStartAdminAbBereich("minilektion")}
                 >
-                  Minilektionen (G1+G2) trainieren →
+                  {uebersetze(sprache, "Minilektionen (G1+G2) trainieren →", "Train mini-lessons (G1+G2) →")}
                 </button>
               </>
             )}
@@ -438,38 +584,38 @@ export function UebersichtTab({
                     className="cw-knopf cw-knopf-primaer"
                     onClick={() => onStartAdminAbBereich("kacheln")}
                   >
-                    In Admin-A/B: Einzel-Kacheln trainieren →
+                    {uebersetze(sprache, "In Admin-A/B: Einzel-Kacheln trainieren →", "In Admin A/B: Train single tiles →")}
                   </button>
                 )}
                 <button type="button" className="cw-knopf" onClick={onOeffneVorlagen}>
-                  Vorlagen-Katalog ansehen →
+                  {uebersetze(sprache, "Vorlagen-Katalog ansehen →", "View template catalog →")}
                 </button>
               </>
             )}
             {gInfo.id === "G3" && (
               <button type="button" className="cw-knopf cw-knopf-primaer" onClick={onStartIndividuellAb}>
-                Individuelles A/B (Dein Stil) öffnen →
+                {uebersetze(sprache, "Individuelles A/B (Dein Stil) öffnen →", "Open Personal A/B (Your style) →")}
               </button>
             )}
             {gInfo.id === "G4" && (
               <button type="button" className="cw-knopf" onClick={() => onOeffnePlaybookEbene("fach")}>
-                Fach-Regeln im Playbook ansehen →
+                {uebersetze(sprache, "Fach-Regeln im Playbook ansehen →", "View subject rules in Playbook →")}
               </button>
             )}
             {gInfo.id === "G5" && thema && (
               <button type="button" className="cw-knopf" onClick={() => onOeffneAssemblerFuer(thema.id)}>
-                Aktuellen Stand im Live-Assembler prüfen →
+                {uebersetze(sprache, "Aktuellen Stand im Live-Assembler prüfen →", "Inspect current state in Live Assembler →")}
               </button>
             )}
             {gInfo.id === "G6" && (
               <button type="button" className="cw-knopf" onClick={onOeffneReflector}>
-                Curator-Diffs &amp; Verlauf öffnen →
+                {uebersetze(sprache, "Curator-Diffs & Verlauf öffnen →", "Open Curator diffs & log →")}
               </button>
             )}
           </div>
           <p className="cw-klein">{gInfo.beschreibung}</p>
           <div className="cw-klein cw-muted">
-            <strong>Budget / Schutz:</strong> {gInfo.budgetHinweis}
+            <strong>{uebersetze(sprache, "Budget / Schutz:", "Budget / Guard:")}</strong> {gInfo.budgetHinweis}
           </div>
           <ul className="cw-liste">
             {gInfo.beispielEintraege.map((e) => (
@@ -484,13 +630,19 @@ export function UebersichtTab({
         <section className="cw-karte">
           <div className="cw-kopf">
             <div>
-              <h3>Fächer &amp; aktueller Themen-Stand (G4 + G5)</h3>
+              <h3>
+                {uebersetze(sprache, "Fächer & aktueller Themen-Stand (G4 + G5)", "Subjects & current topic state (G4 + G5)")}
+              </h3>
               <p className="cw-klein cw-muted">
-                Langzeit-Stand, 7-Tage-Kurzzeit-Check, Hänger und daraus berechneter Sweller-Führungsgrad.
+                {uebersetze(
+                  sprache,
+                  "Langzeit-Stand, 7-Tage-Kurzzeit-Check, Hänger und daraus berechneter Sweller-Führungsgrad.",
+                  "Long-term mastery, 7-day short-term check, blockers, and resulting Sweller guidance level.",
+                )}
               </p>
             </div>
             <button type="button" className="cw-knopf cw-knopf-primaer" onClick={() => onOeffneAssemblerFuer(thema.id)}>
-              Im Live-Assembler prüfen →
+              {uebersetze(sprache, "Im Live-Assembler prüfen →", "Inspect in Live Assembler →")}
             </button>
           </div>
 
@@ -513,19 +665,21 @@ export function UebersichtTab({
 
           <div className="cw-thema-detail">
             <div className="cw-thema-meta">
-              <span><strong>Skriptum:</strong> {thema.hauptskript}</span>
-              <span><strong>Altprüfungen:</strong> {thema.altpruefungenText}</span>
-              <span><strong>Hilfsmittel:</strong> {thema.hilfsmittel}</span>
+              <span><strong>{uebersetze(sprache, "Skriptum:", "Notes:")}</strong> {thema.hauptskript}</span>
+              <span><strong>{uebersetze(sprache, "Altprüfungen:", "Past exams:")}</strong> {thema.altpruefungenText}</span>
+              <span><strong>{uebersetze(sprache, "Hilfsmittel:", "Allowed aids:")}</strong> {thema.hilfsmittel}</span>
             </div>
 
             <div className="cw-fuehrung-box">
-              <strong>Sweller-Führungsgrad (Auto): {fuehrung.titel}</strong>
+              <strong>
+                {uebersetze(sprache, "Sweller-Führungsgrad (Auto):", "Sweller guidance level (Auto):")} {fuehrung.titel}
+              </strong>
               <span className="cw-klein">{fuehrung.begruendung}</span>
             </div>
 
             <div className="cw-spalten-3">
               <div className="cw-subkarte">
-                <h4>Sitzt sicher (Langzeit)</h4>
+                <h4>{uebersetze(sprache, "Sitzt sicher (Langzeit)", "Solid (long-term)")}</h4>
                 <ul className="cw-liste cw-liste-ok">
                   {thema.langzeit.sitzt.map((s) => (
                     <li key={s}>{s}</li>
@@ -533,7 +687,7 @@ export function UebersichtTab({
                 </ul>
               </div>
               <div className="cw-subkarte">
-                <h4>Fehlt / nachfragen</h4>
+                <h4>{uebersetze(sprache, "Fehlt / nachfragen", "Missing / review")}</h4>
                 <ul className="cw-liste cw-liste-warn">
                   {thema.langzeit.fehlt.map((f) => (
                     <li key={f}>{f}</li>
@@ -541,7 +695,7 @@ export function UebersichtTab({
                 </ul>
               </div>
               <div className="cw-subkarte">
-                <h4>Kürzen / Streichen</h4>
+                <h4>{uebersetze(sprache, "Kürzen / Streichen", "Trim / Skip")}</h4>
                 <ul className="cw-liste">
                   {thema.kuerzenStreichen.map((k) => (
                     <li key={k}>{k}</li>
@@ -557,9 +711,15 @@ export function UebersichtTab({
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
-            <h3>Wer darf was fragen &amp; ändern? (Zugriffs-Matrix)</h3>
+            <h3>
+              {uebersetze(sprache, "Wer darf was fragen & ändern? (Zugriffs-Matrix)", "Who can read & modify what? (Access matrix)")}
+            </h3>
             <p className="cw-klein cw-muted">
-              Klare Rollentrennung zwischen Rust-Assembler, Tutor-KI, Reflector/Curator und dir.
+              {uebersetze(
+                sprache,
+                "Klare Rollentrennung zwischen Rust-Assembler, Tutor-KI, Reflector/Curator und dir.",
+                "Clear role separation between Rust Assembler, Tutor AI, Reflector/Curator, and you.",
+              )}
             </p>
           </div>
         </div>
@@ -567,17 +727,17 @@ export function UebersichtTab({
           <table className="cw-tabelle">
             <thead>
               <tr>
-                <th>Akteur</th>
+                <th>{uebersetze(sprache, "Akteur", "Actor")}</th>
                 <th>G1 Gold</th>
-                <th>G2 Vorlagen</th>
+                <th>{uebersetze(sprache, "G2 Vorlagen", "G2 Templates")}</th>
                 <th>G3 Global</th>
-                <th>G4 Fach</th>
-                <th>G5 Stand</th>
-                <th>G6 Pflege</th>
+                <th>{uebersetze(sprache, "G4 Fach", "G4 Subject")}</th>
+                <th>{uebersetze(sprache, "G5 Stand", "G5 State")}</th>
+                <th>{uebersetze(sprache, "G6 Pflege", "G6 Curator")}</th>
               </tr>
             </thead>
             <tbody>
-              {ZUGRIFFS_MATRIX.map((z) => (
+              {zugriffsMatrix.map((z) => (
                 <tr key={z.akteur}>
                   <td>
                     <strong>{z.akteur}</strong>

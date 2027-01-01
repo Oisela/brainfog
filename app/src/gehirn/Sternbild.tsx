@@ -13,7 +13,9 @@ import {
 import type { GehirnAnsicht } from "../../../typen/GehirnAnsicht";
 import type { GehirnKnoten } from "../../../typen/GehirnKnoten";
 import type { KnotenVorschlag } from "../../../typen/KnotenVorschlag";
+import type { Koennen } from "../../../typen/Koennen";
 import { tauriEingangApi } from "../eingang/api";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { istImeKomposition } from "../layout/tastatur";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -72,8 +74,32 @@ const BLASS_TAGE = 60;
 const KLEINSTE_SICHT = 120;
 
 /** The filter goes by the star color, so it names exactly what the picture shows. */
-const STATUS_WORT: Record<SternFarbe, string> = { offen: "Offen", gefuehrt: "Lücken", allein: "Sicher" };
+const STATUS_WORT: Record<SternFarbe, { de: string; en: string }> = {
+  offen: { de: "Offen", en: "Open" },
+  gefuehrt: { de: "Lücken", en: "Gaps" },
+  allein: { de: "Sicher", en: "Solid" },
+};
 const STATUS_WAHL: readonly (SternFarbe | null)[] = [null, ...[...STERN_STUFEN].reverse()];
+
+const KOENNEN_EN: Record<Koennen, string> = {
+  kaum: "Barely seen",
+  wackelig: "Shaky",
+  sitzt: "Solid",
+};
+
+const STERN_FARBE_EN: Record<SternFarbe, string> = {
+  allein: "solved solo",
+  gefuehrt: "guided",
+  offen: "still to learn",
+};
+
+function aenderungenSatzLokal(a: Aenderungen, sprache: AppSprache): string | null {
+  if (sprache !== "en") return aenderungenSatz(a);
+  const punkte = a.knoten.size === 1 ? "1 new node" : `${a.knoten.size} new nodes`;
+  const linien = a.kanten.size === 1 ? "1 new connection" : `${a.kanten.size} new connections`;
+  const teile = [a.knoten.size > 0 ? punkte : null, a.kanten.size > 0 ? linien : null].filter(Boolean);
+  return teile.length > 0 ? `Since your last visit: ${teile.join(", ")}` : null;
+}
 
 const PFEILE: Record<string, Richtung> = {
   ArrowLeft: "links",
@@ -132,11 +158,18 @@ function blassVon(k: GehirnKnoten, heute: string): number {
  * they are let go.
  */
 export function Sternbild(props: Props) {
+  const [sprache] = useAppSprache();
   if (props.knoten.length > 0) return <Himmel {...props} />;
   return (
     <div className="sternbild sternbild-leer" data-testid="sternbild-leer">
-      {props.schlank && <h2>Dein Brain</h2>}
-      <p>Hier entsteht dein Sternbild, sobald es Knoten gibt.</p>
+      {props.schlank && <h2>{uebersetze(sprache, "Dein Brain", "Your Brain")}</h2>}
+      <p>
+        {uebersetze(
+          sprache,
+          "Hier entsteht dein Sternbild, sobald es Knoten gibt.",
+          "Your constellation will appear here as soon as there are nodes.",
+        )}
+      </p>
     </div>
   );
 }
@@ -155,6 +188,7 @@ function Himmel({
   themaFehler,
   flaeche,
 }: Props) {
+  const [sprache] = useAppSprache();
   const { vault } = useVault();
   const eigene = useRef<HTMLDivElement>(null);
   const feld = flaeche ?? eigene;
@@ -182,11 +216,19 @@ function Himmel({
       knoten.map((k) => {
         if (istThemaStern(k.id)) {
           const f = themaSternFarbe(k.thema ? themenStand.get(k.thema) : null);
-          return { id: k.id, themaId: themaIdVonStern(k.id), text: `${k.titel}, ${STERN_FARBE[f].wort}` };
+          return {
+            id: k.id,
+            themaId: themaIdVonStern(k.id),
+            text: `${k.titel}, ${sprache === "en" ? STERN_FARBE_EN[f] : STERN_FARBE[f].wort}`,
+          };
         }
-        return { id: k.id, themaId: null as string | null, text: `${k.titel}, ${KOENNEN[k.stand.koennen].wort}` };
+        return {
+          id: k.id,
+          themaId: null as string | null,
+          text: `${k.titel}, ${sprache === "en" ? KOENNEN_EN[k.stand.koennen] : KOENNEN[k.stand.koennen].wort}`,
+        };
       }),
-    [knoten, themenStand],
+    [knoten, themenStand, sprache],
   );
   const farben = useMemo(() => {
     const von = (k: GehirnKnoten) => {
@@ -670,14 +712,18 @@ function Himmel({
     sucheFeld.current?.focus();
   }
 
-  const satz = aenderungenSatz(neu);
+  const satz = aenderungenSatzLokal(neu, sprache);
   return (
     <div
       className="sternbild"
       ref={feld}
       tabIndex={0}
       role="application"
-      aria-label="Sternbild deines Wissens. Plus und Minus zoomen, Null zeigt alles, die Pfeile gehen von Punkt zu Punkt."
+      aria-label={uebersetze(
+        sprache,
+        "Sternbild deines Wissens. Plus und Minus zoomen, Null zeigt alles, die Pfeile gehen von Punkt zu Punkt.",
+        "Constellation of your knowledge. Plus and minus zoom, zero fits all, arrow keys move from node to node.",
+      )}
       onKeyDown={onTaste}
       data-testid="sternbild-flaeche"
     >
@@ -720,13 +766,13 @@ function Himmel({
         </ul>
       </canvas>
       <div className="sternbild-kopf">
-        {schlank && <h2>Dein Brain</h2>}
-        <div className="sternbild-modi" role="group" aria-label="Ansicht">
+        {schlank && <h2>{uebersetze(sprache, "Dein Brain", "Your Brain")}</h2>}
+        <div className="sternbild-modi" role="group" aria-label={uebersetze(sprache, "Ansicht", "View")}>
           <button className="sternbild-chip" aria-pressed={modus === "ueberblick"} onClick={() => waehleModus("ueberblick")}>
-            Überblick
+            {uebersetze(sprache, "Überblick", "Overview")}
           </button>
           <button className="sternbild-chip" aria-pressed={modus === "verblasst"} onClick={() => waehleModus("verblasst")}>
-            Was verblasst
+            {uebersetze(sprache, "Was verblasst", "Fading")}
           </button>
         </div>
         <div className="sternbild-filter" ref={filterZeile}>
@@ -735,8 +781,8 @@ function Himmel({
               ref={sucheFeld}
               type="search"
               data-testid="sternbild-suche"
-              aria-label="Knoten suchen"
-              placeholder="Knoten suchen …"
+              aria-label={uebersetze(sprache, "Knoten suchen", "Search nodes")}
+              placeholder={uebersetze(sprache, "Knoten suchen …", "Search nodes …")}
               autoComplete="off"
               value={suche}
               onChange={(e) => sucheNach(e.target.value)}
@@ -761,7 +807,7 @@ function Himmel({
               <button
                 className="sternbild-suche-leeren"
                 data-testid="sternbild-suche-leeren"
-                aria-label="Suche leeren"
+                aria-label={uebersetze(sprache, "Suche leeren", "Clear search")}
                 onClick={() => {
                   sucheNach("");
                   sucheFeld.current?.focus();
@@ -771,7 +817,7 @@ function Himmel({
               </button>
             )}
           </div>
-          <div className="sternbild-modi" role="group" aria-label="Nach Stand filtern">
+          <div className="sternbild-modi" role="group" aria-label={uebersetze(sprache, "Nach Stand filtern", "Filter by status")}>
             {STATUS_WAHL.map((s) => (
               <button
                 key={s ?? "alle"}
@@ -781,20 +827,29 @@ function Himmel({
                 onClick={() => waehleStatus(s)}
               >
                 {s && <i className={`farbe-${s}`} aria-hidden="true" />}
-                {s ? STATUS_WORT[s] : "Alle"} <span className="sternbild-zahl">{s ? zahlen[s] : gefunden.length}</span>
+                {s ? uebersetze(sprache, STATUS_WORT[s].de, STATUS_WORT[s].en) : uebersetze(sprache, "Alle", "All")}{" "}
+                <span className="sternbild-zahl">{s ? zahlen[s] : gefunden.length}</span>
               </button>
             ))}
           </div>
           <span className="sternbild-treffer" role="status" data-testid="sternbild-treffer">
-            {funde && funde.length > 0 && (funde.length === 1 ? "1 Treffer" : `${funde.length} Treffer`)}
+            {funde &&
+              funde.length > 0 &&
+              (sprache === "en"
+                ? funde.length === 1
+                  ? "1 match"
+                  : `${funde.length} matches`
+                : funde.length === 1
+                  ? "1 Treffer"
+                  : `${funde.length} Treffer`)}
           </span>
         </div>
         {schlank && (
-          <ul className="sternbild-legende" aria-label="Können">
+          <ul className="sternbild-legende" aria-label={uebersetze(sprache, "Können", "Proficiency")}>
             {KOENNEN_STUFEN.map((s) => (
               <li key={s}>
                 <i className={`stufe-${s}`} />
-                {KOENNEN[s].wort}
+                {sprache === "en" ? KOENNEN_EN[s] : KOENNEN[s].wort}
               </li>
             ))}
           </ul>
@@ -807,11 +862,12 @@ function Himmel({
         {funde?.length === 0 && (
           <div className="sternbild-fund" role="status" data-testid="sternbild-keine-treffer">
             <p>
-              Keine Treffer{q && ` für „${suche.trim()}“`}
-              {status && ` in ${STATUS_WORT[status]}`}.
+              {uebersetze(sprache, "Keine Treffer", "No matches")}
+              {q && (sprache === "en" ? ` for "${suche.trim()}"` : ` für „${suche.trim()}“`)}
+              {status && ` in ${uebersetze(sprache, STATUS_WORT[status].de, STATUS_WORT[status].en)}`}.
             </p>
             <button className="sternbild-knopf" onClick={setzeZurueck}>
-              Filter zurücksetzen
+              {uebersetze(sprache, "Filter zurücksetzen", "Reset filters")}
             </button>
           </div>
         )}
@@ -821,14 +877,22 @@ function Himmel({
       </div>
       {!schlank && (
         <div className="sternbild-zoom">
-          <button onClick={() => zoomeUm(1 / ZOOM_SCHRITT)} title="Kleiner (−)" aria-label="Kleiner">
+          <button
+            onClick={() => zoomeUm(1 / ZOOM_SCHRITT)}
+            title={uebersetze(sprache, "Kleiner (−)", "Zoom out (−)")}
+            aria-label={uebersetze(sprache, "Kleiner", "Zoom out")}
+          >
             −
           </button>
-          <button onClick={() => zoomeUm(ZOOM_SCHRITT)} title="Größer (+)" aria-label="Größer">
+          <button
+            onClick={() => zoomeUm(ZOOM_SCHRITT)}
+            title={uebersetze(sprache, "Größer (+)", "Zoom in (+)")}
+            aria-label={uebersetze(sprache, "Größer", "Zoom in")}
+          >
             +
           </button>
-          <button onClick={zeigeAlles} title="Alles zeigen (0)">
-            Alles
+          <button onClick={zeigeAlles} title={uebersetze(sprache, "Alles zeigen (0)", "Fit all (0)")}>
+            {uebersetze(sprache, "Alles", "Fit")}
           </button>
         </div>
       )}

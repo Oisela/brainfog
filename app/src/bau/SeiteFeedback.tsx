@@ -2,17 +2,44 @@ import { useCallback, useEffect, useState } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
 import { Zeile } from "../einstellungen/Zeile";
+import { EINSTELLUNGEN_EN, ORTE_EN, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { feedbackTeilenAn, setzeFeedbackTeilen } from "../feedback/teilen";
 import { ANSICHTEN } from "../layout/ansichten";
 import { feedbackListe, type FeedbackEintrag } from "../einstellungen/befehle";
 import { ansichtText, ART_NAME, fehlerText, STATUS, teileFeedbacks, zeitpunktText } from "../einstellungen/meldungen";
 import { SEITEN } from "../einstellungen/seiten";
 import { neuigkeitTitel } from "../neu/logik";
-import { BAU_SEITEN } from "./seiten";
+import { BAU_SEITEN, BAU_SEITEN_EN, type BauSeiteId } from "./seiten";
 import { rang, SortKopf, sortiert, zeitwert, type Sortierung } from "./tabelle";
 import "./bau.css";
 
-function titelVon(id: string): string | undefined {
+const STATUS_EN: Record<string, string> = {
+  offen: "Open",
+  gesehen: "Seen",
+  "in arbeit": "In progress",
+  erledigt: "Done",
+  geloest: "Resolved",
+  verworfen: "Dismissed",
+  abgelehnt: "Rejected",
+  rueckfrage: "Needs info",
+};
+
+const ART_EN: Record<string, string> = {
+  fehler: "Bug",
+  bug: "Bug",
+  idee: "Idea",
+  frage: "Question",
+  lob: "Praise",
+  wunsch: "Request",
+  sonstiges: "Other",
+};
+
+function titelVon(id: string, sprache: AppSprache): string | undefined {
+  if (sprache === "en") {
+    if (ORTE_EN[id]) return ORTE_EN[id];
+    if (id in EINSTELLUNGEN_EN) return EINSTELLUNGEN_EN[id as keyof typeof EINSTELLUNGEN_EN].titel;
+    if (id in BAU_SEITEN_EN) return BAU_SEITEN_EN[id as BauSeiteId].titel;
+  }
   return ANSICHTEN.find((a) => a.id === id)?.titel ?? SEITEN.find((s) => s.id === id)?.titel ?? BAU_SEITEN.find((s) => s.id === id)?.titel;
 }
 
@@ -22,34 +49,37 @@ const STATUS_REIHE = Object.keys(STATUS);
 type Spalte = "datum" | "status";
 
 /** Where a feedback points: the view, and a feature or novelty it is about. */
-function bezugText(f: FeedbackEintrag): string {
+function bezugText(f: FeedbackEintrag, sprache: AppSprache): string {
   return [
-    f.ansicht && ansichtText(f.ansicht, titelVon),
+    f.ansicht && ansichtText(f.ansicht, (id) => titelVon(id, sprache)),
     f.feature && `Feature ${f.unterpunkt ? `${f.feature} › ${f.unterpunkt}` : f.feature}`,
-    f.neuerung && `Neuerung: ${neuigkeitTitel(f.neuerung) ?? f.neuerung}`,
+    f.neuerung && `${uebersetze(sprache, "Neuerung", "Release note")}: ${neuigkeitTitel(f.neuerung) ?? f.neuerung}`,
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
 function FeedbackZeile({ f, jetzt }: { f: FeedbackEintrag; jetzt: Date }) {
+  const [sprache] = useAppSprache();
   const status = STATUS[f.status];
+  const statusName = sprache === "en" ? (STATUS_EN[f.status] ?? status.name) : status.name;
+  const artName = f.art ? (sprache === "en" ? (ART_EN[f.art] ?? ART_NAME[f.art] ?? f.art) : (ART_NAME[f.art] ?? f.art)) : null;
   return (
     <tr className="mein-feedback" data-testid="mein-feedback" data-status={f.status}>
-      <td className="bau-datum">{f.erstellt ? zeitpunktText(f.erstellt, jetzt) : "ohne Datum"}</td>
+      <td className="bau-datum">{f.erstellt ? zeitpunktText(f.erstellt, jetzt) : uebersetze(sprache, "ohne Datum", "no date")}</td>
       <td className="bau-text">
         <details>
           <summary>
-            {f.art && <span className="art-chip">{ART_NAME[f.art] ?? f.art}</span>}{" "}
-            {f.extern && <span className="art-chip">Öffentlich</span>}{" "}
+            {artName && <span className="art-chip">{artName}</span>}{" "}
+            {f.extern && <span className="art-chip">{uebersetze(sprache, "Öffentlich", "Public")}</span>}{" "}
             {f.titel}
           </summary>
           <p>{f.text ?? f.titel}</p>
         </details>
       </td>
-      <td className="klein gedaempft">{bezugText(f)}</td>
+      <td className="klein gedaempft">{bezugText(f, sprache)}</td>
       <td>
-        <span className={`status ${status.klasse}`}>{status.name}</span>
+        <span className={`status ${status.klasse}`}>{statusName}</span>
       </td>
       <td className="bau-antwort">
         {f.antwort && (
@@ -70,6 +100,7 @@ function FeedbackTabelle({ liste, jetzt, sortierung, onSortiere, name }: {
   onSortiere: (s: Sortierung<Spalte>) => void;
   name: string;
 }) {
+  const [sprache] = useAppSprache();
   const zeilen =
     sortierung.spalte === "datum"
       ? sortiert(liste, (f) => zeitwert(f.erstellt), sortierung.ab)
@@ -80,14 +111,14 @@ function FeedbackTabelle({ liste, jetzt, sortierung, onSortiere, name }: {
         <thead>
           <tr>
             <SortKopf spalte="datum" sortierung={sortierung} onSortiere={onSortiere}>
-              Datum
+              {uebersetze(sprache, "Datum", "Date")}
             </SortKopf>
-            <th scope="col">Text</th>
-            <th scope="col">Bezug</th>
+            <th scope="col">{uebersetze(sprache, "Text", "Text")}</th>
+            <th scope="col">{uebersetze(sprache, "Bezug", "Context")}</th>
             <SortKopf spalte="status" sortierung={sortierung} onSortiere={onSortiere}>
               Status
             </SortKopf>
-            <th scope="col">Antwort der Leitung</th>
+            <th scope="col">{uebersetze(sprache, "Antwort der Leitung", "Team reply")}</th>
           </tr>
         </thead>
         <tbody>
@@ -102,28 +133,57 @@ function FeedbackTabelle({ liste, jetzt, sortierung, onSortiere, name }: {
 
 /** The tables from data: open ones first, done and dropped ones in a closed archive. */
 export function FeedbackListe({ liste, jetzt }: { liste: readonly FeedbackEintrag[]; jetzt: Date }) {
+  const [sprache] = useAppSprache();
   const [sortierung, setSortierung] = useState<Sortierung<Spalte>>({ spalte: "datum", ab: true });
   const { offen, archiv } = teileFeedbacks(liste);
   if (liste.length === 0) {
     return (
       <p className="gedaempft">
-        Noch keine Feedbacks. Schreib eines über das runde Symbol unten rechts, mit <kbd>Strg+Umschalt+M</kbd> oder mit <code>/feedback</code> in der Leiste des Tutors.
+        {sprache === "en" ? (
+          <>
+            No feedback yet. Submit one via the round icon at the bottom right, with <kbd>Ctrl+Shift+M</kbd>, or with{" "}
+            <code>/feedback</code> in the tutor bar.
+          </>
+        ) : (
+          <>
+            Noch keine Feedbacks. Schreib eines über das runde Symbol unten rechts, mit <kbd>Strg+Umschalt+M</kbd> oder mit{" "}
+            <code>/feedback</code> in der Leiste des Tutors.
+          </>
+        )}
       </p>
     );
   }
   return (
     <>
       {offen.length > 0 ? (
-        <FeedbackTabelle liste={offen} jetzt={jetzt} sortierung={sortierung} onSortiere={setSortierung} name="Offene Feedbacks" />
+        <FeedbackTabelle
+          liste={offen}
+          jetzt={jetzt}
+          sortierung={sortierung}
+          onSortiere={setSortierung}
+          name={uebersetze(sprache, "Offene Feedbacks", "Open feedback")}
+        />
       ) : (
-        <p className="gedaempft">Alles abgehakt. Erledigte und verworfene Feedbacks stehen im Archiv.</p>
+        <p className="gedaempft">
+          {uebersetze(
+            sprache,
+            "Alles abgehakt. Erledigte und verworfene Feedbacks stehen im Archiv.",
+            "All checked off. Completed and dismissed feedback items are in the archive.",
+          )}
+        </p>
       )}
       {archiv.length > 0 && (
         <details className="feedback-archiv">
           <summary>
-            Archiv <span className="anzahl">{archiv.length}</span>
+            {uebersetze(sprache, "Archiv", "Archive")} <span className="anzahl">{archiv.length}</span>
           </summary>
-          <FeedbackTabelle liste={archiv} jetzt={jetzt} sortierung={sortierung} onSortiere={setSortierung} name="Archiv" />
+          <FeedbackTabelle
+            liste={archiv}
+            jetzt={jetzt}
+            sortierung={sortierung}
+            onSortiere={setSortierung}
+            name={uebersetze(sprache, "Archiv", "Archive")}
+          />
         </details>
       )}
     </>
@@ -132,6 +192,7 @@ export function FeedbackListe({ liste, jetzt }: { liste: readonly FeedbackEintra
 
 /** Device-local opt-in setting for public feedback sharing (off by default). */
 export function FeedbackTeilenEinstellung() {
+  const [sprache] = useAppSprache();
   const [teilen, setTeilen] = useState(feedbackTeilenAn);
   function wechseln(an: boolean) {
     setzeFeedbackTeilen(an);
@@ -139,13 +200,17 @@ export function FeedbackTeilenEinstellung() {
   }
   return (
     <section aria-labelledby="h-feedback-teilen">
-      <h2 id="h-feedback-teilen">Teilen</h2>
+      <h2 id="h-feedback-teilen">{uebersetze(sprache, "Teilen", "Sharing")}</h2>
       <Zeile
-        name="Feedback mit Entwicklern teilen"
-        hilfe="Aus (Standard): Alles bleibt lokal in deinem Vault, nichts geht nach außen. An: Du kannst im Feedback-Dialog einzelne Meldungen mit deutlichem Hinweis öffentlich auf GitHub markieren — bitte bleib anonym und hänge keine privaten Daten oder Notizen an."
+        name={uebersetze(sprache, "Feedback mit Entwicklern teilen", "Share feedback with developers")}
+        hilfe={uebersetze(
+          sprache,
+          "Aus (Standard): Alles bleibt lokal in deinem Vault, nichts geht nach außen. An: Du kannst im Feedback-Dialog einzelne Meldungen mit deutlichem Hinweis öffentlich auf GitHub markieren — bitte bleib anonym und hänge keine privaten Daten oder Notizen an.",
+          "Off (default): Everything stays local in your vault, nothing is sent out. On: In the feedback dialog you can mark individual items as public on GitHub with a clear notice — please stay anonymous and do not attach private data or notes.",
+        )}
       >
         <Schalter an={teilen} onWechsel={wechseln}>
-          Mit Entwicklern teilen
+          {uebersetze(sprache, "Mit Entwicklern teilen", "Share with developers")}
         </Schalter>
       </Zeile>
     </section>
@@ -155,6 +220,7 @@ export function FeedbackTeilenEinstellung() {
 type Stand = { art: "laedt" } | { art: "fehler"; text: string } | { art: "da"; liste: FeedbackEintrag[] };
 
 export function SeiteFeedback() {
+  const [sprache] = useAppSprache();
   const [stand, setStand] = useState<Stand>({ art: "laedt" });
   const lade = useCallback(() => {
     let aktiv = true;
@@ -175,17 +241,27 @@ export function SeiteFeedback() {
       <section aria-labelledby="h-feedback">
         <h2 id="h-feedback" className="mit-aktion">
           <Hilfe
-            name="Meine Feedbacks"
-            text="Die Leitung trägt Status und Antwort beim Abarbeiten ein; nach einem Sync stehen sie hier. Abgehakte wandern ins Archiv."
+            name={uebersetze(sprache, "Meine Feedbacks", "My feedback")}
+            text={uebersetze(
+              sprache,
+              "Die Leitung trägt Status und Antwort beim Abarbeiten ein; nach einem Sync stehen sie hier. Abgehakte wandern ins Archiv.",
+              "The team updates status and reply while processing; after a sync they appear here. Completed items move to the archive.",
+            )}
           >
-            Meine Feedbacks
+            {uebersetze(sprache, "Meine Feedbacks", "My feedback")}
           </Hilfe>
-          {offen !== null && <span className="anzahl">{offen} offen</span>}
+          {offen !== null && (
+            <span className="anzahl">
+              {offen} {uebersetze(sprache, "offen", "open")}
+            </span>
+          )}
           <button type="button" className="verweis" onClick={() => void lade()}>
-            Neu lesen
+            {uebersetze(sprache, "Neu lesen", "Reload")}
           </button>
         </h2>
-        {stand.art === "laedt" && <p className="gedaempft">Feedbacks werden gelesen …</p>}
+        {stand.art === "laedt" && (
+          <p className="gedaempft">{uebersetze(sprache, "Feedbacks werden gelesen …", "Reading feedback …")}</p>
+        )}
         {stand.art === "fehler" && <p className="fehler">{stand.text}</p>}
         {stand.art === "da" && <FeedbackListe liste={stand.liste} jetzt={new Date()} />}
       </section>

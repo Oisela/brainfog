@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { GehirnAnsicht } from "../../../typen/GehirnAnsicht";
 import { gehirnAnsicht } from "../api";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { useNavigation } from "../layout/navigation";
 import { useVault } from "../vault";
 import { Sternbild, type Rand } from "./Sternbild";
@@ -10,6 +11,7 @@ import { Sternbild, type Rand } from "./Sternbild";
  * a size, whose height is its own business. `rand` keeps the picture clear of what lies on top.
  */
 export function HeuteBrain({ rand }: { rand?: Rand }) {
+  const [sprache] = useAppSprache();
   const { vault } = useVault();
   const { oeffneKnoten } = useNavigation();
   const [daten, setDaten] = useState<GehirnAnsicht | null>(null);
@@ -35,7 +37,7 @@ export function HeuteBrain({ rand }: { rand?: Rand }) {
   if (fehler) {
     return (
       <div className="sternbild sternbild-leer" data-testid="sternbild-fehler">
-        <p>Das Brain lässt sich gerade nicht laden.</p>
+        <p>{uebersetze(sprache, "Das Brain lässt sich gerade nicht laden.", "Could not load the Brain right now.")}</p>
       </div>
     );
   }
@@ -47,7 +49,7 @@ export function HeuteBrain({ rand }: { rand?: Rand }) {
       auswahl={auswahl}
       onWaehle={setAuswahl}
       rand={rand}
-      mehr={{ text: "Im Gehirn öffnen", onKlick: oeffneKnoten }}
+      mehr={{ text: uebersetze(sprache, "Im Gehirn öffnen", "Open in Brain"), onKlick: oeffneKnoten }}
       schlank
     />
   );

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { leseAppSprache, type AppSprache } from "../einstellungen/appSprache";
 
 export type TraceKategorie = "ipc" | "llm" | "db";
 export type TraceStatus = "gesendet" | "ok" | "fehler";
@@ -102,13 +103,14 @@ export function feedbackPaketErstellen(limit?: number): Promise<FeedbackPaket> {
   return invoke<FeedbackPaket>("inspektor_feedback_paket", { limit });
 }
 
-export function formatiereBytes(bytes: number): string {
+export function formatiereBytes(bytes: number, sprache: AppSprache = leseAppSprache()): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const dezimal = (v: number) => (sprache === "en" ? v.toFixed(1) : v.toFixed(1).replace(".", ","));
   const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1).replace(".", ",")} KB`;
+  if (kb < 1024) return `${dezimal(kb)} KB`;
   const mb = kb / 1024;
-  return `${mb.toFixed(1).replace(".", ",")} MB`;
+  return `${dezimal(mb)} MB`;
 }
 
 export function kategorieLabel(kat: TraceKategorie): string {

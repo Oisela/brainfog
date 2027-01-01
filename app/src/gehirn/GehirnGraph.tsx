@@ -11,7 +11,9 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
+import type { Beherrschung } from "../../../typen/Beherrschung";
 import type { GehirnKnoten } from "../../../typen/GehirnKnoten";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { BEHERRSCHUNG, tiefeWort, type Umfeld } from "./darstellung";
 import {
   begrenze,
@@ -30,6 +32,19 @@ import {
   type Sicht,
 } from "./kamera";
 import { kantenPfad, KNOTEN_B, KNOTEN_H, zeilenVon, type Layout } from "./layout";
+
+const BEHERRSCHUNG_EN: Record<Beherrschung, string> = {
+  neu: "New",
+  gesehen: "Seen",
+  mit_hilfe: "Guided",
+  allein: "Solo",
+};
+
+function tiefeWortLokal(tiefe: number, tiefste: number, sprache: AppSprache): string {
+  if (sprache !== "en") return tiefeWort(tiefe, tiefste);
+  if (tiefe === 0) return "Foundations";
+  return tiefe === tiefste ? "Conclusions" : `Level ${tiefe}`;
+}
 
 /** Room for the axis (left) and the group labels (top), they lie on top of the drawing. */
 const ACHSE_B = 84;
@@ -63,13 +78,14 @@ interface InhaltProps {
   auswahl: string | null;
   umfeld: Umfeld | null;
   mitText: boolean;
+  sprache: AppSprache;
 }
 
 /**
  * Everything that moves with the graph. Memoized on purpose: panning and zooming only change
  * the transform around it, so this part (113 nodes and more) is not rendered again for them.
  */
-const Inhalt = memo(function Inhalt({ layout, alle, auswahl, umfeld, mitText }: InhaltProps) {
+const Inhalt = memo(function Inhalt({ layout, alle, auswahl, umfeld, mitText, sprache }: InhaltProps) {
   const { punkte, spalten, gruppen, ebenen, kanten, verwechslungen, hoehe } = layout;
   const klasseVon = (id: string) => {
     if (!umfeld) return "";
@@ -108,7 +124,7 @@ const Inhalt = memo(function Inhalt({ layout, alle, auswahl, umfeld, mitText }: 
         ))}
       {[...punkte].map(([id, p]) => {
         const k = alle.get(id)!;
-        const wort = BEHERRSCHUNG[k.beherrschung].wort;
+        const wort = sprache === "en" ? BEHERRSCHUNG_EN[k.beherrschung] : BEHERRSCHUNG[k.beherrschung].wort;
         const zeilen = mitText ? zeilenVon(k.titel) : [];
         return (
           <g
@@ -136,6 +152,7 @@ const Inhalt = memo(function Inhalt({ layout, alle, auswahl, umfeld, mitText }: 
 
 /** The graph as a drawing with its own camera: drag, wheel and keys move it, nothing else does. */
 export function GehirnGraph({ layout, alle, auswahl, umfeld, onWaehle, flaeche }: Props) {
+  const [sprache] = useAppSprache();
   const svg = useRef<SVGSVGElement>(null);
   const [sicht, setSicht] = useState<Sicht>({ ...ERSATZ, links: ACHSE_B, oben: KOPF_H });
   const [kamera, setKamera] = useState<Kamera>(() => einpassen(grenzen(layout), { ...ERSATZ, links: ACHSE_B, oben: KOPF_H }));
@@ -266,19 +283,24 @@ export function GehirnGraph({ layout, alle, auswahl, umfeld, onWaehle, flaeche }
   const tiefste = layout.ebenen[0]?.tiefe ?? 0;
   const x = (w: number) => w * kamera.k + kamera.dx;
   const y = (w: number) => w * kamera.k + kamera.dy;
+  const zoomText = uebersetze(sprache, "heranzoomen", "zoom in");
   return (
     <div
       className="gehirn-flaeche"
       ref={flaeche}
       tabIndex={0}
       role="application"
-      aria-label="Wissensgraph. Pfeile verschieben, Plus und Minus zoomen, Null zeigt alles, Umschalt und Pfeile gehen von Knoten zu Knoten."
+      aria-label={uebersetze(
+        sprache,
+        "Wissensgraph. Pfeile verschieben, Plus und Minus zoomen, Null zeigt alles, Umschalt und Pfeile gehen von Knoten zu Knoten.",
+        "Knowledge graph. Arrow keys pan, plus and minus zoom, zero fits all, Shift and arrows jump between nodes.",
+      )}
       onKeyDown={onTaste}
       data-testid="gehirn-flaeche"
     >
       <svg ref={svg} onPointerDown={onDruck} onPointerMove={onZug} onPointerUp={onLos} onPointerCancel={() => (zug.current = null)} onClick={onKlick}>
         <g transform={`translate(${kamera.dx} ${kamera.dy}) scale(${kamera.k})`} data-testid="gehirn-kamera">
-          <Inhalt layout={layout} alle={alle} auswahl={auswahl} umfeld={umfeld} mitText={mitText} />
+          <Inhalt layout={layout} alle={alle} auswahl={auswahl} umfeld={umfeld} mitText={mitText} sprache={sprache} />
         </g>
       </svg>
 
@@ -288,7 +310,7 @@ export function GehirnGraph({ layout, alle, auswahl, umfeld, onWaehle, flaeche }
             key={g.id}
             className="gehirn-marke gehirn-marke-gruppe"
             style={{ left: x(g.x0), width: Math.max(0, (g.x1 - g.x0) * kamera.k) }}
-            title={`${g.titel}: heranzoomen`}
+            title={`${g.titel}: ${zoomText}`}
             onClick={() => zeigeBereich({ x0: g.x0, x1: g.x1, y0: 0, y1: layout.hoehe })}
           >
             {g.titel}
@@ -301,7 +323,7 @@ export function GehirnGraph({ layout, alle, auswahl, umfeld, onWaehle, flaeche }
               key={s.id}
               className="gehirn-marke gehirn-marke-spalte"
               style={{ left: x(s.x0), width: Math.max(0, b) }}
-              title={`${s.titel}: heranzoomen`}
+              title={`${s.titel}: ${zoomText}`}
               onClick={() => zeigeBereich({ x0: s.x0, x1: s.x1, y0: 0, y1: layout.hoehe })}
             >
               {b >= 110 ? s.titel : b >= 24 ? s.kurz : ""}
@@ -313,20 +335,28 @@ export function GehirnGraph({ layout, alle, auswahl, umfeld, onWaehle, flaeche }
       <div className="gehirn-achse" style={{ width: ACHSE_B }} aria-hidden="true">
         {layout.ebenen.map((e) => (
           <span key={e.tiefe} className="gehirn-achse-marke" style={{ top: y((e.y0 + e.y1) / 2) }}>
-            {tiefeWort(e.tiefe, tiefste)}
+            {tiefeWortLokal(e.tiefe, tiefste, sprache)}
           </span>
         ))}
       </div>
 
       <div className="gehirn-zoom">
-        <button onClick={() => aendere((c) => zoomeMitte(c, 1 / ZOOM_SCHRITT, sicht))} title="Kleiner (−)" aria-label="Kleiner">
+        <button
+          onClick={() => aendere((c) => zoomeMitte(c, 1 / ZOOM_SCHRITT, sicht))}
+          title={uebersetze(sprache, "Kleiner (−)", "Zoom out (−)")}
+          aria-label={uebersetze(sprache, "Kleiner", "Zoom out")}
+        >
           −
         </button>
-        <button onClick={() => aendere((c) => zoomeMitte(c, ZOOM_SCHRITT, sicht))} title="Größer (+)" aria-label="Größer">
+        <button
+          onClick={() => aendere((c) => zoomeMitte(c, ZOOM_SCHRITT, sicht))}
+          title={uebersetze(sprache, "Größer (+)", "Zoom in (+)")}
+          aria-label={uebersetze(sprache, "Größer", "Zoom in")}
+        >
           +
         </button>
-        <button onClick={() => setKamera(einpassen(box, sicht))} title="Alles zeigen (0)">
-          Alles
+        <button onClick={() => setKamera(einpassen(box, sicht))} title={uebersetze(sprache, "Alles zeigen (0)", "Fit all (0)")}>
+          {uebersetze(sprache, "Alles", "Fit")}
         </button>
       </div>
     </div>

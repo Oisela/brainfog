@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Hilfe } from "../design/Hilfe";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { updateKanal } from "../einstellungen/befehle";
 import { feedbackZu, offeneAusgaben, type Neuigkeit } from "../neu/logik";
 import { useAppVersion } from "../update/appVersion";
@@ -10,25 +11,34 @@ import "./bau.css";
 import "../neu/neu.css";
 import "../update/update.css";
 
-function lageText(l: UpdateLage): string {
+function lageText(l: UpdateLage, sprache: AppSprache): string {
   switch (l.art) {
     case "kein-kanal":
-      return "Testbuild, kein Update-Kanal.";
+      return uebersetze(sprache, "Testbuild, kein Update-Kanal.", "Test build, no update channel.");
     case "nicht-gesucht":
       return "";
     case "unbekannt":
-      return "GitHub war nicht erreichbar. Später noch einmal suchen.";
+      return uebersetze(
+        sprache,
+        "GitHub war nicht erreichbar. Später noch einmal suchen.",
+        "GitHub could not be reached. Try checking again later.",
+      );
     case "privat":
-      return "Die Releases sind auf GitHub nicht sichtbar, darum findet die App kein Update.";
+      return uebersetze(
+        sprache,
+        "Die Releases sind auf GitHub nicht sichtbar, darum findet die App kein Update.",
+        "Releases are not visible on GitHub, so the app cannot find an update.",
+      );
     case "aktuell":
-      return `Du hast die neueste Version, v${l.version}.`;
+      return uebersetze(sprache, `Du hast die neueste Version, v${l.version}.`, `You have the latest version, v${l.version}.`);
     case "update":
-      return `v${l.version} ist da.`;
+      return uebersetze(sprache, `v${l.version} ist da.`, `v${l.version} is available.`);
   }
 }
 
 /** "Nach Update suchen" and, when there is one, "Aktualisieren" (the update notice's own way). */
 function UpdateLeiste() {
+  const [sprache] = useAppSprache();
   const [kanal, setKanal] = useState<boolean | null>(null);
   const [ergebnis, setErgebnis] = useState<CheckResult | null>(null);
   const [sucht, setSucht] = useState(false);
@@ -60,15 +70,17 @@ function UpdateLeiste() {
   }
 
   const lage = updateLage(kanal, ergebnis);
-  const text = lageText(lage);
+  const text = lageText(lage, sprache);
   return (
     <div className="neuerungen-kopf" data-testid="update-leiste">
       {kanal && (
         <button type="button" disabled={sucht} onClick={() => void suche()}>
-          {sucht ? "Suche …" : "Nach Update suchen"}
+          {sucht
+            ? uebersetze(sprache, "Suche …", "Checking …")
+            : uebersetze(sprache, "Nach Update suchen", "Check for updates")}
         </button>
       )}
-      {lage.art === "update" && <UpdateKnopf beschriftung="Aktualisieren" />}
+      {lage.art === "update" && <UpdateKnopf beschriftung={uebersetze(sprache, "Aktualisieren", "Update")} />}
       {text && (
         <span className="klein gedaempft" role="status">
           {text}
@@ -79,7 +91,9 @@ function UpdateLeiste() {
 }
 
 function NeuerungZeile({ n, version }: { n: Neuigkeit; version: string }) {
+  const [sprache] = useAppSprache();
   const zeile = useRef<HTMLLIElement>(null);
+  const feedbackLabel = uebersetze(sprache, "Feedback dazu", "Send feedback");
   return (
     <li ref={zeile} data-id={n.id}>
       <div className="neu-text">
@@ -87,13 +101,19 @@ function NeuerungZeile({ n, version }: { n: Neuigkeit; version: string }) {
         <span>{n.satz}</span>
         {/* Every entry asks to be tried; `probier` says how, where an entry has it. */}
         <span className="klein neu-probier">
-          <strong>Probier das, teste das, gib Feedback.</strong>
+          <strong>
+            {uebersetze(
+              sprache,
+              "Probier das, teste das, gib Feedback.",
+              "Try it, test it, share feedback.",
+            )}
+          </strong>
           {n.probier && ` ${n.probier}`}
         </span>
       </div>
       <span className="neu-knoepfe">
-        <button type="button" aria-label={`Feedback dazu: ${n.titel}`} onClick={() => feedbackZu(n, version, zeile.current!)}>
-          Feedback dazu
+        <button type="button" aria-label={`${feedbackLabel}: ${n.titel}`} onClick={() => feedbackZu(n, version, zeile.current!)}>
+          {feedbackLabel}
         </button>
       </span>
     </li>
@@ -102,6 +122,7 @@ function NeuerungZeile({ n, version }: { n: Neuigkeit; version: string }) {
 
 /** Bau › Neuerungen: what each release of the running app brought, newest first, and updates. */
 export function SeiteNeuerungen() {
+  const [sprache] = useAppSprache();
   const version = useAppVersion();
   // Everything the running version contains; ticking off stays under Einstellungen › Über.
   const ausgaben = offeneAusgaben(version, new Set());
@@ -109,17 +130,21 @@ export function SeiteNeuerungen() {
     <section aria-labelledby="h-neuerungen">
       <h2 id="h-neuerungen">
         <Hilfe
-          name="Neuerungen"
-          text="Was jede Version gebracht hat. „Feedback dazu“ öffnet den Feedback-Dialog mit dem Bezug auf die Neuerung."
+          name={uebersetze(sprache, "Neuerungen", "What's new")}
+          text={uebersetze(
+            sprache,
+            "Was jede Version gebracht hat. „Feedback dazu“ öffnet den Feedback-Dialog mit dem Bezug auf die Neuerung.",
+            'What each version brought. "Send feedback" opens the feedback dialog linked to that release note.',
+          )}
         >
-          Neuerungen
+          {uebersetze(sprache, "Neuerungen", "What's new")}
         </Hilfe>
       </h2>
       <UpdateLeiste />
       {ausgaben.map((a) => (
-        <section key={a.version} aria-label={`Neu in v${a.version}`}>
+        <section key={a.version} aria-label={`${uebersetze(sprache, "Neu in", "New in")} v${a.version}`}>
           <h3 className="neu-version">
-            Neu in <span className="mono">v{a.version}</span>
+            {uebersetze(sprache, "Neu in", "New in")} <span className="mono">v{a.version}</span>
           </h3>
           <ul className="neu-liste">
             {a.eintraege.map((n) => (
