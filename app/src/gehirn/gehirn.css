@@ -644,9 +644,188 @@ button.chronik-zeile:active:not(:disabled) {
   grid-column: 2;
 }
 
+/* Compact "Jump in & Curiosity" bar (FT1890-BRAIN-NEUGIER, DESIGN.md #1/#4/#10). */
+.gehirn-neugier {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--seite-rand);
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+}
+.gehirn-neugier-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+.gehirn-neugier-suche {
+  position: relative;
+  flex: 1 1 200px;
+  max-width: 340px;
+  min-width: 0;
+}
+.gehirn-neugier-eingabe {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-s);
+}
+.gehirn-neugier-treffer {
+  position: absolute;
+  top: calc(100% + var(--s1));
+  left: 0;
+  right: 0;
+  z-index: var(--z-schwebend);
+  display: flex;
+  flex-direction: column;
+  padding: var(--s1);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  box-shadow: var(--schatten-menue);
+  max-height: 240px;
+  overflow-y: auto;
+  scrollbar-gutter: auto;
+}
+.gehirn-neugier-treffer-zeile {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--knopf-h-klein);
+  padding: var(--s1) var(--s2);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+.gehirn-neugier-treffer-zeile:hover,
+.gehirn-neugier-treffer-zeile.aktiv {
+  background: var(--faint);
+}
+.gehirn-neugier-treffer-zeile:active:not(:disabled) {
+  transform: none;
+}
+.gehirn-neugier-treffer-titel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gehirn-neugier-treffer-ort {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-xs);
+}
+.gehirn-neugier-leer {
+  padding: var(--s1) var(--s2);
+}
+.gehirn-neugier-knopf {
+  flex: none;
+  min-height: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-s);
+}
+.gehirn-neugier-knopf:hover {
+  background: var(--faint);
+  border-color: var(--rule-stark);
+}
+.gehirn-neugier-kontext {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  min-width: 0;
+}
+.gehirn-neugier-gruppe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+.gehirn-neugier-etikett {
+  flex: none;
+  font-size: var(--t-xs);
+}
+.gehirn-neugier-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+.gehirn-neugier-chip {
+  min-height: 24px;
+  max-width: 180px;
+  padding: var(--s-fein) var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gehirn-neugier-chip:hover {
+  background: var(--faint);
+  border-color: var(--rule-stark);
+}
+.gehirn-neugier-spur {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.gehirn-neugier-spur > li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+.gehirn-neugier-spur-knopf {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-xs);
+}
+.gehirn-neugier-spur-knopf[aria-current="location"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 @media (max-width: 760px) {
   .gehirn-kopf {
     padding: var(--s2) var(--s4) 0;
+  }
+  .gehirn-neugier {
+    padding: var(--s2) var(--s4);
   }
   .gehirn-details {
     position: absolute;

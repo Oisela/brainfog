@@ -26,6 +26,8 @@ import {
 import { GehirnDetails } from "./GehirnDetails";
 import { GehirnGraph } from "./GehirnGraph";
 import { ALLE, OHNE_FACH, rechneLayout } from "./layout";
+import { waehleNeugierKnoten } from "./neugier";
+import { NeugierLeiste } from "./NeugierLeiste";
 import { useSprung } from "./sprung";
 import { Sternbild } from "./Sternbild";
 import { OhneThemaTafel } from "./SternbildTafel";
@@ -121,6 +123,9 @@ export function Gehirn() {
   const [ohneThemaOffen, setOhneThemaOffen] = useState(false);
   const [filterOffen, setFilterOffen] = useState(false);
   const [themaFehler, setThemaFehler] = useState<string | null>(null);
+  const [verlauf, setVerlauf] = useState<string[]>([]);
+  const [besuchtIds, setBesuchtIds] = useState<string[]>([]);
+  const [neugierSchritt, setNeugierSchritt] = useState(0);
   const flaeche = useRef<HTMLDivElement>(null);
   const filterWrap = useRef<HTMLDivElement>(null);
   const reiterLeiste = useRef<HTMLDivElement>(null);
@@ -181,6 +186,9 @@ export function Gehirn() {
       setAuswahl(null);
       setOhneThemaOffen(false);
       setThemaFehler(null);
+      setVerlauf([]);
+      setBesuchtIds([]);
+      setNeugierSchritt(0);
     }
     setFehler(null);
     const hatStartDaten = gecacht !== null;
@@ -236,6 +244,26 @@ export function Gehirn() {
     setReiter((r) => (!k.wissen ? "liste" : r === "zuletzt" ? "3d" : r));
     waehle(k.id);
     if (zeigeDetails) setAlles(true);
+  }
+
+  function springeZuNeugier(id: string) {
+    const k = alle.get(id);
+    if (!k) return;
+    zeigeKnoten(k, true);
+    setVerlauf((alt) => [...alt.filter((x) => x !== k.id), k.id].slice(-6));
+    setBesuchtIds((alt) => (alt.includes(k.id) ? alt : [...alt, k.id]));
+  }
+
+  function ueberraschMich() {
+    if (!daten) return;
+    const ziel = waehleNeugierKnoten(daten.knoten, daten.kanten, besuchtIds, auswahl, neugierSchritt);
+    if (!ziel) return;
+    const alleAndereBesucht = daten.knoten.every((k) => k.id === auswahl || besuchtIds.includes(k.id));
+    if (alleAndereBesucht) setBesuchtIds(auswahl ? [auswahl, ziel.id] : [ziel.id]);
+    else setBesuchtIds((alt) => (alt.includes(ziel.id) ? alt : [...alt, ziel.id]));
+    setNeugierSchritt((n) => n + 1);
+    zeigeKnoten(ziel, true);
+    setVerlauf((alt) => [...alt.filter((x) => x !== ziel.id), ziel.id].slice(-6));
   }
 
   const faecher = useMemo(() => (daten ? fachWahl(daten, sprache) : []), [daten, sprache]);
@@ -563,6 +591,17 @@ export function Gehirn() {
           )}
         </div>
       </header>
+
+      {daten.knoten.length > 0 && (
+        <NeugierLeiste
+          daten={daten}
+          alle={alle}
+          auswahl={auswahl}
+          verlauf={verlauf}
+          onWaehle={springeZuNeugier}
+          onUeberraschMich={ueberraschMich}
+        />
+      )}
 
       <div className="gehirn-koerper">
         {reiter === "zuletzt" ? (
