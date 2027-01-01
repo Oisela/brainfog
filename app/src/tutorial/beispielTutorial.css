@@ -1,0 +1,329 @@
+/* Interactive local university-physics example tutorial dialog (Karte 3552), layered via design/Dialog.tsx. */
+
+.beispiel-tutorial-dialog {
+  width: min(720px, calc(100vw - 2 * (var(--s4) + var(--knopf-h) + var(--s2))));
+  max-width: min(720px, calc(100vw - 2 * (var(--s4) + var(--knopf-h) + var(--s2))));
+  max-height: calc(100vh - 2 * var(--s4));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  overflow: hidden;
+  padding: var(--s4);
+}
+
+.beispiel-tutorial-kopf {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--rule);
+  flex: none;
+}
+
+.beispiel-tutorial-kopf-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.beispiel-tutorial-titel {
+  margin: 0;
+  font-family: var(--titelfont);
+  font-size: var(--t-xl);
+  line-height: var(--lh-xl);
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.beispiel-tutorial-untertitel {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--muted);
+  min-width: 0;
+}
+
+.beispiel-tutorial-untertitel .lesetext p {
+  margin: 0;
+}
+
+.beispiel-tutorial-leiste {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+  flex: none;
+}
+
+.beispiel-tutorial-stand {
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.beispiel-tutorial-inhalt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: var(--s1);
+  min-height: 0;
+}
+
+.beispiel-tutorial-schritt-titel {
+  margin: 0;
+  font-family: var(--titelfont);
+  font-size: var(--t-l);
+  line-height: var(--lh-l);
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.beispiel-tutorial-text {
+  max-width: var(--zeile-max);
+  min-width: 0;
+}
+
+.beispiel-tutorial-kasten {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s3);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  min-width: 0;
+}
+
+.beispiel-tutorial-regler-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.beispiel-tutorial-regler {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.beispiel-tutorial-werte {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.beispiel-tutorial-balken {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.beispiel-tutorial-spur {
+  position: relative;
+  height: var(--s2);
+  background: var(--faint);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  overflow: hidden;
+}
+
+.beispiel-tutorial-fuellung {
+  height: 100%;
+  background: var(--accent);
+  transition: width 150ms ease;
+}
+
+.beispiel-tutorial-skala {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.beispiel-tutorial-optionen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.beispiel-tutorial-option {
+  display: flex;
+  align-items: flex-start;
+  text-align: left;
+  height: auto;
+  min-height: var(--knopf-h);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule-stark);
+  background: var(--sheet);
+  color: var(--ink);
+}
+
+.beispiel-tutorial-option[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.beispiel-tutorial-option .lesetext p {
+  margin: 0;
+}
+
+.beispiel-tutorial-feedback {
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  border-left: 2px solid var(--accent);
+  background: var(--sheet);
+  font-size: var(--t-s);
+  color: var(--ink);
+  min-width: 0;
+}
+
+.beispiel-tutorial-feedback[data-ergebnis="richtig"] {
+  border-left-color: var(--ok);
+}
+
+.beispiel-tutorial-feedback[data-ergebnis="falsch"] {
+  border-left-color: var(--bad);
+}
+
+.beispiel-tutorial-feedback .lesetext p {
+  margin: 0;
+}
+
+.beispiel-tutorial-klapp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+  min-width: 0;
+}
+
+.beispiel-tutorial-klapp:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.beispiel-tutorial-klapp-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.beispiel-tutorial-klapp-titel {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.beispiel-tutorial-notiz {
+  width: 100%;
+  min-height: 96px;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  resize: vertical;
+}
+
+.beispiel-tutorial-notiz:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.beispiel-tutorial-notiz-hinweis {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.beispiel-tutorial-tutor-fragen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.beispiel-tutorial-gedacht {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--r-xs);
+  background: var(--faint);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+  min-width: 0;
+}
+
+.beispiel-tutorial-gedacht-text {
+  margin: 0;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.beispiel-tutorial-gedacht-label {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.beispiel-tutorial-fuss {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--rule);
+  flex: none;
+}
+
+.beispiel-tutorial-fuss-gruppe {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.beispiel-tutorial-einstieg-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
