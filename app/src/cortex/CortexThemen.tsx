@@ -280,23 +280,31 @@ export function CortexThemen({
                     <td className="zahl">{t.pruefungen > 0 ? `${t.pruefungen}×` : "–"}</td>
                     <td>
                       <div className="cortex-thema-material-zelle">
-                        {mat?.whiteboards.map((wb) => (
-                          <button
-                            key={wb.id}
-                            type="button"
-                            className="verweis klein"
-                            aria-label={tr(`Whiteboard öffnen: ${wb.titel}`, `Open whiteboard: ${wb.titel}`)}
-                            onClick={() => onWhiteboardOeffnen?.(wb.id)}
-                          >
-                            {wb.titel}
-                          </button>
-                        ))}
+                        {mat?.whiteboards.map((wb) =>
+                          onWhiteboardOeffnen ? (
+                            <button
+                              key={wb.id}
+                              type="button"
+                              className="verweis klein"
+                              aria-label={tr(`Whiteboard öffnen: ${wb.titel}`, `Open whiteboard: ${wb.titel}`)}
+                              title={tr(`Whiteboard „${wb.titel}“ öffnen`, `Open whiteboard “${wb.titel}”`)}
+                              onClick={() => onWhiteboardOeffnen(wb.id)}
+                            >
+                              {wb.titel}
+                            </button>
+                          ) : (
+                            <span key={wb.id} className="chip">
+                              {wb.titel}
+                            </span>
+                          ),
+                        )}
                         {vorhandene ? (
                           <button
                             type="button"
                             className="verweis klein"
                             data-testid={`thema-update-${t.thema}`}
                             aria-label={tr(`Lektion updaten für ${t.titel}`, `Update lesson for ${t.titel}`)}
+                            title={tr(`Vorhandene Lektion für „${t.titel}“ aktualisieren`, `Update existing lesson for “${t.titel}”`)}
                             onClick={() => starteVorab(t.thema, t.titel, true, vorhandene.id)}
                           >
                             {tr("Lektion updaten", "Update lesson")}
@@ -307,6 +315,7 @@ export function CortexThemen({
                             className="verweis klein"
                             data-testid={`thema-vorab-${t.thema}`}
                             aria-label={tr(`Vorab generieren für ${t.titel}`, `Pre-generate for ${t.titel}`)}
+                            title={tr(`Lektion für „${t.titel}“ vorab vorbereiten`, `Pre-generate a lesson for “${t.titel}”`)}
                             onClick={() => starteVorab(t.thema, t.titel, false)}
                           >
                             {tr("Vorab generieren", "Pre-generate")}
@@ -322,16 +331,24 @@ export function CortexThemen({
           {fallbackGruppe && (
             <div className="cortex-fallback-leiste klein" data-testid="cortex-themen-weitere">
               <span className="gedaempft">{fallbackGruppe.titel}:</span>
-              {fallbackGruppe.whiteboards.map((wb) => (
-                <button
-                  key={wb.id}
-                  type="button"
-                  className="verweis klein"
-                  onClick={() => onWhiteboardOeffnen?.(wb.id)}
-                >
-                  {wb.titel}
-                </button>
-              ))}
+              {fallbackGruppe.whiteboards.map((wb) =>
+                onWhiteboardOeffnen ? (
+                  <button
+                    key={wb.id}
+                    type="button"
+                    className="verweis klein"
+                    aria-label={tr(`Whiteboard öffnen: ${wb.titel}`, `Open whiteboard: ${wb.titel}`)}
+                    title={tr(`Whiteboard „${wb.titel}“ öffnen`, `Open whiteboard “${wb.titel}”`)}
+                    onClick={() => onWhiteboardOeffnen(wb.id)}
+                  >
+                    {wb.titel}
+                  </button>
+                ) : (
+                  <span key={wb.id} className="chip">
+                    {wb.titel}
+                  </span>
+                ),
+              )}
               {fallbackGruppe.lektionen.map((l) => (
                 <span key={l.id} className="chip">{l.titel}</span>
               ))}

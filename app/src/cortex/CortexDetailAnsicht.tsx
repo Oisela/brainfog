@@ -4,10 +4,12 @@ import type { CortexDurchsicht } from "../../../typen/CortexDurchsicht";
 import type { CortexNotationsEintrag } from "../../../typen/CortexNotationsEintrag";
 import { whiteboardOeffnen, whiteboardsListe } from "../brett/api";
 import * as lektionModul from "../brett/lektion";
+import { tutorBrett } from "../brett/seite";
 import { SymbolBild } from "../design/SymbolBild";
 import { Balken } from "../design/Tinte";
 import { DATEIEN_GEAENDERT, explorerApi, type ExplorerApi } from "../explorer/api";
 import { useNavigation } from "../layout/navigation";
+import { freiSteuerung } from "../tutor/frei/steuerung";
 import { NotationsTabelle } from "./NotationsTabelle";
 import { SteckbriefAssistent } from "./SteckbriefAssistent";
 import {
@@ -110,7 +112,9 @@ export function CortexDetailAnsicht({
   const [modus, setModus] = useState<CortexArbeitsModus>("kapitel");
   const [geladeneWhiteboards, setGeladeneWhiteboards] = useState<CortexWhiteboardRef[]>([]);
   const [geladeneLektionen, setGeladeneLektionen] = useState<CortexLektionRef[]>([]);
+  const [wbOeffnet, setWbOeffnet] = useState<string | null>(null);
   const auffrischSperre = useRef(false);
+  const wbSperreRef = useRef(false);
   const lebtRef = useRef(true);
   const angabenRef = useRef<CortexAngaben | null>(null);
   const speicherKetteRef = useRef<Promise<void>>(Promise.resolve());
@@ -260,6 +264,11 @@ export function CortexDetailAnsicht({
     [effektiveThemen, effektiveWhiteboards, effektiveLektionen, sprache],
   );
 
+  const materialNachId = useMemo(
+    () => new Map(materialGruppen.filter((g) => !g.istFallback).map((g) => [g.id, g])),
+    [materialGruppen],
+  );
+
   const aufgabenGruppen = useMemo(
     () =>
       gruppiereAufgabenModus(
@@ -286,13 +295,53 @@ export function CortexDetailAnsicht({
     geheZu("tutor");
   }
 
-  function oeffneWhiteboard(id: string) {
+  async function oeffneWhiteboard(id: string) {
     if (onWhiteboardOeffnen) {
       onWhiteboardOeffnen(id);
       return;
     }
-    void whiteboardOeffnen(id).catch(() => {});
-    geheZu("tutor");
+    if (wbSperreRef.current) return;
+    wbSperreRef.current = true;
+    setWbOeffnet(id);
+    setFehler(null);
+    const lies = <K extends keyof typeof lektionModul>(name: K): (typeof lektionModul)[K] | undefined => {
+      try {
+        return lektionModul[name];
+      } catch {
+        return undefined;
+      }
+    };
+    try {
+      const vorher = tutorBrett.zustand()?.brett;
+      const halte = lies("halteBrett");
+      if (vorher && vorher !== id && typeof halte === "function") halte(vorher);
+      const starte = lies("starteBrett");
+      if (typeof starte === "function") starte(id);
+      const s = await whiteboardOeffnen(id);
+      tutorBrett.setze({ art: "brett", brett: s.id, titel: s.titel });
+      await freiSteuerung.frisch();
+      const planApi = lies("plan");
+      if (typeof planApi?.lies === "function") await planApi.lies(s.id);
+      const lekApi = lies("lektionApi");
+      const p =
+        typeof planApi?.stand === "function"
+          ? planApi.stand(s.id)
+          : typeof lekApi?.stand === "function"
+            ? await lekApi.stand(s.id).catch(() => null)
+            : null;
+      if (p && p.ablauf !== "frei") {
+        tutorBrett.setze(
+          { art: "brett", brett: s.id, titel: s.titel },
+          { ablauf: p.ablauf === "uebung" ? "uebung" : "lektion", cortex: s.cortex ?? null },
+        );
+      }
+      if (lebtRef.current) geheZu("tutor");
+    } catch (e) {
+      if (lebtRef.current) setFehler(String(e));
+    } finally {
+      wbSperreRef.current = false;
+      if (lebtRef.current) setWbOeffnet(null);
+    }
   }
 
   function direktStart(
@@ -713,10 +762,11 @@ export function CortexDetailAnsicht({
                             key={wb.id}
                             type="button"
                             className="verweis klein cortex-material-link"
+                            disabled={wbOeffnet !== null}
                             aria-label={tr(`Whiteboard öffnen: ${wb.titel}`, `Open whiteboard: ${wb.titel}`)}
                             title={tr(`Whiteboard „${wb.titel}“ im Tutor öffnen`, `Open whiteboard “${wb.titel}” in Tutor`)}
                             data-testid={`cortex-wb-${wb.id}`}
-                            onClick={() => oeffneWhiteboard(wb.id)}
+                            onClick={() => void oeffneWhiteboard(wb.id)}
                           >
                             <span className="chip">{tr("Whiteboard", "Whiteboard")}</span>
                             <span>{wb.titel}</span>
@@ -745,114 +795,117 @@ export function CortexDetailAnsicht({
           </p>
         ) : (
           <ul className="cortex-punkt-liste" data-testid="cortex-aufgaben-liste">
-            {aufgabenGruppen.map((eintrag) => (
-              <li
-                key={eintrag.id}
-                className="cortex-punkt-zeile"
-                data-testid={`cortex-aufgabe-gruppe-${eintrag.id}`}
-              >
-                <div className="cortex-punkt-kopf">
-                  <div className="cortex-punkt-titel">
-                    <span className="chip">{pruefungArtText(eintrag.art)}</span>
-                    <strong>{eintrag.titel}</strong>
-                    {eintrag.aufgespart && (
-                      <span className="chip">{tr("Aufgespart", "Reserved")}</span>
-                    )}
-                    {(eintrag.offeneAufgaben.length > 0 || eintrag.erledigteAufgaben.length > 0) && (
-                      <span className="klein gedaempft cortex-zentrale-zahl">
-                        {tr(
-                          `${eintrag.offeneAufgaben.length} offen · ${eintrag.erledigteAufgaben.length} erledigt`,
-                          `${eintrag.offeneAufgaben.length} open · ${eintrag.erledigteAufgaben.length} done`,
-                        )}
-                      </span>
-                    )}
-                  </div>
-                  <div className="cortex-punkt-aktionen">
-                    <button
-                      type="button"
-                      aria-label={
-                        eintrag.aufgespart
-                          ? tr(`Probeprüfung starten: ${eintrag.titel}`, `Start mock exam: ${eintrag.titel}`)
-                          : tr(`Übung starten: ${eintrag.titel}`, `Start exercise: ${eintrag.titel}`)
-                      }
-                      title={
-                        eintrag.aufgespart
-                          ? tr("Als Probeprüfung mit gespeicherten Hilfsmitteln starten", "Start as mock exam with saved aids")
-                          : tr("Direkt als Übung öffnen", "Open directly as exercise")
-                      }
-                      onClick={() => {
-                        if (eintrag.aufgespart || eintrag.art === "probepruefung") {
-                          direktStart("probe");
-                        } else {
-                          lektionModul.lektionFenster.oeffne({
-                            uebung: true,
-                            cortex: cortex.ordner,
-                            datei: eintrag.pfad,
-                            pruefung: eintrag.id === "__weitere_aufgaben__" ? null : eintrag.id,
-                          });
-                          geheZu("tutor");
+            {aufgabenGruppen.map((eintrag) => {
+              const istProbe = eintrag.aufgespart || eintrag.art === "probepruefung";
+              return (
+                <li
+                  key={eintrag.id}
+                  className="cortex-punkt-zeile"
+                  data-testid={`cortex-aufgabe-gruppe-${eintrag.id}`}
+                >
+                  <div className="cortex-punkt-kopf">
+                    <div className="cortex-punkt-titel">
+                      <span className="chip">{pruefungArtText(eintrag.art)}</span>
+                      <strong>{eintrag.titel}</strong>
+                      {eintrag.aufgespart && (
+                        <span className="chip">{tr("Aufgespart", "Reserved")}</span>
+                      )}
+                      {(eintrag.offeneAufgaben.length > 0 || eintrag.erledigteAufgaben.length > 0) && (
+                        <span className="klein gedaempft cortex-zentrale-zahl">
+                          {tr(
+                            `${eintrag.offeneAufgaben.length} offen · ${eintrag.erledigteAufgaben.length} erledigt`,
+                            `${eintrag.offeneAufgaben.length} open · ${eintrag.erledigteAufgaben.length} done`,
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <div className="cortex-punkt-aktionen">
+                      <button
+                        type="button"
+                        aria-label={
+                          istProbe
+                            ? tr(`Probeprüfung starten: ${eintrag.titel}`, `Start mock exam: ${eintrag.titel}`)
+                            : tr(`Übung starten: ${eintrag.titel}`, `Start exercise: ${eintrag.titel}`)
                         }
-                      }}
-                    >
-                      {eintrag.aufgespart || eintrag.art === "probepruefung"
-                        ? tr("Probeprüfung", "Mock exam")
-                        : tr("Üben", "Practice")}
-                    </button>
+                        title={
+                          istProbe
+                            ? tr("Als Probeprüfung mit gespeicherten Hilfsmitteln starten", "Start as mock exam with saved aids")
+                            : tr("Direkt als Übung öffnen", "Open directly as exercise")
+                        }
+                        data-testid={`cortex-aufgabe-start-${eintrag.id}`}
+                        onClick={() => {
+                          if (istProbe) {
+                            direktStart("probe");
+                          } else {
+                            lektionModul.lektionFenster.oeffne({
+                              uebung: true,
+                              cortex: cortex.ordner,
+                              datei: eintrag.pfad,
+                              pruefung: eintrag.id === "__weitere_aufgaben__" ? null : eintrag.id,
+                            });
+                            geheZu("tutor");
+                          }
+                        }}
+                      >
+                        {istProbe ? tr("Probeprüfung", "Mock exam") : tr("Üben", "Practice")}
+                      </button>
+                    </div>
                   </div>
-                </div>
 
-                {eintrag.offeneAufgaben.length > 0 && (
-                  <div className="cortex-aufgaben-offen klein">
-                    {eintrag.offeneAufgaben.map((a, idx) => (
-                      <span key={a.id ?? `${eintrag.id}-offen-${idx}`} className="chip">
-                        {a.nr ? `${a.nr} ` : ""}
-                        {a.titel}
+                  {eintrag.offeneAufgaben.length > 0 && (
+                    <div className="cortex-aufgaben-offen klein">
+                      {eintrag.offeneAufgaben.map((a, idx) => (
+                        <span key={a.id ?? `${eintrag.id}-offen-${idx}`} className="chip">
+                          {a.nr ? `${a.nr} ` : ""}
+                          {a.titel}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {eintrag.verknuepfteThemen.length > 0 && (
+                    <div className="cortex-unterpunkte">
+                      <span className="klein gedaempft">
+                        {tr("Verknüpfte Unterpunkte:", "Linked sub-topics:")}
                       </span>
-                    ))}
-                  </div>
-                )}
-
-                {eintrag.verknuepfteThemen.length > 0 && (
-                  <div className="cortex-unterpunkte">
-                    <span className="klein gedaempft">
-                      {tr("Verknüpfte Unterpunkte:", "Linked sub-topics:")}
-                    </span>
-                    {eintrag.verknuepfteThemen.map((t) => {
-                      const hatLektion = effektiveLektionen.some(
-                        (l) => l.themaId === t.id || l.themaTitel === t.titel,
-                      );
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          className="verweis klein"
-                          aria-label={
-                            hatLektion
-                              ? tr(`Lektion updaten für Unterpunkt ${t.titel}`, `Update lesson for sub-topic ${t.titel}`)
-                              : tr(`Vorab generieren für Unterpunkt ${t.titel}`, `Pre-generate for sub-topic ${t.titel}`)
-                          }
-                          title={
-                            hatLektion
-                              ? tr(`Lektion für „${t.titel}“ aktualisieren`, `Update lesson for “${t.titel}”`)
-                              : tr(`Lektion für „${t.titel}“ vorab generieren`, `Pre-generate lesson for “${t.titel}”`)
-                          }
-                          onClick={() =>
-                            vorabStarten({
-                              id: t.id,
-                              titel: t.titel,
-                              istUpdate: hatLektion,
-                              datei: t.datei ?? null,
-                            })
-                          }
-                        >
-                          {t.titel} ({hatLektion ? tr("Lektion updaten", "Update lesson") : tr("Vorab generieren", "Pre-generate")})
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </li>
-            ))}
+                      {eintrag.verknuepfteThemen.map((t) => {
+                        const vorhandene = materialNachId.get(t.id)?.lektionen[0] ?? null;
+                        const hatLektion = Boolean(vorhandene);
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            className="verweis klein"
+                            data-testid={`cortex-unterpunkt-${eintrag.id}-${t.id}`}
+                            aria-label={
+                              hatLektion
+                                ? tr(`Lektion updaten für Unterpunkt ${t.titel}`, `Update lesson for sub-topic ${t.titel}`)
+                                : tr(`Vorab generieren für Unterpunkt ${t.titel}`, `Pre-generate for sub-topic ${t.titel}`)
+                            }
+                            title={
+                              hatLektion
+                                ? tr(`Lektion für „${t.titel}“ aktualisieren`, `Update lesson for “${t.titel}”`)
+                                : tr(`Lektion für „${t.titel}“ vorab generieren`, `Pre-generate lesson for “${t.titel}”`)
+                            }
+                            onClick={() =>
+                              vorabStarten({
+                                id: t.id,
+                                titel: t.titel,
+                                istUpdate: hatLektion,
+                                lektionId: vorhandene?.id,
+                                datei: vorhandene?.datei ?? t.datei ?? null,
+                              })
+                            }
+                          >
+                            {t.titel} ({hatLektion ? tr("Lektion updaten", "Update lesson") : tr("Vorab generieren", "Pre-generate")})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

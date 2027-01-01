@@ -6,18 +6,42 @@ import type { CortexDurchsicht } from "../../../typen/CortexDurchsicht";
 import { setzeAppSprache } from "../einstellungen/appSprache";
 import { CortexDetailAnsicht } from "./CortexDetailAnsicht";
 
+const mocks = vi.hoisted(() => ({
+  whiteboardOeffnen: vi.fn(),
+  geheZu: vi.fn(),
+  tutorBrettZustand: vi.fn((): { brett?: string } | null => null),
+  tutorBrettSetze: vi.fn(),
+  freiFrisch: vi.fn(async () => undefined),
+  planLies: vi.fn(async () => undefined),
+  planStand: vi.fn((): { ablauf: string } | null => null),
+}));
+
 vi.mock("../brett/api", () => ({
   whiteboardsListe: vi.fn(async () => []),
-  whiteboardOeffnen: vi.fn(async () => ({})),
+  whiteboardOeffnen: (...args: unknown[]) => mocks.whiteboardOeffnen(...args),
 }));
 
 vi.mock("../brett/lektion", () => ({
   vorbereitungApi: { offene: vi.fn(async () => []) },
   lektionFenster: { oeffne: vi.fn() },
+  plan: { lies: mocks.planLies, stand: mocks.planStand },
+}));
+
+vi.mock("../brett/seite", () => ({
+  tutorBrett: {
+    zustand: () => mocks.tutorBrettZustand(),
+    setze: (...args: unknown[]) => mocks.tutorBrettSetze(...args),
+  },
+}));
+
+vi.mock("../tutor/frei/steuerung", () => ({
+  freiSteuerung: {
+    frisch: () => mocks.freiFrisch(),
+  },
 }));
 
 vi.mock("../layout/navigation", () => ({
-  useNavigation: () => ({ geheZu: vi.fn() }),
+  useNavigation: () => ({ geheZu: mocks.geheZu }),
 }));
 
 function beispielDurchsicht(): CortexDurchsicht {
@@ -178,5 +202,116 @@ describe("CortexDetailAnsicht (Cortex v2 Zentrale)", () => {
     expect(wurzel.querySelector('[data-testid="cortex-modus-aufgaben"]')?.textContent).toBe("By exercises & mock exams");
     expect(wurzel.querySelector('[data-testid="cortex-punkt-vorab-t1"]')?.textContent).toBe("Pre-generate");
     expect(wurzel.querySelector('[data-testid="cortex-quelle-typ-notiz"]')?.textContent).toContain("Notes");
+  });
+
+  it("opens whiteboards via default Tutor flow (tutorBrett.setze + freiSteuerung.frisch + double-click lock + error)", async () => {
+    mocks.whiteboardOeffnen.mockReset();
+    mocks.geheZu.mockReset();
+    mocks.tutorBrettSetze.mockReset();
+    mocks.freiFrisch.mockReset();
+    mocks.planLies.mockReset();
+    mocks.planStand.mockReturnValue(null);
+
+    let loeseWb!: (wert: { id: string; titel: string; cortex: string }) => void;
+    mocks.whiteboardOeffnen.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        loeseWb = resolve;
+      }),
+    );
+
+    const api = {
+      cortexDurchsehen: vi.fn(async () => beispielDurchsicht()),
+      cortexEinrichten: vi.fn(async () => ({})),
+    };
+
+    await act(async () => {
+      root.render(
+        <CortexDetailAnsicht
+          cortex={{ id: "ordner-cortex:v1:Elektrostatik", vaultId: "v1", ordner: "Elektrostatik", dateien: [] }}
+          api={api}
+          onZurueck={vi.fn()}
+          themen={[{ id: "t-gauss", titel: "Gaußscher Satz" }]}
+          whiteboards={[{ id: "wb-1", titel: "Tafel Gauß", themaId: "t-gauss" }]}
+          lektionen={[]}
+        />,
+      );
+    });
+
+    const wbBtn = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-wb-wb-1"]')!;
+    // Trigger two rapid clicks while pending: second click is blocked.
+    await act(async () => {
+      wbBtn.click();
+      wbBtn.click();
+    });
+    expect(mocks.whiteboardOeffnen).toHaveBeenCalledTimes(1);
+    expect(wbBtn.disabled).toBe(true);
+    expect(mocks.geheZu).not.toHaveBeenCalled();
+
+    await act(async () => {
+      loeseWb({ id: "wb-1", titel: "Tafel Gauß", cortex: "Elektrostatik" });
+    });
+    expect(mocks.tutorBrettSetze).toHaveBeenCalledWith({ art: "brett", brett: "wb-1", titel: "Tafel Gauß" });
+    expect(mocks.freiFrisch).toHaveBeenCalledTimes(1);
+    expect(mocks.geheZu).toHaveBeenCalledWith("tutor");
+    expect(wbBtn.disabled).toBe(false);
+
+    // Error path: shows alert and does not navigate
+    mocks.geheZu.mockClear();
+    mocks.whiteboardOeffnen.mockRejectedValueOnce(new Error("Board nicht lesbar"));
+    await act(async () => {
+      wbBtn.click();
+    });
+    expect(wurzel.querySelector('[role="alert"]')?.textContent).toContain("Board nicht lesbar");
+    expect(mocks.geheZu).not.toHaveBeenCalled();
+  });
+
+  it("reuses materialGruppen in Aufgaben mode (passes lektionId & datei) and aligns probepruefung labels", async () => {
+    const onVorab = vi.fn();
+    const api = {
+      cortexDurchsehen: vi.fn(async () => beispielDurchsicht()),
+      cortexEinrichten: vi.fn(async () => ({})),
+    };
+
+    await act(async () => {
+      root.render(
+        <CortexDetailAnsicht
+          cortex={{ id: "ordner-cortex:v1:Elektrostatik", vaultId: "v1", ordner: "Elektrostatik", dateien: [] }}
+          api={api}
+          onZurueck={vi.fn()}
+          themen={[{ id: "t-gauss", titel: "Gaußscher Satz", datei: "Elektrostatik/skript.pdf" }]}
+          pruefungen={[
+            { id: "pp-1", titel: "Probeprüfung 1", art: "probepruefung", aufgespart: false, themenIds: ["t-gauss"] },
+          ]}
+          aufgaben={[]}
+          whiteboards={[]}
+          lektionen={[
+            // Matched only via normalized title (no themaId / themaTitel)
+            { id: "lek-99", titel: "Vertiefung Gaussscher Satz", status: "bereit", datei: "Elektrostatik/kap1.pdf" },
+          ]}
+          onVorabGenerieren={onVorab}
+        />,
+      );
+    });
+
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-modus-aufgaben"]')!.click();
+    });
+
+    // Soll 3: probepruefung with aufgespart: false uses Probeprüfung aria-label and title
+    const startBtn = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-aufgabe-start-pp-1"]')!;
+    expect(startBtn.getAttribute("aria-label")).toContain("Probeprüfung starten");
+    expect(startBtn.getAttribute("title")).toContain("Probeprüfung");
+
+    // Muss 2: linked sub-topic finds lesson via materialGruppen and passes lektionId + datei
+    const unterpunktBtn = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-unterpunkt-pp-1-t-gauss"]')!;
+    expect(unterpunktBtn.textContent).toContain("Lektion updaten");
+    await act(async () => unterpunktBtn.click());
+    expect(onVorab).toHaveBeenCalledWith({
+      id: "t-gauss",
+      titel: "Gaußscher Satz",
+      istUpdate: true,
+      lektionId: "lek-99",
+      datei: "Elektrostatik/kap1.pdf",
+    });
   });
 });

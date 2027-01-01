@@ -197,6 +197,9 @@ describe("Cortex: Themen", () => {
     expect(wurzel.querySelector('[data-testid="thema-vorab-prismen"]')?.textContent).toBe("Vorab generieren");
     expect(wurzel.querySelector('[data-testid="cortex-themen-weitere"]')?.textContent).toContain("Freie Tafel");
 
+    expect(wurzel.querySelector('[data-testid="thema-update-linsen"]')?.getAttribute("title")?.length).toBeGreaterThan(0);
+    expect(wurzel.querySelector('[data-testid="thema-vorab-prismen"]')?.getAttribute("title")?.length).toBeGreaterThan(0);
+
     await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="thema-update-linsen"]')!.click());
     expect(onVorab).toHaveBeenCalledWith({ id: "linsen", titel: "Linsen", istUpdate: true, lektionId: "lek-l" });
 
@@ -204,5 +207,20 @@ describe("Cortex: Themen", () => {
     expect(onVorab).toHaveBeenCalledWith({ id: "prismen", titel: "Prismen", istUpdate: false, lektionId: undefined });
 
     await weg();
+
+    // Without onWhiteboardOeffnen, whiteboards render as chips instead of no-op buttons.
+    const ohneHandler = await zeige(
+      <CortexThemen
+        fach={fach}
+        onGeaendert={() => {}}
+        whiteboards={[
+          { id: "wb-l", titel: "Tafel Linsen", themaId: "linsen" },
+          { id: "wb-x", titel: "Freie Tafel" },
+        ]}
+      />,
+    );
+    expect(ohneHandler.wurzel.querySelector('[data-testid="cortex-themen-weitere"] button')).toBeNull();
+    expect(ohneHandler.wurzel.querySelector('[data-testid="cortex-themen-weitere"] .chip')?.textContent).toBe("Freie Tafel");
+    await ohneHandler.weg();
   });
 });
