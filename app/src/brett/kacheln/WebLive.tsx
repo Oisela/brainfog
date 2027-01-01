@@ -7,12 +7,15 @@ export interface LiveStand {
   url: string | null;
   titel: string;
   auswahl: string;
+  sekunde?: number | null;
   hinweis: "blockiert" | "download" | null;
 }
 export type LiveSchritt = "zurueck" | "vor" | "neu";
 export interface LiveGriff {
   laden(url: string): Promise<void>;
   schritt(art: LiveSchritt): Promise<void>;
+  /** Moves the video of the page to this second (#1873). */
+  springe(sekunde: number): Promise<void>;
 }
 
 /** The real page is a native webview of the desktop shell; a plain browser only has the reader. */
@@ -102,6 +105,7 @@ export function WebLive({ url, griff, onStand, onEnde }: { url: string; griff: R
       return {
         laden: (ziel) => an("mini_browser_laden", { url: ziel }),
         schritt: (art) => an("mini_browser_schritt", { art }),
+        springe: (sekunde) => an("mini_browser_springe", { sekunde }),
       };
     },
     [],
