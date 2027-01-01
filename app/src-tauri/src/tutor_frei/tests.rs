@@ -5947,3 +5947,63 @@ fn bf_t18_erklaer_ort_injects_context_slim_tool_and_persists_wb_befehl() {
     assert!(fremd.erklaer_ort.is_none());
     assert!(fremd.zwischenfrage.is_none());
 }
+
+#[test]
+fn bf_t25_didaktik_formel_gate_wires_into_tutor_kasten() {
+    use lern_core::dialog::{WerkzeugAufruf, Werkzeugkasten};
+    use lern_core::didaktik_policy::FormelGate;
+
+    let d = tempfile::tempdir().unwrap();
+    let v = Vault::init(d.path()).unwrap();
+    v.set_device("pc").unwrap();
+    let jetzt = Local::now().fixed_offset();
+    let kontext = FreiKontext {
+        ansicht: TUTOR.into(),
+        ..FreiKontext::default()
+    };
+
+    // Turn 1: `didaktik_zustand` locks `FormelGate`; passing it into `TutorKasten` blocks formulas.
+    let d1 = didaktik_zustand(
+        &v,
+        &kontext,
+        &[],
+        Some("Wie wirkt Trägheit?"),
+        Zweck::Gespraech,
+    )
+    .unwrap();
+    assert_eq!(d1.formel_gate, FormelGate::Locked);
+    let wahl = skills::waehle(skills::FREI);
+    let mut kasten_locked = tutor_kasten(v.clone(), &wahl, jetzt, "", Zweck::Gespraech, false)
+        .unwrap()
+        .mit_formel_gate(Some(d1.formel_gate));
+    let gesperrt = kasten_locked.ausfuehren(&WerkzeugAufruf {
+        id: "1".into(),
+        name: "zeige_tafel".into(),
+        eingabe: serde_json::json!({"titel": "Formel", "markdown": "$$F = m \\cdot a$$"}),
+    });
+    assert!(
+        gesperrt.fehler && gesperrt.text.contains("Formel-Gate"),
+        "{}",
+        gesperrt.text
+    );
+
+    // Explicit formula request unlocks `FormelGate`; `TutorKasten` then allows `zeige_tafel`.
+    let d_wunsch = didaktik_zustand(
+        &v,
+        &kontext,
+        &[],
+        Some("Wie lautet die Formel für Kraft?"),
+        Zweck::Gespraech,
+    )
+    .unwrap();
+    assert_eq!(d_wunsch.formel_gate, FormelGate::Unlocked);
+    let mut kasten_open = tutor_kasten(v, &wahl, jetzt, "", Zweck::Gespraech, false)
+        .unwrap()
+        .mit_formel_gate(Some(d_wunsch.formel_gate));
+    let erlaubt = kasten_open.ausfuehren(&WerkzeugAufruf {
+        id: "2".into(),
+        name: "zeige_tafel".into(),
+        eingabe: serde_json::json!({"titel": "Formel", "markdown": "$$F = m \\cdot a$$"}),
+    });
+    assert!(!erlaubt.fehler, "{}", erlaubt.text);
+}

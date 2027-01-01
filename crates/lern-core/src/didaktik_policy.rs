@@ -37,9 +37,9 @@ pub fn regie_anhaengen(system: &mut String, didaktik: Option<&DidaktikState>) {
     }
 }
 
-/// Builds the Phase-0 [`LernProfil`] from cached PC2 artifacts without scanning logs or PDFs:
-/// post-session typical errors from `sitzung_steckbrief` and chapter prerequisites from
-/// `kapitel_graph` for the Cortex's Prio-1 main script.
+/// Builds the Phase-0 [`LernProfil`] from trusted vault artifacts: post-session typical errors
+/// from `sitzung_steckbrief`, chapter prerequisites from `kapitel_graph`, Cortex mastery from
+/// `gehirn::lernstand`, and the latest pretest (`einstufung`) score in `fortschritt`.
 pub fn profil_fuer_cortex(vault: &Vault, cortex: Option<&str>, thema: &str) -> LernProfil {
     let mut profil = LernProfil::default();
     if let Some(ordner) = cortex.map(str::trim).filter(|s| !s.is_empty()) {
@@ -58,8 +58,86 @@ pub fn profil_fuer_cortex(vault: &Vault, cortex: Option<&str>, thema: &str) -> L
                     .collect();
             }
         }
+        let themen = bretter::protokoll::themen_des_cortex(vault, ordner).unwrap_or_default();
+        let ziel_thema = match bretter::protokoll::thema_aufloesen(&themen, thema) {
+            bretter::protokoll::ThemaTreffer::Eindeutig(t) => t.id.parse::<crate::Id>().ok(),
+            _ => None,
+        };
+        if !themen.is_empty() {
+            if let Ok(stand) = crate::gehirn::lernstand(vault, chrono::Local::now().fixed_offset())
+            {
+                profil.cortex_beherrschung = ziel_thema
+                    .and_then(|id| stand.themen.get(&id))
+                    .filter(|ts| ts.knoten > 0 && ts.vertrauen > 0.0)
+                    .map(|ts| ts.staerke.clamp(0.0, 1.0))
+                    .or_else(|| {
+                        let (summe, knoten) = themen
+                            .iter()
+                            .filter_map(|t| t.id.parse::<crate::Id>().ok())
+                            .filter_map(|id| stand.themen.get(&id))
+                            .filter(|ts| ts.knoten > 0 && ts.vertrauen > 0.0)
+                            .fold((0.0_f64, 0u64), |(s, n), ts| {
+                                (
+                                    s + ts.staerke * f64::from(ts.knoten),
+                                    n + u64::from(ts.knoten),
+                                )
+                            });
+                        (knoten > 0).then(|| (summe / knoten as f64).clamp(0.0, 1.0))
+                    });
+            }
+            profil.vortest_quote = letzte_vortest_quote(vault, &themen, ziel_thema);
+        }
     }
     profil
+}
+
+fn letzte_vortest_quote(
+    vault: &Vault,
+    themen: &[bretter::protokoll::CortexThema],
+    ziel_thema: Option<crate::Id>,
+) -> Option<f64> {
+    let gelesen =
+        crate::zuruecksetzen::lesen(vault, "fortschritt", crate::zuruecksetzen::Sicht::Lernstand)
+            .ok()?;
+    let themen_ids: std::collections::BTreeSet<&str> =
+        themen.iter().map(|t| t.id.as_str()).collect();
+    let ziel_str = ziel_thema.map(|id| id.to_string());
+    let mut ziel_werte: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
+    let mut cortex_werte: std::collections::BTreeMap<(String, String), f64> =
+        std::collections::BTreeMap::new();
+    for e in &gelesen.events {
+        if e.get("art").and_then(serde_json::Value::as_str) != Some("einstufung") {
+            continue;
+        }
+        let Some(thema_id) = e.get("thema").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if !themen_ids.contains(thema_id) {
+            continue;
+        }
+        let Some(objekt) = e.get("objekt").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let wert = match e.get("ergebnis").and_then(serde_json::Value::as_str) {
+            Some("gekonnt") => 1.0,
+            Some("unsicher") => 0.5,
+            Some("fehlt") => 0.0,
+            _ => continue,
+        };
+        if ziel_str.as_deref() == Some(thema_id) {
+            ziel_werte.insert(objekt.to_string(), wert);
+        }
+        cortex_werte.insert((thema_id.to_string(), objekt.to_string()), wert);
+    }
+    if !ziel_werte.is_empty() {
+        let summe: f64 = ziel_werte.values().sum();
+        Some((summe / ziel_werte.len() as f64).clamp(0.0, 1.0))
+    } else if !cortex_werte.is_empty() {
+        let summe: f64 = cortex_werte.values().sum();
+        Some((summe / cortex_werte.len() as f64).clamp(0.0, 1.0))
+    } else {
+        None
+    }
 }
 
 /// Derives the deterministic D1 didactic policy state from a board session (active plan, board
@@ -83,6 +161,7 @@ pub fn zustand_fuer_brett(
     );
     let mut state = DidaktikState::neu(thema, &profil);
     let mut fehlversuche = 0u32;
+    let mut qualitativ_bestanden = false;
     let mut plan_stand = None;
     if let Some(kopf) = &brett_kopf {
         if let Ok(events) = bretter::protokoll::lesen(vault, Some(&kopf.id)) {
@@ -91,14 +170,20 @@ pub fn zustand_fuer_brett(
                     Some("wb_frage_beantwortet") => {
                         match e.get("richtig").and_then(serde_json::Value::as_bool) {
                             Some(false) => fehlversuche = fehlversuche.saturating_add(1),
-                            Some(true) => fehlversuche = 0,
+                            Some(true) => {
+                                fehlversuche = 0;
+                                qualitativ_bestanden = true;
+                            }
                             None => {}
                         }
                     }
                     Some("wb_frage_bewertet") => {
                         match e.get("urteil").and_then(serde_json::Value::as_str) {
                             Some("korrigiert") => fehlversuche = fehlversuche.saturating_add(1),
-                            Some("allein") => fehlversuche = 0,
+                            Some("allein") => {
+                                fehlversuche = 0;
+                                qualitativ_bestanden = true;
+                            }
                             // `nachfrage` means solved with a hint (`HARD` in `gehirn::lernstand`,
                             // `mit_hilfe` in `bretter::plan`), not a failed attempt; unlike
                             // `gehirn::wirkt` (which tracks `allein`), it neither escalates nor
@@ -157,9 +242,13 @@ pub fn zustand_fuer_brett(
                 }
             };
             for k in 1..=ziel_zuege {
+                // Never unlock blindly at k >= 4 when a failure streak is active or no qualitative
+                // check passed on the board (Karte 3330).
+                let quali = k >= 4 && fehlversuche == 0 && (qualitativ_bestanden || ps.fertig);
                 state.schritt(&ZugEreignis {
-                    kausalrichtung_korrekt: k >= 4,
-                    systemgroessen_korrekt: k >= 4,
+                    kausalrichtung_korrekt: quali,
+                    systemgroessen_korrekt: quali,
+                    fehlversuch: fehlversuche > 0,
                     grenzfall_geprueft: k >= 9,
                     ..Default::default()
                 });
@@ -169,10 +258,19 @@ pub fn zustand_fuer_brett(
         _ => {
             let zug_nr = bisherige_zuege.saturating_add(1).min(10);
             for k in 1..=zug_nr {
-                let quali = k >= 4;
+                // On a board, require a real qualitative pass (`wb_frage_bewertet: allein` or
+                // `wb_frage_beantwortet: richtig`) with no active error streak instead of blind
+                // k >= 4 unlocking (Karte 3330). Without a board (e.g. voice chat), no board
+                // question events exist so turn progression stays intact when error-free.
+                let quali = if brett_kopf.is_some() {
+                    qualitativ_bestanden && fehlversuche == 0 && k >= 3
+                } else {
+                    k >= 4 && fehlversuche == 0
+                };
                 state.schritt(&ZugEreignis {
                     kausalrichtung_korrekt: quali,
                     systemgroessen_korrekt: quali,
+                    fehlversuch: fehlversuche > 0,
                     grenzfall_geprueft: k >= 9,
                     ..Default::default()
                 });
@@ -918,6 +1016,7 @@ pub enum GuardrailBefund {
     SpoilerGefahr { grund: String },
     SykophantieGefahr { muster: Vec<String> },
     GrundgesetzPruefungFehlt,
+    BlockierteAnalogie { grund: String },
 }
 
 impl GuardrailBefund {
@@ -990,6 +1089,11 @@ impl GuardrailBericht {
                         "Prüfe den Widerspruch konkret über einen Grenzfall (0/unendlich) oder ein Grundgesetz/Einheit.".into(),
                     );
                 }
+                GuardrailBefund::BlockierteAnalogie { grund } => {
+                    punkte.push(format!(
+                        "Verwende keine irreführende Analogie ({grund}); nutze ein tragfähiges physikalisches Bild mit klarer Bruchstelle."
+                    ));
+                }
                 GuardrailBefund::WortBudgetKnapp { .. }
                 | GuardrailBefund::PseudofrageGefunden { .. } => {}
             }
@@ -1043,6 +1147,9 @@ impl GuardrailBericht {
                 }
                 GuardrailBefund::GrundgesetzPruefungFehlt => {
                     "Didaktik-Guardrail: Prüfung über Grenzfall/Grundgesetz fehlt.".into()
+                }
+                GuardrailBefund::BlockierteAnalogie { grund } => {
+                    format!("Didaktik-Guardrail: Blockierte Analogie ({grund}).")
                 }
             })
             .collect()
@@ -1255,6 +1362,14 @@ pub fn pruefe_ausgabe(text: &str, state: &DidaktikState) -> GuardrailBericht {
         if !hat_grundgesetz_pruefung(&norm) {
             befunde.push(GuardrailBefund::GrundgesetzPruefungFehlt);
         }
+    }
+
+    if let Some(grund) = analogie_blockgrund(&state.thema, &bereinigter_text)
+        .or_else(|| analogie_blockgrund(&bereinigter_text, &bereinigter_text))
+    {
+        befunde.push(GuardrailBefund::BlockierteAnalogie {
+            grund: grund.to_string(),
+        });
     }
 
     GuardrailBericht {
@@ -2434,9 +2549,10 @@ mod tests {
         let d2 = zustand_fuer_brett(&vault, Some(&brett.id), "Fallback", 1);
         assert_eq!(d2.phase, Phase::Intuition);
         assert_eq!(d2.formel_gate, FormelGate::Locked);
+        // Without a qualitative pass on the board, turn 4 must NOT blindly unlock FormelGate.
         let d4 = zustand_fuer_brett(&vault, Some(&brett.id), "Fallback", 3);
-        assert_eq!(d4.phase, Phase::Formalisierung);
-        assert_eq!(d4.formel_gate, FormelGate::Unlocked);
+        assert_eq!(d4.phase, Phase::Intuition);
+        assert_eq!(d4.formel_gate, FormelGate::Locked);
 
         // Two consecutive wrong MC answers escalate Novice help to H5 and unlock the formula gate.
         let schreib = |obj: serde_json::Value| {
@@ -2464,7 +2580,7 @@ mod tests {
         assert_eq!(d_err.max_help_rung, HilfeStufe::H5);
         assert_eq!(d_err.formel_gate, FormelGate::Unlocked);
         let d_err_4 = zustand_fuer_brett(&vault, Some(&brett.id), "", 3);
-        assert_eq!(d_err_4.phase, Phase::Formalisierung);
+        assert_eq!(d_err_4.phase, Phase::Intuition);
         assert_eq!(d_err_4.formel_gate, FormelGate::Unlocked);
         assert_eq!(d_err_4.fehlversuche_in_folge, 2);
         assert_eq!(d_err_4.max_help_rung, HilfeStufe::H5);
@@ -3045,5 +3161,223 @@ mod tests {
             &s,
         );
         assert!(frei.ist_sauber(), "{:?}", frei.befunde);
+    }
+
+    #[test]
+    fn bf_t25_no_blind_turn4_unlock_requires_qualitative_pass_or_h5() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-01T12:00:00+01:00").unwrap();
+        let brett = bretter::whiteboards::anlegen_frei(&vault, "Mechanik", None, jetzt).unwrap();
+        let schreib = |obj: serde_json::Value| {
+            bretter::protokoll::schreibe(&vault, obj.as_object().unwrap().clone(), jetzt).unwrap();
+        };
+
+        // 1 wrong answer (< H5) + turn 4 -> FormelGate stays Locked.
+        let f1 = crate::Id::new().to_string();
+        schreib(serde_json::json!({
+            "art": "wb_frage",
+            "brett": brett.id,
+            "frage": f1,
+            "text": "Was passiert?",
+            "optionen": [{"text": "falsch"}, {"text": "richtig"}],
+            "richtig": [1],
+        }));
+        schreib(serde_json::json!({
+            "art": "wb_frage_beantwortet",
+            "brett": brett.id,
+            "frage": f1,
+            "gewaehlt": 0,
+        }));
+        let mit_fehler = zustand_fuer_brett(&vault, Some(&brett.id), "Mechanik", 3);
+        assert_eq!(mit_fehler.fehlversuche_in_folge, 1);
+        assert!(mit_fehler.max_help_rung < HilfeStufe::H5);
+        assert_eq!(mit_fehler.formel_gate, FormelGate::Locked);
+        assert_eq!(mit_fehler.phase, Phase::Intuition);
+
+        // Even with a structured lesson plan, active error streak (< H5) must not blindly unlock.
+        let plan_id = crate::Id::new().to_string();
+        schreib(serde_json::json!({
+            "art": "wb_plan",
+            "brett": brett.id,
+            "plan": plan_id,
+            "ablauf": "lektion",
+            "schritte": [
+                {"titel": "Einstieg"},
+                {"titel": "Intuition"},
+                {"titel": "Formalisierung"},
+                {"titel": "Transfer"}
+            ],
+        }));
+        schreib(serde_json::json!({
+            "art": "wb_schritt",
+            "brett": brett.id,
+            "plan": plan_id,
+            "schritt": 2,
+        }));
+        let plan_mit_fehler = zustand_fuer_brett(&vault, Some(&brett.id), "Mechanik", 3);
+        assert_eq!(plan_mit_fehler.formel_gate, FormelGate::Locked);
+
+        // Passing a qualitative check (`wb_frage_bewertet: allein`) resets streak and unlocks.
+        let offen = crate::Id::new().to_string();
+        schreib(serde_json::json!({
+            "art": "wb_frage_offen",
+            "brett": brett.id,
+            "frage": offen,
+            "form": "feynman",
+            "text": "Wie hängen Kraft und Beschleunigung qualitativ zusammen?",
+        }));
+        schreib(serde_json::json!({
+            "art": "wb_frage_bewertet",
+            "brett": brett.id,
+            "frage": offen,
+            "urteil": "allein",
+        }));
+        let bestanden = zustand_fuer_brett(&vault, Some(&brett.id), "Mechanik", 3);
+        assert_eq!(bestanden.fehlversuche_in_folge, 0);
+        assert_eq!(bestanden.formel_gate, FormelGate::Unlocked);
+        assert_eq!(bestanden.phase, Phase::Plausibilitaet);
+    }
+
+    #[test]
+    fn bf_t25_pruefe_ausgabe_flags_blocked_analogies_with_revision_required() {
+        let mut s = DidaktikState::neu("Thermodynamik", &novice_profil());
+        s.schritt(&ZugEreignis::default()); // Phase 1
+
+        let entropie = pruefe_ausgabe(
+            "Entropie ist wie ein unordentliches Kinderzimmer. Was passiert beim Aufräumen?",
+            &s,
+        );
+        assert!(
+            entropie
+                .befunde
+                .iter()
+                .any(|b| matches!(b, GuardrailBefund::BlockierteAnalogie { .. })),
+            "{:?}",
+            entropie.befunde
+        );
+        assert!(entropie.hat_nachbesserung());
+        assert!(entropie
+            .nachbesserung_hinweis()
+            .unwrap()
+            .contains("irreführende Analogie"));
+        assert!(entropie
+            .warnungen()
+            .iter()
+            .any(|w| w.contains("Blockierte Analogie")));
+
+        // Also catches analogy when the concept only lives in `state.thema`.
+        let mut art_state = DidaktikState::neu("Allgemeine Relativitätstheorie", &novice_profil());
+        art_state.schritt(&ZugEreignis::default());
+        let gummituch = pruefe_ausgabe(
+            "Stell dir ein Gummituch mit einer schweren Kugel vor. Wohin rollt eine Murmel?",
+            &art_state,
+        );
+        assert!(
+            gummituch
+                .befunde
+                .iter()
+                .any(|b| matches!(b, GuardrailBefund::BlockierteAnalogie { .. })),
+            "{:?}",
+            gummituch.befunde
+        );
+
+        // Clean physical explanation stays clean.
+        let sauber = pruefe_ausgabe(
+            "Entropie zählt die erreichbaren Mikrozustände eines Systems. Wie ändert sich ihre Zahl bei freier Expansion?",
+            &s,
+        );
+        assert!(sauber.ist_sauber(), "{:?}", sauber.befunde);
+    }
+
+    #[test]
+    fn bf_t25_profil_fuer_cortex_reads_real_mastery_band_and_vortest_quote() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+
+        let fach_id = crate::anlegen::fach_anlegen(&vault, "Thermodynamik", false).unwrap();
+        let thema_id = crate::Id::new();
+        let knoten_id = crate::Id::new();
+        let themen_dir = vault.path(&format!("faecher/{fach_id}-thermodynamik/themen"));
+        std::fs::create_dir_all(&themen_dir).unwrap();
+        std::fs::write(
+            themen_dir.join(format!("{thema_id}-entropie.md")),
+            format!(
+                "---\nid: {thema_id}\ntyp: thema\nschema: 1\ntitel: Entropie\nfach: {fach_id}\n---\n"
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir_all(vault.path("knoten")).unwrap();
+        std::fs::write(
+            vault.path(&format!("knoten/{knoten_id}.md")),
+            format!(
+                "---\nid: {knoten_id}\ntyp: knoten\nschema: 1\ntitel: Mikrozustände\nart: begriff\nthemen: [{thema_id}]\n---\n"
+            ),
+        )
+        .unwrap();
+
+        // No evidence yet -> Novice.
+        let neu = profil_fuer_cortex(&vault, Some("Thermodynamik"), "Entropie");
+        assert_eq!(neu.mastery_band(), MasteryBand::Novice);
+
+        let heute = chrono::Local::now().fixed_offset();
+        let fortschritt_log = |tage_zurueck: i64, stufe: &str| {
+            let t = (heute - chrono::Duration::days(tage_zurueck)).to_rfc3339();
+            let ev = serde_json::json!({
+                "art": "stufe",
+                "objekt": knoten_id.to_string(),
+                "stufe": stufe,
+                "grund": "test",
+                "t": t,
+            });
+            crate::log::append(
+                &vault.path("fortschritt"),
+                "pc",
+                ev.as_object().unwrap().clone(),
+            )
+            .unwrap();
+        };
+
+        // Intermediate pretest (`unsicher` -> 0.5) + Stage H over 2 days -> Intermediate.
+        crate::fortschritt::melde_einstufung(
+            &vault,
+            &knoten_id.to_string(),
+            &thema_id.to_string(),
+            "unsicher",
+            true,
+        )
+        .unwrap();
+        fortschritt_log(2, "H");
+        fortschritt_log(1, "H");
+        let mittel = profil_fuer_cortex(&vault, Some("Thermodynamik"), "Entropie");
+        assert_eq!(mittel.vortest_quote, Some(0.5));
+        assert!(mittel.cortex_beherrschung.is_some());
+        assert_eq!(mittel.mastery_band(), MasteryBand::Intermediate);
+
+        // Mastery >= 0.75 (`gekonnt` + `Stufe::A` over several days) -> Advanced & phase compression.
+        crate::fortschritt::melde_einstufung(
+            &vault,
+            &knoten_id.to_string(),
+            &thema_id.to_string(),
+            "gekonnt",
+            true,
+        )
+        .unwrap();
+        for tag in [6, 5, 4, 3, 2, 1, 0] {
+            fortschritt_log(tag, "A");
+        }
+        let hoch = profil_fuer_cortex(&vault, Some("Thermodynamik"), "Entropie");
+        assert_eq!(hoch.vortest_quote, Some(1.0));
+        assert!(
+            hoch.cortex_beherrschung
+                .is_some_and(|c| c >= MASTERY_ADVANCED_AB),
+            "{:?}",
+            hoch.cortex_beherrschung
+        );
+        assert_eq!(hoch.mastery_band(), MasteryBand::Advanced);
+        let state = DidaktikState::neu("Entropie", &hoch);
+        assert!(state.darf_phasen_komprimieren());
     }
 }
