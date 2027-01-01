@@ -1,0 +1,626 @@
+=== "a: yes\nb: no\nc: on\nd: off\ne: true\nf: False\ng: TRUE\nh: y\ni: n"
+Mapping {"a": String("yes"), "b": String("no"), "c": String("on"), "d": String("off"), "e": Bool(true), "f": Bool(false), "g": Bool(true), "h": String("y"), "i": String("n")}
+---
+a: yes
+b: no
+c: on
+d: off
+e: true
+f: false
+g: true
+h: y
+i: n
+---
+=== "a: null\nb: ~\nc:\nd: Null\ne: NULL\nf: 'null'\ng: ''"
+Mapping {"a": Null, "b": Null, "c": Null, "d": Null, "e": Null, "f": String("null"), "g": String("")}
+---
+a: null
+b: null
+c: null
+d: null
+e: null
+f: 'null'
+g: ''
+---
+=== "a: 1\nb: -1\nc: +1\nd: 007\ne: 0x1F\nf: 0o17\ng: 0b11\nh: 1_000\ni: 18446744073709551615\nj: -9223372036854775808"
+Mapping {"a": Number(1), "b": Number(-1), "c": Number(1), "d": String("007"), "e": Number(31), "f": Number(15), "g": Number(3), "h": String("1_000"), "i": Number(18446744073709551615), "j": Number(-9223372036854775808)}
+---
+a: 1
+b: -1
+c: 1
+d: '007'
+e: 31
+f: 15
+g: 3
+h: 1_000
+i: 18446744073709551615
+j: -9223372036854775808
+---
+=== "a: 18446744073709551616"
+FEHLER a: invalid type: integer `18446744073709551616` as u128, expected any YAML value at line 1 column 4
+=== "a: 1.0\nb: 1.50\nc: 1e3\nd: 1E-7\ne: .5\nf: 5.\ng: .inf\nh: -.INF\ni: .nan\nj: 0.1\nk: 1e400\nl: -0.0\nm: 123456789012345680000.0"
+Mapping {"a": Number(1.0), "b": Number(1.5), "c": Number(1000.0), "d": Number(1e-7), "e": Number(0.5), "f": Number(5.0), "g": Number(.inf), "h": Number(-.inf), "i": Number(.nan), "j": Number(0.1), "k": String("1e400"), "l": Number(-0.0), "m": Number(1.2345678901234568e20)}
+---
+a: 1.0
+b: 1.5
+c: 1000.0
+d: 1e-7
+e: 0.5
+f: 5.0
+g: .inf
+h: -.inf
+i: .nan
+j: 0.1
+k: 1e400
+l: -0.0
+m: 1.2345678901234568e20
+---
+=== "a: 2026-10-30\nb: 2026-10-30T12:34:56Z\nc: 12:30\nd: 1:30:00\ne: 30. 10.\nf: 1,5\ng: 5%"
+Mapping {"a": String("2026-10-30"), "b": String("2026-10-30T12:34:56Z"), "c": String("12:30"), "d": String("1:30:00"), "e": String("30. 10."), "f": String("1,5"), "g": String("5%")}
+---
+a: 2026-10-30
+b: 2026-10-30T12:34:56Z
+c: 12:30
+d: 1:30:00
+e: 30. 10.
+f: 1,5
+g: 5%
+---
+=== "a: Übungsblatt für Größen\nb: \"\\u00e4\\x41\\t\\\\\"\nc: 'it''s'\nd: 😀 ∂ℏ\ne: a b"
+Mapping {"a": String("Übungsblatt für Größen"), "b": String("äA\t\\"), "c": String("it's"), "d": String("😀 ∂ℏ"), "e": String("a b")}
+---
+a: Übungsblatt für Größen
+b: "äA\t\\"
+c: it's
+d: 😀 ∂ℏ
+e: a b
+---
+=== "a: $\\frac{1}{2}$\nb: '$\\alpha: \\beta$'\nc: \"\\\\vec{E}\"\nd: \\[x\\]\ne: '{x}'\nf: \\nabla # Rest"
+Mapping {"a": String("$\\frac{1}{2}$"), "b": String("$\\alpha: \\beta$"), "c": String("\\vec{E}"), "d": String("\\[x\\]"), "e": String("{x}"), "f": String("\\nabla")}
+---
+a: $\frac{1}{2}$
+b: '$\alpha: \beta$'
+c: \vec{E}
+d: \[x\]
+e: '{x}'
+f: \nabla
+---
+=== "a: '[[Ziel|Name]]'\nb: [[Ziel]]\nc: x#y\nd: x #y\ne: http://a.b/c?d=e&f\nf: 'a: b'\ng: '- a'\nh: '@a'"
+Mapping {"a": String("[[Ziel|Name]]"), "b": Sequence [Sequence [String("Ziel")]], "c": String("x#y"), "d": String("x"), "e": String("http://a.b/c?d=e&f"), "f": String("a: b"), "g": String("- a"), "h": String("@a")}
+---
+a: '[[Ziel|Name]]'
+b:
+- - Ziel
+c: x#y
+d: x
+e: http://a.b/c?d=e&f
+f: 'a: b'
+g: '- a'
+h: '@a'
+---
+=== "a: |\n  eins\n\n  zwei\nb: |-\n  eins\n  zwei\nc: |+\n  eins\n\nd: >\n  eins\n  zwei\n\n  drei\ne: >-\n  eins\n    zwei"
+Mapping {"a": String("eins\n\nzwei\n"), "b": String("eins\nzwei"), "c": String("eins\n\n"), "d": String("eins zwei\ndrei\n"), "e": String("eins\n  zwei")}
+---
+a: |
+  eins
+
+  zwei
+b: |-
+  eins
+  zwei
+c: |+
+  eins
+
+d: |
+  eins zwei
+  drei
+e: |-
+  eins
+    zwei
+---
+=== "a: eins\n  zwei\n  drei\nb: \"eins\n  zwei \\\n  drei\"\nc: 'eins\n\n  zwei'"
+Mapping {"a": String("eins zwei drei"), "b": String("eins zwei drei"), "c": String("eins\nzwei")}
+---
+a: eins zwei drei
+b: eins zwei drei
+c: |-
+  eins
+  zwei
+---
+=== "a: |2\n    eins\n  zwei\nb: |\n  \\begin{align}\n    x &= 1 \\\\\n  \\end{align}\n"
+Mapping {"a": String("  eins\nzwei\n"), "b": String("\\begin{align}\n  x &= 1 \\\\\n\\end{align}\n")}
+---
+a: |2
+    eins
+  zwei
+b: |
+  \begin{align}
+    x &= 1 \\
+  \end{align}
+---
+=== "a: eins\r\nb: |\r\n  zwei\r\n  drei\r\nc: [1, 2]\r\n"
+Mapping {"a": String("eins"), "b": String("zwei\ndrei\n"), "c": Sequence [Number(1), Number(2)]}
+---
+a: eins
+b: |
+  zwei
+  drei
+c:
+- 1
+- 2
+---
+=== "z: 1\na: 2\nm: {z: 1, a: 2}\n1: eins\ntrue: ja\nnull: leer\n[1, 2]: liste"
+Mapping {"z": Number(1), "a": Number(2), "m": Mapping {"z": Number(1), "a": Number(2)}, 1: String("eins"), true: String("ja"), Null: String("leer"), Sequence [Number(1), Number(2)]: String("liste")}
+---
+z: 1
+a: 2
+m:
+  z: 1
+  a: 2
+1: eins
+true: ja
+null: leer
+? - 1
+  - 2
+: liste
+---
+=== "a: []\nb: {}\nc: [[], {}]\nd:\n- 1\n- - 2\n  - 3\n- x: 1\n  y: 2\ne:\n  - 1\n  -\n  - {a: [b, c]}"
+Mapping {"a": Sequence [], "b": Mapping {}, "c": Sequence [Sequence [], Mapping {}], "d": Sequence [Number(1), Sequence [Number(2), Number(3)], Mapping {"x": Number(1), "y": Number(2)}], "e": Sequence [Number(1), Null, Mapping {"a": Sequence [String("b"), String("c")]}]}
+---
+a: []
+b: {}
+c:
+- []
+- {}
+d:
+- 1
+- - 2
+  - 3
+- x: 1
+  y: 2
+e:
+- 1
+- null
+- a:
+  - b
+  - c
+---
+=== "a: [x, y, ]\nb: {x, y: 1}\nc: [a: 1, b: 2]"
+Mapping {"a": Sequence [String("x"), String("y")], "b": Mapping {"x": Null, "y": Number(1)}, "c": Sequence [Mapping {"a": Number(1)}, Mapping {"b": Number(2)}]}
+---
+a:
+- x
+- y
+b:
+  x: null
+  y: 1
+c:
+- a: 1
+- b: 2
+---
+=== "a: &x {k: 1}\nb: *x\nc:\n  <<: *x\n  l: 2\nd: [&y eins, *y]"
+Mapping {"a": Mapping {"k": Number(1)}, "b": Mapping {"k": Number(1)}, "c": Mapping {"<<": Mapping {"k": Number(1)}, "l": Number(2)}, "d": Sequence [String("eins"), String("eins")]}
+---
+a:
+  k: 1
+b:
+  k: 1
+c:
+  <<:
+    k: 1
+  l: 2
+d:
+- eins
+- eins
+---
+=== "a: !eigen 1\nb: !!str 1\nc: !!int '1'\nd: !t {x: 1}\ne: !!float 1\nf: ! x"
+Mapping {"a": TaggedValue { tag: !eigen, value: Number(1) }, "b": String("1"), "c": Number(1), "d": TaggedValue { tag: !t, value: Mapping {"x": Number(1)} }, "e": Number(1.0), "f": TaggedValue { tag: !!, value: String("x") }}
+---
+a: !eigen 1
+b: '1'
+c: 1
+d: !t
+  x: 1
+e: 1.0
+f: !<%21> x
+---
+=== "--- {a: 1}"
+Mapping {"a": Number(1)}
+---
+a: 1
+---
+=== "a: 1\n...\n"
+Mapping {"a": Number(1)}
+---
+a: 1
+---
+=== "# nur ein Kommentar"
+FEHLER frontmatter is not a key-value mapping
+=== "- 1\n- 2"
+FEHLER frontmatter is not a key-value mapping
+=== "nur Text"
+FEHLER frontmatter is not a key-value mapping
+=== "a: 1\nb: 2\na: 3"
+FEHLER duplicate entry with key "a"
+=== "a: {x: 1, x: 2}"
+FEHLER a: duplicate entry with key "x" at line 1 column 4
+=== "a: 1\n b: 2"
+FEHLER mapping values are not allowed in this context at line 2 column 3
+=== "a: b: c"
+FEHLER mapping values are not allowed in this context at line 1 column 5
+=== "a: [1, 2"
+FEHLER did not find expected ',' or ']' at line 2 column 1, while parsing a flow sequence at line 1 column 4
+=== "a: 'offen"
+FEHLER found unexpected end of stream at line 2 column 1, while scanning a quoted scalar at line 1 column 4
+=== "a: \"\\frac\""
+Mapping {"a": String("\u{c}rac")}
+---
+a: "\frac"
+---
+=== "a:\n\t- 1"
+FEHLER found character that cannot start any token at line 2 column 1, while scanning for the next token
+=== "a: *fehlt"
+FEHLER unknown anchor at line 1 column 4
+=== "a: @x"
+FEHLER found character that cannot start any token at line 1 column 4, while scanning for the next token
+=== "a: %x"
+FEHLER found character that cannot start any token at line 1 column 4, while scanning for the next token
+=== "a: `x`"
+FEHLER found character that cannot start any token at line 1 column 4, while scanning for the next token
+=== "a: \u{1}"
+FEHLER control characters are not allowed at position 3
+=== "a: &x [*x]"
+FEHLER recursion limit exceeded at line 1 column 4
+=== "a: 1\n...\nb: 2"
+FEHLER deserializing from YAML containing more than one document is not supported
+=== "a: !!int x"
+FEHLER a: invalid value: string "x", expected an integer at line 1 column 4
+=== "- 1\nb: 2"
+FEHLER did not find expected '-' indicator at line 2 column 1, while parsing a block collection
+=== TEXTE
+"''\n"
+"- ''\n"
+"'': ''\n"
+"' '\n"
+"- ' '\n"
+"' ': ' '\n"
+"a\n"
+"- a\n"
+"a: a\n"
+"' a'\n"
+"- ' a'\n"
+"' a': ' a'\n"
+"'a '\n"
+"- 'a '\n"
+"'a ': 'a '\n"
+"a b\n"
+"- a b\n"
+"a b: a b\n"
+"'a: b'\n"
+"- 'a: b'\n"
+"'a: b': 'a: b'\n"
+"'a:'\n"
+"- 'a:'\n"
+"'a:': 'a:'\n"
+":a\n"
+"- :a\n"
+":a: :a\n"
+"'a #b'\n"
+"- 'a #b'\n"
+"'a #b': 'a #b'\n"
+"a#b\n"
+"- a#b\n"
+"a#b: a#b\n"
+"'#a'\n"
+"- '#a'\n"
+"'#a': '#a'\n"
+"'- a'\n"
+"- '- a'\n"
+"'- a': '- a'\n"
+"'-'\n"
+"- '-'\n"
+"'-': '-'\n"
+"--\n"
+"- --\n"
+"--: --\n"
+"'---'\n"
+"- '---'\n"
+"'---': '---'\n"
+"'...'\n"
+"- '...'\n"
+"'...': '...'\n"
+"'?'\n"
+"- '?'\n"
+"'?': '?'\n"
+"'? a'\n"
+"- '? a'\n"
+"'? a': '? a'\n"
+"yes\n"
+"- yes\n"
+"yes: yes\n"
+"Yes\n"
+"- Yes\n"
+"Yes: Yes\n"
+"no\n"
+"- no\n"
+"no: no\n"
+"on\n"
+"- on\n"
+"on: on\n"
+"off\n"
+"- off\n"
+"off: off\n"
+"y\n"
+"- y\n"
+"y: y\n"
+"n\n"
+"- n\n"
+"n: n\n"
+"'true'\n"
+"- 'true'\n"
+"'true': 'true'\n"
+"'True'\n"
+"- 'True'\n"
+"'True': 'True'\n"
+"'false'\n"
+"- 'false'\n"
+"'false': 'false'\n"
+"'null'\n"
+"- 'null'\n"
+"'null': 'null'\n"
+"'Null'\n"
+"- 'Null'\n"
+"'Null': 'Null'\n"
+"'~'\n"
+"- '~'\n"
+"'~': '~'\n"
+"'1'\n"
+"- '1'\n"
+"'1': '1'\n"
+"'01'\n"
+"- '01'\n"
+"'01': '01'\n"
+"'007'\n"
+"- '007'\n"
+"'007': '007'\n"
+"'1.0'\n"
+"- '1.0'\n"
+"'1.0': '1.0'\n"
+"'1e3'\n"
+"- '1e3'\n"
+"'1e3': '1e3'\n"
+"'0x1F'\n"
+"- '0x1F'\n"
+"'0x1F': '0x1F'\n"
+"'0o7'\n"
+"- '0o7'\n"
+"'0o7': '0o7'\n"
+"'0b1'\n"
+"- '0b1'\n"
+"'0b1': '0b1'\n"
+"1_000\n"
+"- 1_000\n"
+"1_000: 1_000\n"
+"'+1'\n"
+"- '+1'\n"
+"'+1': '+1'\n"
+"'-1'\n"
+"- '-1'\n"
+"'-1': '-1'\n"
+"'.5'\n"
+"- '.5'\n"
+"'.5': '.5'\n"
+"'5.'\n"
+"- '5.'\n"
+"'5.': '5.'\n"
+"'.inf'\n"
+"- '.inf'\n"
+"'.inf': '.inf'\n"
+"'.nan'\n"
+"- '.nan'\n"
+"'.nan': '.nan'\n"
+"nan\n"
+"- nan\n"
+"nan: nan\n"
+"1a\n"
+"- 1a\n"
+"1a: 1a\n"
+"12:30\n"
+"- 12:30\n"
+"12:30: 12:30\n"
+"2026-10-30\n"
+"- 2026-10-30\n"
+"2026-10-30: 2026-10-30\n"
+"'18446744073709551616'\n"
+"- '18446744073709551616'\n"
+"'18446744073709551616': '18446744073709551616'\n"
+"it's\n"
+"- it's\n"
+"it's: it's\n"
+"'''a'''\n"
+"- '''a'''\n"
+"'''a''': '''a'''\n"
+"'\"a\"'\n"
+"- '\"a\"'\n"
+"'\"a\"': '\"a\"'\n"
+"a\"b\n"
+"- a\"b\n"
+"a\"b: a\"b\n"
+"'a''b: c'\n"
+"- 'a''b: c'\n"
+"'a''b: c': 'a''b: c'\n"
+"'[a]'\n"
+"- '[a]'\n"
+"'[a]': '[a]'\n"
+"'[[a]]'\n"
+"- '[[a]]'\n"
+"'[[a]]': '[[a]]'\n"
+"'{a}'\n"
+"- '{a}'\n"
+"'{a}': '{a}'\n"
+"a, b\n"
+"- a, b\n"
+"a, b: a, b\n"
+"'&a'\n"
+"- '&a'\n"
+"'&a': '&a'\n"
+"'*a'\n"
+"- '*a'\n"
+"'*a': '*a'\n"
+"'!a'\n"
+"- '!a'\n"
+"'!a': '!a'\n"
+"'%a'\n"
+"- '%a'\n"
+"'%a': '%a'\n"
+"'@a'\n"
+"- '@a'\n"
+"'@a': '@a'\n"
+"'`a`'\n"
+"- '`a`'\n"
+"'`a`': '`a`'\n"
+"'|'\n"
+"- '|'\n"
+"'|': '|'\n"
+"'|a'\n"
+"- '|a'\n"
+"'|a': '|a'\n"
+"'>'\n"
+"- '>'\n"
+"'>': '>'\n"
+"'>a'\n"
+"- '>a'\n"
+"'>a': '>a'\n"
+"=\n"
+"- =\n"
+"=: =\n"
+"<<\n"
+"- <<\n"
+"<<: <<\n"
+"ä\n"
+"- ä\n"
+"ä: ä\n"
+"Übung Größe\n"
+"- Übung Größe\n"
+"Übung Größe: Übung Größe\n"
+"😀\n"
+"- 😀\n"
+"😀: 😀\n"
+"∂ℏ\n"
+"- ∂ℏ\n"
+"∂ℏ: ∂ℏ\n"
+"\u{a0}\n"
+"- \u{a0}\n"
+"\u{a0}: \u{a0}\n"
+"\u{200b}\n"
+"- \u{200b}\n"
+"\u{200b}: \u{200b}\n"
+"\"\\uFEFF\"\n"
+"- \"\\uFEFF\"\n"
+"\"\\uFEFF\": \"\\uFEFF\"\n"
+"\"\\N\"\n"
+"- \"\\N\"\n"
+"? \"\\N\"\n: \"\\N\"\n"
+"'\u{2028}  '\n"
+"- '\u{2028}  '\n"
+"? '\u{2028}  '\n: '\u{2028}  '\n"
+"\"\\0\"\n"
+"- \"\\0\"\n"
+"\"\\0\": \"\\0\"\n"
+"\"\\x01\"\n"
+"- \"\\x01\"\n"
+"\"\\x01\": \"\\x01\"\n"
+"\"\\x7F\"\n"
+"- \"\\x7F\"\n"
+"\"\\x7F\": \"\\x7F\"\n"
+"\"\\t\"\n"
+"- \"\\t\"\n"
+"\"\\t\": \"\\t\"\n"
+"\"a\\tb\"\n"
+"- \"a\\tb\"\n"
+"\"a\\tb\": \"a\\tb\"\n"
+"\"\\r\"\n"
+"- \"\\r\"\n"
+"? \"\\r\"\n: \"\\r\"\n"
+"\"a\\r\\nb\"\n"
+"- \"a\\r\\nb\"\n"
+"? \"a\\r\\nb\"\n: \"a\\r\\nb\"\n"
+"\\\n"
+"- \\\n"
+"\\: \\\n"
+"\\frac{1}{2}\n"
+"- \\frac{1}{2}\n"
+"\\frac{1}{2}: \\frac{1}{2}\n"
+"'$\\alpha: \\beta$'\n"
+"- '$\\alpha: \\beta$'\n"
+"'$\\alpha: \\beta$': '$\\alpha: \\beta$'\n"
+"|-\n  \\begin{align}\n  x &= 1 \\\\\n  \\end{align}\n"
+"- |-\n  \\begin{align}\n  x &= 1 \\\\\n  \\end{align}\n"
+"? |-\n  \\begin{align}\n  x &= 1 \\\\\n  \\end{align}\n: |-\n  \\begin{align}\n  x &= 1 \\\\\n  \\end{align}\n"
+"|-\n  a\n  b\n"
+"- |-\n  a\n  b\n"
+"? |-\n  a\n  b\n: |-\n  a\n  b\n"
+"|\n  a\n  b\n"
+"- |\n  a\n  b\n"
+"? |\n  a\n  b\n: |\n  a\n  b\n"
+"|+\n  a\n\n  b\n\n"
+"- |+\n  a\n\n  b\n\n"
+"? |+\n  a\n\n  b\n\n: |+\n  a\n\n  b\n\n"
+"|2+\n\n"
+"- |2+\n\n"
+"? |2+\n\n: |2+\n\n"
+"|2-\n\n  a\n"
+"- |2-\n\n  a\n"
+"? |2-\n\n  a\n: |2-\n\n  a\n"
+"|2-\n   a\n  b\n"
+"- |2-\n   a\n  b\n"
+"? |2-\n   a\n  b\n: |2-\n   a\n  b\n"
+"|-\n  a\n   b\n"
+"- |-\n  a\n   b\n"
+"? |-\n  a\n   b\n: |-\n  a\n   b\n"
+"\"a \\nb\"\n"
+"- \"a \\nb\"\n"
+"? \"a \\nb\"\n: \"a \\nb\"\n"
+"\"a\\n\\tb\"\n"
+"- \"a\\n\\tb\"\n"
+"? \"a\\n\\tb\"\n: \"a\\n\\tb\"\n"
+"|\n  a: b\n  - c\n"
+"- |\n  a: b\n  - c\n"
+"? |\n  a: b\n  - c\n: |\n  a: b\n  - c\n"
+"|-\n  ä\n  😀\n"
+"- |-\n  ä\n  😀\n"
+"? |-\n  ä\n  😀\n: |-\n  ä\n  😀\n"
+"|-\n  ---\n  a\n"
+"- |-\n  ---\n  a\n"
+"? |-\n  ---\n  a\n: |-\n  ---\n  a\n"
+"'Ein langer Satz mit vielen Wörtern, der weit über achtzig Zeichen hinausgeht, damit ein Umbruch beim Schreiben auffällt, auch mit: Doppelpunkt.'\n"
+"- 'Ein langer Satz mit vielen Wörtern, der weit über achtzig Zeichen hinausgeht, damit ein Umbruch beim Schreiben auffällt, auch mit: Doppelpunkt.'\n"
+"? 'Ein langer Satz mit vielen Wörtern, der weit über achtzig Zeichen hinausgeht, damit ein Umbruch beim Schreiben auffällt, auch mit: Doppelpunkt.'\n: 'Ein langer Satz mit vielen Wörtern, der weit über achtzig Zeichen hinausgeht, damit ein Umbruch beim Schreiben auffällt, auch mit: Doppelpunkt.'\n"
+"Ein langer Satz ohne Besonderheiten der weit über achtzig Zeichen hinausgeht damit ein Umbruch beim Schreiben auffällt und nicht erst im Vault\n"
+"- Ein langer Satz ohne Besonderheiten der weit über achtzig Zeichen hinausgeht damit ein Umbruch beim Schreiben auffällt und nicht erst im Vault\n"
+"? Ein langer Satz ohne Besonderheiten der weit über achtzig Zeichen hinausgeht damit ein Umbruch beim Schreiben auffällt und nicht erst im Vault\n: Ein langer Satz ohne Besonderheiten der weit über achtzig Zeichen hinausgeht damit ein Umbruch beim Schreiben auffällt und nicht erst im Vault\n"
+=== ZAHLEN
+0.0
+-0.0
+0.1
+1.0
+1.5
+100.0
+1000000000000000.0
+1e16
+1e17
+1e21
+0.00001
+1e-7
+0.3333333333333333
+1.7976931348623157e308
+2.2250738585072014e-308
+.inf
+-.inf
+.nan
+- 18446744073709551615
+- -9223372036854775808
+- 0.1
+- null
+- true
+- 'x'

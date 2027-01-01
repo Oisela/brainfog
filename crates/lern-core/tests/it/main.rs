@@ -7,3 +7,4 @@ mod ordner;
 mod prueferfehler;
 mod uni_matrix;
 mod vertrag;
+mod yaml_vertrag;

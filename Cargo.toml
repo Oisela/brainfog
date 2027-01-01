@@ -23,7 +23,10 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_yaml = "0.9"
+# The maintained successor of `serde_yaml` by the YAML organization, same code base and output.
+# Renamed as its README recommends, so no call site changes; `tests/it/yaml_vertrag.rs` pins the
+# dialect. MIT OR Apache-2.0, its base `libyaml-rs` is MIT and pure Rust.
+serde_yaml = { package = "yaml_serde", version = "0.10.7" }
 tempfile = "3"
 thiserror = "1"
 tokio = { version = "1", default-features = false }
