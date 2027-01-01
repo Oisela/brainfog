@@ -59,9 +59,7 @@ export function BeispielTutorialDialog({
   const reglerId = useId();
   const notizId = useId();
 
-  useEffect(() => {
-    if (!offen) return;
-    setDurchlaufId(initialDurchlauf);
+  const setzeInteraktionZurueck = () => {
     setSchrittIndex(0);
     setPhotonenzahl(1);
     setGewaehlteOption(null);
@@ -71,6 +69,12 @@ export function BeispielTutorialDialog({
     setHinweiseOffen({});
     setTutorFrageId(null);
     setFeedbackHinweis(null);
+  };
+
+  useEffect(() => {
+    if (!offen) return;
+    setDurchlaufId(initialDurchlauf);
+    setzeInteraktionZurueck();
   }, [offen, initialDurchlauf]);
 
   if (!offen) return null;
@@ -84,8 +88,7 @@ export function BeispielTutorialDialog({
   const wechsleDurchlauf = (neu: BeispielDurchlaufId) => {
     if (neu === durchlaufId) return;
     setDurchlaufId(neu);
-    setSchrittIndex(0);
-    setFeedbackHinweis(null);
+    setzeInteraktionZurueck();
   };
 
   const meldeAenderungswunsch = () => {
@@ -449,7 +452,9 @@ function SchrittInteraktion({
           return (
             <div key={stufe.id} className="beispiel-tutorial-klapp">
               <div className="beispiel-tutorial-klapp-kopf">
-                <span className="beispiel-tutorial-klapp-titel">{stufe.titel}</span>
+                <div className="beispiel-tutorial-klapp-titel">
+                  <Markdown text={stufe.titel} />
+                </div>
                 <button
                   type="button"
                   aria-expanded={sichtbar}

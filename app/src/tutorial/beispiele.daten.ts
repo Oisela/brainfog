@@ -8,8 +8,6 @@ export type BeispielInteraktion =
       art: "photonenzahl";
       min: number;
       max: number;
-      start: number;
-      formel: string;
     }
   | {
       art: "denkfrage";
@@ -141,8 +139,6 @@ const LEKTION_DE: BeispielDurchlauf = {
         art: "photonenzahl",
         min: 1,
         max: 8,
-        start: 1,
-        formel: "g^{(2)}(0) = 1 - \\frac{1}{n}",
       },
     },
     {
@@ -265,8 +261,6 @@ const LEKTION_EN: BeispielDurchlauf = {
         art: "photonenzahl",
         min: 1,
         max: 8,
-        start: 1,
-        formel: "g^{(2)}(0) = 1 - \\frac{1}{n}",
       },
     },
     {

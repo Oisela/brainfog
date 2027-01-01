@@ -244,6 +244,10 @@
   min-width: 0;
 }
 
+.beispiel-tutorial-klapp-titel .lesetext p {
+  margin: 0;
+}
+
 .beispiel-tutorial-notiz {
   width: 100%;
   min-height: 96px;

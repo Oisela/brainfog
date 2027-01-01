@@ -128,11 +128,18 @@ describe("BeispielTutorialDialog", () => {
     expect(aufdeckKnoepfe[0].getAttribute("aria-expanded")).toBe("true");
     expect(aufdeckKnoepfe[1].getAttribute("aria-expanded")).toBe("false");
 
-    // Step 4: graduated hints
+    // Step 4: graduated hints — titles render LaTeX via KaTeX without raw $ or \hat visible
     await act(async () => findeKnopf("Weiter").click());
-    const hinweisKnoepfe = dialog.querySelectorAll<HTMLButtonElement>(
-      '[data-testid="tutorial-hinweise"] button',
+    const hinweisKasten = dialog.querySelector('[data-testid="tutorial-hinweise"]')!;
+    const klon = hinweisKasten.cloneNode(true) as HTMLElement;
+    klon.querySelectorAll(".katex-mathml").forEach((n) => n.remove());
+    const hinweisTitel = [...klon.querySelectorAll(".beispiel-tutorial-klapp-titel")].map(
+      (el) => el.textContent ?? "",
     );
+    expect(hinweisTitel.join(" ")).not.toContain("$");
+    expect(hinweisTitel.join(" ")).not.toContain("\\hat");
+    expect(hinweisKasten.querySelector(".beispiel-tutorial-klapp-titel .katex")).not.toBeNull();
+    const hinweisKnoepfe = hinweisKasten.querySelectorAll<HTMLButtonElement>("button");
     expect(hinweisKnoepfe).toHaveLength(3);
     await act(async () => hinweisKnoepfe[0].click());
     expect(hinweisKnoepfe[0].getAttribute("aria-expanded")).toBe("true");
@@ -145,6 +152,20 @@ describe("BeispielTutorialDialog", () => {
     expect(tutorKnoepfe.length).toBeGreaterThanOrEqual(2);
     await act(async () => tutorKnoepfe[0].click());
     expect(dialog.querySelector('[data-testid="tutorial-tutor"] [role="status"]')).not.toBeNull();
+
+    // Switching walkthroughs resets all interactive state
+    await act(async () => findeKnopf("Lektion-Tutorial").click());
+    await act(async () => findeKnopf("Weiter").click());
+    expect(dialog.querySelector('[data-testid="tutorial-g2-wert"]')?.textContent).toContain("0.000");
+    await act(async () => findeKnopf("Übung-Tutorial").click());
+    await act(async () => findeKnopf("Weiter").click());
+    await act(async () => findeKnopf("Weiter").click());
+    await act(async () => findeKnopf("Weiter").click());
+    const resetHinweisKnoepfe = dialog.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="tutorial-hinweise"] button',
+    );
+    expect(resetHinweisKnoepfe[0].getAttribute("aria-expanded")).toBe("false");
+
     expect(speicherSchreib).not.toHaveBeenCalled();
     speicherSchreib.mockRestore();
   });
