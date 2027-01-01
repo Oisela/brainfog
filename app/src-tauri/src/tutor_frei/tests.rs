@@ -3977,6 +3977,566 @@ fn canary_d1b_live_tutor_wires_didaktik_policy_guardrails_and_pc1_context() {
     }
 }
 
+/// Real temp Vault with Optik Cortex, PC1 script cache (`notations_delta` + TOC + fulltext
+/// sentinel on page 5), and saved G2/G3 preferences for Canary D2 & D3 (Karte 3332).
+fn canary_optik_vault() -> (tempfile::TempDir, tempfile::TempDir, Vault) {
+    use lern_core::cortex::{self, Angaben};
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    let vault = Vault::init(dir.path()).unwrap();
+    vault.set_device("pc").unwrap();
+    std::fs::create_dir_all(drive.path().join("Optik")).unwrap();
+    std::fs::write(
+        drive.path().join("Optik/Skript.pdf"),
+        lern_core::testvault::pdf("Optik", 6),
+    )
+    .unwrap();
+    let dv_id = lern_core::dateien::einrichten(&vault, drive.path())
+        .unwrap()
+        .id;
+    lern_core::dateien::einlesen(&vault, dv_id).unwrap();
+    lern_core::pdf::ordner_hinzufuegen(&vault, drive.path()).unwrap();
+    let datei_id = lern_core::dateien::dateien(&vault, dv_id)
+        .unwrap()
+        .into_iter()
+        .find(|d| d.pfad == "Optik/Skript.pdf")
+        .unwrap()
+        .kennung;
+    cortex::einrichten(
+        &vault,
+        dv_id,
+        "Optik",
+        Angaben {
+            hauptskriptum: Some(datei_id),
+            ..Angaben::default()
+        },
+    )
+    .unwrap();
+    lern_core::pdftext::ablegen(
+        &vault,
+        "Optik/Skript.pdf",
+        &[
+            lern_core::quelltext::SeitenText {
+                seite: 4,
+                text: "Satz 2.1: Snellius".into(),
+            },
+            lern_core::quelltext::SeitenText {
+                seite: 5,
+                text: "Ausfuehrlicher Fliesstext ohne Satzmarker: VOLLTEXT_LEAK_SENTINEL_42."
+                    .into(),
+            },
+        ],
+    )
+    .unwrap();
+    let auftrag = lern_core::skript_cache::auftrag(&vault, "Optik/Skript.pdf").unwrap();
+    lern_core::skript_cache::annehmen(
+        &vault,
+        &auftrag,
+        &json!({
+            "notations_delta": ["U statt V"],
+            "toc": [{"titel": "2 Brechung", "ebene": 1, "seite": 4}],
+        }),
+    )
+    .unwrap();
+
+    let cortex_dir = vault.root().join("cortex");
+    std::fs::create_dir_all(&cortex_dir).unwrap();
+    std::fs::write(
+        cortex_dir.join("g2-kalibrierung.json"),
+        serde_json::to_string(&json!({
+            "version": 1,
+            "eintraege": {
+                "optik-linse": {
+                    "vorlageKey": "optik-linse",
+                    "gewinnerVariante": "B",
+                    "gewinnerTitel": "Strahlengang",
+                    "confidence": 85.0,
+                    "feedback": "Brennweite klar beschriften"
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        cortex_dir.join("g3-ab-praeferenzen.json"),
+        serde_json::to_string(&json!({
+            "version": 1,
+            "eintraege": [
+                {
+                    "titel": "Erklaerstil",
+                    "text": "Erst kompakte Skizze, dann Formel.",
+                    "variante": "A",
+                    "confidence": 80.0,
+                    "gespeichertAm": "2026-12-20T10:00:00Z"
+                }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    (dir, drive, vault)
+}
+
+#[test]
+fn canary_d2_multi_turn_phase_gate_cache_prefix_and_combined_token_budget() {
+    use lern_agent::assembler::AB_KOPF;
+    use lern_core::dialog::{Bitte, Stop, Zug};
+    use lern_core::didaktik_policy::{FormelGate, REGIE_KOPF};
+    use lern_ki_http::{Anbieter, HttpFehler};
+    use serde_json::json;
+    use std::future::Future;
+    use std::sync::{Arc, Mutex};
+
+    struct SpyAnbieter {
+        aufrufe: Arc<Mutex<Vec<Bitte>>>,
+        antworten: Mutex<Vec<Zug>>,
+    }
+
+    impl Anbieter for SpyAnbieter {
+        fn modell_name(&self) -> &str {
+            "test-canary-d2"
+        }
+        fn antwort_grenze(&self) -> u32 {
+            1024
+        }
+        fn schaetze_bitte(&self, _: &Bitte) -> u64 {
+            100
+        }
+        fn sende_bitte(
+            &self,
+            bitte: &Bitte,
+            text: &mut (dyn FnMut(&str) + Send),
+        ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+            self.aufrufe.lock().unwrap().push(bitte.clone());
+            let z = self.antworten.lock().unwrap().remove(0);
+            text(&z.text);
+            async move { Ok(z) }
+        }
+    }
+
+    let (_dir, _drive, vault) = canary_optik_vault();
+    let jetzt = Local::now().fixed_offset();
+    let brett = bretter::whiteboards::anlegen(&vault, "Optik", jetzt).unwrap();
+    let plan_id = Id::new().to_string();
+    let schreib = |obj: serde_json::Value| {
+        bretter::protokoll::schreibe(&vault, obj.as_object().unwrap().clone(), jetzt).unwrap();
+    };
+    schreib(json!({
+        "art": "wb_plan",
+        "brett": brett.id,
+        "plan": plan_id,
+        "ablauf": "lektion",
+        "schritte": [
+            {"titel": "Ueberblick"},
+            {"titel": "Intuition"},
+            {"titel": "Snellius"},
+            {"titel": "Grenzfaelle"},
+            {"titel": "Transfer"}
+        ],
+    }));
+
+    let kontext_fuer = |schritt: u32| FreiKontext {
+        ansicht: TUTOR.into(),
+        brett: Some(BrettSicht {
+            id: brett.id.clone(),
+            schritt: Some(schritt),
+            schritte: 5,
+            kisten: Default::default(),
+        }),
+        ..FreiKontext::default()
+    };
+
+    // Explicit formula request unlocks FormelGate even on Turn 1.
+    let d_wunsch = didaktik_zustand(
+        &vault,
+        &kontext_fuer(0),
+        &[],
+        Some("Wie lautet die Formel für Brechung?"),
+        Zweck::Gespraech,
+    )
+    .unwrap();
+    assert_eq!(d_wunsch.formel_gate, FormelGate::Unlocked);
+
+    let verbrauch = lern_core::ki::Verbrauch {
+        tokens_ein: 120,
+        tokens_aus: 25,
+        ..Default::default()
+    };
+    let zug = |text: &str| Zug {
+        modell: "test-canary-d2".into(),
+        text: text.into(),
+        aufrufe: Vec::new(),
+        stop: Stop::Ende,
+        verbrauch,
+        roh: None,
+    };
+
+    let t1_rev =
+        "Licht knickt beim Übergang in Glas zum Lot hin ab. Was erwartest du beim Rückweg in Luft?";
+    let t2_rev =
+        "Wie ein Rad auf Sand wird eine Seite der Wellenfront zuerst gebremst. Welche Richtung ergibt sich?";
+    let t3_formel =
+        "Genau! Jetzt gilt $$n_1 \\sin(\\alpha) = n_2 \\sin(\\beta)$$. Wie ändert sich der Winkel bei größerem $n_2$?";
+    let t4_grenz =
+        "Prüfen wir $n_1 = n_2$: dann ist $\\alpha = \\beta$, keine Brechung. Was passiert bei $\\alpha = 0$?";
+    let t5_transfer =
+        "Erkläre einem Freund in zwei Sätzen, warum ein Strohhalm im Wasserglas geknickt wirkt.";
+
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let spy = SpyAnbieter {
+        aufrufe: Arc::clone(&log),
+        antworten: Mutex::new(vec![
+            // Turn 1 (Phase 1/5, Locked): formula intercepted -> 1 revision round.
+            zug("Beim Übergang in Glas gilt $$n_1 \\sin(\\alpha) = n_2 \\sin(\\beta)$$. Was erwartest du?"),
+            zug(t1_rev),
+            // Turn 2 (Phase 2/5, Locked): formula intercepted -> 1 revision round.
+            zug("Mit $n_1 \\sin(\\alpha) = n_2 \\sin(\\beta)$ dreht die Welle ein. Warum kippt sie?"),
+            zug(t2_rev),
+            // Turns 3–5 (Phases 3–5, Unlocked): formulas pass without revision.
+            zug(t3_formel),
+            zug(t4_grenz),
+            zug(t5_transfer),
+        ]),
+    };
+
+    let tutor = TutorState::default();
+    let kanal = Channel::new(|_| Ok(()));
+    let (_tx, mut abbruch) = tokio::sync::watch::channel(());
+    let erste_kachel = ErsteKachel::default();
+    let leitplanken =
+        "\n\n# Modell-Leitplanken\n- Keine doppelte Zusammenfassung nach Werkzeugaufrufen.";
+    let fragen = [
+        "Erkläre Lichtbrechung im Überblick.",
+        "Warum knickt der Strahl beim Übergang in Glas ab?",
+        "Ich habe die Richtung verstanden, zeig mir jetzt den Zusammenhang.",
+        "Wie prüfen wir das am Grenzfall gleicher Medien?",
+        "Wie wende ich das auf ein neues Alltagsbeispiel an?",
+    ];
+
+    let mut verlauf: Vec<Austausch> = Vec::new();
+    let mut start_indices = Vec::new();
+    let mut ergebnisse = Vec::new();
+
+    for (idx, frage) in fragen.iter().enumerate() {
+        if idx > 0 {
+            schreib(json!({
+                "art": "wb_schritt",
+                "brett": brett.id,
+                "plan": plan_id,
+                "schritt": idx,
+            }));
+        }
+        if idx == 2 {
+            // Qualitative check passed -> unlocks FormelGate for Phase 3/5 (Karte 3330).
+            let offen = Id::new().to_string();
+            schreib(json!({
+                "art": "wb_frage_offen",
+                "brett": brett.id,
+                "frage": offen,
+                "form": "feynman",
+                "text": "In welche Richtung knickt Licht beim Übergang von Luft in Glas?",
+            }));
+            schreib(json!({
+                "art": "wb_frage_bewertet",
+                "brett": brett.id,
+                "frage": offen,
+                "urteil": "allein",
+            }));
+        }
+
+        start_indices.push(log.lock().unwrap().len());
+        let k = kontext_fuer(idx as u32);
+        let erg = tauri::async_runtime::block_on(api_frage(
+            &spy,
+            &tutor,
+            &vault,
+            "test-canary-d2",
+            "medium",
+            &verlauf,
+            frage,
+            frage,
+            &k,
+            &[],
+            None,
+            &kanal,
+            &mut abbruch,
+            &Phasen::neu(Instant::now(), 0),
+            None,
+            &erste_kachel,
+            Zweck::Gespraech,
+            false,
+            leitplanken,
+            None,
+            None::<fn(&str) -> Result<SpyAnbieter, HttpFehler>>,
+        ))
+        .unwrap();
+        verlauf.push(Austausch {
+            frage: (*frage).into(),
+            antwort: erg.text.clone(),
+        });
+        ergebnisse.push(erg.text);
+    }
+
+    // Turns 1 & 2 intercepted formulas (2 calls each); Turns 3–5 passed cleanly (1 call each).
+    assert_eq!(ergebnisse[0], t1_rev);
+    assert_eq!(ergebnisse[1], t2_rev);
+    assert_eq!(ergebnisse[2], t3_formel);
+    assert_eq!(ergebnisse[3], t4_grenz);
+    assert_eq!(ergebnisse[4], t5_transfer);
+    assert_eq!(start_indices, vec![0, 2, 4, 5, 6]);
+
+    let aufrufe = log.lock().unwrap();
+    assert_eq!(aufrufe.len(), 7);
+    assert_eq!(aufrufe[1].wahl, lern_core::dialog::Wahl::Keine);
+    assert_eq!(aufrufe[3].wahl, lern_core::dialog::Wahl::Keine);
+
+    // 100% byte-identical `Bitte.system` across all 5 turns and revision calls (BF-T01 cache stability).
+    let sys0 = &aufrufe[0].system;
+    for (i, a) in aufrufe.iter().enumerate() {
+        assert_eq!(
+            a.system, *sys0,
+            "Bitte.system drifted on call {i} — prompt cache prefix broken"
+        );
+    }
+    assert!(!sys0.contains(REGIE_KOPF), "REGIE_KOPF leaked into system");
+    assert!(
+        !sys0.contains("VOLLTEXT_LEAK_SENTINEL_42"),
+        "PDF fulltext leaked into system"
+    );
+    for marker in [
+        "Notations-Delta",
+        "U statt V",
+        "2 Brechung",
+        "pdf_seiten",
+        "Snellius",
+        AB_KOPF,
+        "G2 optik-linse: Variante B",
+        "Erst kompakte Skizze, dann Formel.",
+        "# Modell-Leitplanken",
+    ] {
+        assert!(sys0.contains(marker), "missing {marker:?} in cached system");
+    }
+
+    // Phase 1->5 and FormelGate Locked->Unlocked evolve in the volatile user turn only.
+    let user_text = |a: &Bitte| -> String {
+        a.nachrichten
+            .last()
+            .unwrap()
+            .teile
+            .iter()
+            .filter_map(|t| match t {
+                lern_core::dialog::Teil::Text(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut prev_user = String::new();
+    for (turn, &call_idx) in start_indices.iter().enumerate() {
+        let u = user_text(&aufrufe[call_idx]);
+        let phase_tag = format!("Phase {}/5", turn + 1);
+        let gate_tag = if turn < 2 {
+            "Formel-Gate: gesperrt"
+        } else {
+            "Formel-Gate: freigegeben"
+        };
+        assert!(
+            u.contains(REGIE_KOPF),
+            "turn {}: missing REGIE_KOPF",
+            turn + 1
+        );
+        assert!(
+            u.contains(&phase_tag),
+            "turn {}: missing {phase_tag} in {u}",
+            turn + 1
+        );
+        assert!(
+            u.contains(gate_tag),
+            "turn {}: missing {gate_tag} in {u}",
+            turn + 1
+        );
+        assert!(
+            !u.contains("VOLLTEXT_LEAK_SENTINEL_42"),
+            "turn {}: PDF fulltext leaked into user turn",
+            turn + 1
+        );
+        assert_ne!(u, prev_user, "turn {}: user turn did not evolve", turn + 1);
+        prev_user = u;
+    }
+
+    // Combined system + tool schema token budget (<= 21_500 tokens).
+    let tools_json =
+        lern_core::assembler_abgleich::serialisiere_werkzeuge_fuer_praefix(&aufrufe[0].werkzeuge);
+    assert!(!tools_json.is_empty());
+    let gesamt_tokens = (sys0.len() + tools_json.len()) / 4;
+    assert!(
+        gesamt_tokens <= 21_500,
+        "combined system+tools token budget exceeded: {gesamt_tokens} (system={} B, tools={} B)",
+        sys0.len(),
+        tools_json.len()
+    );
+}
+
+#[cfg(feature = "abo-motor")]
+#[test]
+fn canary_d3_abo_cli_prompt_carries_pc1_delta_toc_and_didaktik_parity() {
+    use lern_agent::assembler::{AB_KOPF, ACE_KOPF};
+    use lern_agent::{ace, AktiveRegel};
+    use lern_core::didaktik_policy::REGIE_KOPF;
+    use serde_json::json;
+
+    let (_dir, _drive, vault) = canary_optik_vault();
+    let jetzt = Local::now().fixed_offset();
+    let brett = bretter::whiteboards::anlegen(&vault, "Optik", jetzt).unwrap();
+    let plan_id = Id::new().to_string();
+    let schreib = |obj: serde_json::Value| {
+        bretter::protokoll::schreibe(&vault, obj.as_object().unwrap().clone(), jetzt).unwrap();
+    };
+    schreib(json!({
+        "art": "wb_plan",
+        "brett": brett.id,
+        "plan": plan_id,
+        "ablauf": "lektion",
+        "schritte": [
+            {"titel": "Ueberblick"},
+            {"titel": "Intuition"},
+            {"titel": "Snellius"},
+            {"titel": "Grenzfaelle"},
+            {"titel": "Transfer"}
+        ],
+    }));
+
+    let ace_regeln = vec![AktiveRegel {
+        meta: ace::Regel {
+            id: "r1".into(),
+            hilfreich: 5,
+            schaedlich: 0,
+            g1: false,
+        },
+        text: "Einheiten immer explizit mitschreiben.".into(),
+    }];
+    let sitzung = Some(Id::new());
+    let leitplanken =
+        "\n\n# Modell-Leitplanken\n- Keine doppelte Zusammenfassung nach Werkzeugaufrufen.";
+    let wahl = skills::waehle(skills::FREI);
+    let redemenge = lern_core::redemenge::lies(&vault).abschnitt(false);
+
+    let baue_zug = |schritt: u32, verlauf: &[Austausch], frage: &str| {
+        let k = FreiKontext {
+            ansicht: TUTOR.into(),
+            brett: Some(BrettSicht {
+                id: brett.id.clone(),
+                schritt: Some(schritt),
+                schritte: 5,
+                kisten: Default::default(),
+            }),
+            ..FreiKontext::default()
+        };
+        let rk = runden_kontext_mit_skript(&vault, &k, frage, jetzt, None);
+        let zusatz = assembler_system_zusatz(&vault, sitzung, leitplanken, None, &ace_regeln);
+        let didaktik =
+            didaktik_zustand(&vault, &k, verlauf, Some(frage), Zweck::Gespraech).unwrap();
+        let nutzer = skills::gemerkt_fuer_kontext(&vault, &rk.text);
+        let (args, eingabe, _sys) = crate::abo_motor::vorbereitet_mit_zusatz(
+            "claude-sonnet-4-5",
+            "medium",
+            "{}",
+            &wahl,
+            &rk.text,
+            &nutzer,
+            &redemenge,
+            &rk.system_skript_kontext,
+            &zusatz,
+            Some(&didaktik),
+            verlauf,
+            frage,
+            &[],
+        )
+        .unwrap();
+        let sp_pos = args
+            .iter()
+            .position(|a| a == "--system-prompt-file")
+            .unwrap();
+        let sp = std::fs::read_to_string(&args[sp_pos + 1]).unwrap();
+        (sp, eingabe)
+    };
+
+    let (sp1, ein1) = baue_zug(0, &[], "Erkläre Lichtbrechung.");
+    schreib(json!({
+        "art": "wb_schritt",
+        "brett": brett.id,
+        "plan": plan_id,
+        "schritt": 1,
+    }));
+    let verlauf = vec![Austausch {
+        frage: "Erkläre Lichtbrechung.".into(),
+        antwort: "Licht knickt beim Übergang in Glas zum Lot hin ab.".into(),
+    }];
+    let (sp2, ein2) = baue_zug(1, &verlauf, "Warum passiert das beim Übergang in Glas?");
+
+    // 100% byte-identical `--system-prompt-file` across 2 consecutive turns.
+    assert_eq!(
+        sp1, sp2,
+        "--system-prompt-file drifted between Turn 1 and Turn 2"
+    );
+
+    // G2, G3, ACE, and stable PC1 script context sit in `--system-prompt-file` without REGIE_KOPF or fulltext leaks.
+    for marker in [
+        AB_KOPF,
+        "G2 optik-linse: Variante B",
+        "Erst kompakte Skizze, dann Formel.",
+        ACE_KOPF,
+        "Einheiten immer explizit mitschreiben.",
+        "Notations-Delta",
+        "U statt V",
+        "2 Brechung",
+        "pdf_seiten",
+        "Snellius",
+    ] {
+        assert!(
+            sp1.contains(marker),
+            "missing {marker:?} in --system-prompt-file"
+        );
+    }
+    assert!(
+        !sp1.contains(REGIE_KOPF),
+        "REGIE_KOPF leaked into --system-prompt-file"
+    );
+    assert!(
+        !sp1.contains("VOLLTEXT_LEAK_SENTINEL_42"),
+        "PDF fulltext leaked into --system-prompt-file"
+    );
+
+    // Volatile per-turn Didaktik-Regie + board context evolve in stdin `eingabe` without fulltext or PC1 duplication.
+    assert!(ein1.contains(REGIE_KOPF), "{ein1}");
+    assert!(ein1.contains("Phase 1/5"), "{ein1}");
+    assert!(ein1.contains("Formel-Gate: gesperrt"), "{ein1}");
+    assert!(ein1.contains("Optik"), "{ein1}");
+    assert!(ein2.contains(REGIE_KOPF), "{ein2}");
+    assert!(ein2.contains("Phase 2/5"), "{ein2}");
+    assert!(ein2.contains("Formel-Gate: gesperrt"), "{ein2}");
+    assert!(
+        ein2.contains("Licht knickt beim Übergang in Glas zum Lot hin ab."),
+        "{ein2}"
+    );
+    for ein in [&ein1, &ein2] {
+        assert!(
+            !ein.contains("VOLLTEXT_LEAK_SENTINEL_42"),
+            "PDF fulltext leaked into stdin eingabe"
+        );
+        for stable in ["Notations-Delta", "U statt V", "2 Brechung"] {
+            assert!(
+                !ein.contains(stable),
+                "stable PC1 marker {stable:?} must stay in --system-prompt-file, not stdin"
+            );
+        }
+    }
+}
+
 #[test]
 fn fb2604_didaktik_zustand_wires_blockade_and_dynamic_tone() {
     let dir = tempfile::tempdir().unwrap();
