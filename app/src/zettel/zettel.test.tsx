@@ -759,11 +759,14 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
     expect(zettelCss).toMatch(
       /\.hans-unten:not\(\.hans-seite\)\s*>\s*\.zettel-tutor\s*\{[^}]*width:\s*min\(100%,\s*1040px\);[^}]*box-sizing:\s*border-box;[^}]*margin:\s*0;[^}]*border-bottom:\s*0;[^}]*border-radius:\s*var\(--r-md\)\s+var\(--r-md\)\s+0\s+0;/,
     );
+    expect(zettelCss).toMatch(
+      /@media\s*\(max-width:\s*760px\)\s*\{\s*\.hans-unten:not\(\.hans-seite\)\s*>\s*\.zettel-tutor\s*\{[^}]*border-radius:\s*0;[^}]*border-left:\s*0;[^}]*border-right:\s*0;/,
+    );
     expect(hansLeisteCss).toMatch(
       /\.hans-unten:not\(\.hans-seite\):has\(>\s*\.zettel-tutor\)\s*>\s*\.hans-leiste\s*\{[^}]*border-top-left-radius:\s*0;[^}]*border-top-right-radius:\s*0;/,
     );
     expect(tutorSeiteCss).toMatch(
-      /\.shell:not\(:has\(>\s*\.hans-unten\.hans-seite\)\):has\(\.tutor-whiteboard\)\s+\.hans-unten\s*>\s*\.zettel-tutor\s*\{[^}]*width:\s*min\(74%,\s*900px\);/,
+      /\.shell:not\(:has\(>\s*\.hans-unten\.hans-seite\)\):has\(\.tutor-whiteboard\)\s+\.zettel-tutor\s*\{[^}]*width:\s*min\(74%,\s*900px\);/,
     );
     expect(tutorSeiteCss).toMatch(
       /\.shell:not\(:has\(>\s*\.hans-unten\.hans-seite\)\):has\(\.tutor-whiteboard\)\s+\.hans-unten:has\(>\s*\.zettel-tutor\)\s+\.hans-leiste\s*\{[^}]*border-radius:\s*0\s+0\s+var\(--r-md\)\s+var\(--r-md\);/,

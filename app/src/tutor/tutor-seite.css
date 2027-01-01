@@ -269,7 +269,7 @@
   border-radius: 0 0 var(--r-md) var(--r-md);
 }
 /* Floating whiteboard bar (Weg A, Karte 3524): match .hans-leiste width and join into one frame. */
-.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-unten > .zettel-tutor {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .zettel-tutor {
   width: min(74%, 900px);
 }
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-unten:has(> .zettel-tutor) .hans-leiste {

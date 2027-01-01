@@ -167,6 +167,13 @@
   border-radius: var(--r-md) var(--r-md) 0 0;
   box-shadow: none;
 }
+@media (max-width: 760px) {
+  .hans-unten:not(.hans-seite) > .zettel-tutor {
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+  }
+}
 .zettel-tutor-kopf {
   display: flex;
   align-items: center;

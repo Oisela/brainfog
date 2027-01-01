@@ -592,8 +592,7 @@
     padding: 0;
   }
   .hans-leiste,
-  .hans-karte,
-  .hans-unten:not(.hans-seite) > .zettel-tutor {
+  .hans-karte {
     border-radius: 0;
     border-left: 0;
     border-right: 0;
