@@ -261,6 +261,26 @@ export function Seite({
       return ersteZeile;
     };
 
+    // Syncs notizSpeicher on the next macrotask after `await schreibe(text)` finishes `gespeichert = text`.
+    function uebernehmeNachLauf(ziel: string) {
+      const timer = setTimeout(() => {
+        if (gilt() && aktuellerText.current === ziel && !textSpeicher.current?.offen()) {
+          textSpeicher.current?.uebernehmen(ziel, true);
+        }
+      }, 0);
+      schliessen.push(() => clearTimeout(timer));
+    }
+
+    function werfeKonflikt(basis: string, lokal: string, remote: string, neuerStand: string): never {
+      setKonflikt({ basis, lokal, remote, stand: neuerStand });
+      setAutoMergeHinweis(false);
+      throw uebersetze(
+        leseAppSprache(),
+        "Die Datei wurde außerhalb der App geändert.",
+        "The file was modified outside the app.",
+      );
+    }
+
     async function schreibeText(t: string) {
       if (gilt()) {
         eigenerStand = stand.current;
@@ -295,69 +315,107 @@ export function Seite({
 
       // External update arrived while editing: merge disjoint paragraphs before asking the user.
       const erg = fuehreTextDreiWegeZusammen(eigeneBasis, t, r.text);
-      if (erg.art === "unveraendert" || erg.art === "remote-uebernommen") {
+      if (erg.art === "unveraendert") {
+        if (t.replace(/\r\n/g, "\n") === r.text.replace(/\r\n/g, "\n")) {
+          eigenerStand = r.stand;
+          eigeneBasis = r.text;
+          if (gilt()) {
+            stand.current = r.stand;
+            basisText.current = r.text;
+            setKonflikt(null);
+          }
+          return;
+        }
+        // Remote text matches our baseline (only stand changed): retry saving local text with r.stand.
+        const r2 = await notizSeiteSpeichern(id, t, r.stand);
+        if (r2.art === "ok") {
+          eigenerStand = r2.stand;
+          eigeneBasis = t;
+          if (gilt()) {
+            stand.current = r2.stand;
+            basisText.current = t;
+            setSeite((s) => s && { ...s, knoten: r2.knoten });
+            setKonflikt(null);
+          }
+          return;
+        }
+        if (gilt() && !fensterSchliesst()) werfeKonflikt(eigeneBasis, t, r2.text, r2.stand);
+      } else if (erg.art === "remote-uebernommen") {
+        // User typed while the save was in flight: keep old stand/basis so the next autosave merges against r.text.
+        if (gilt() && aktuellerText.current !== t) return;
         eigenerStand = r.stand;
-        eigeneBasis = r.text;
+        eigeneBasis = erg.text;
         if (gilt()) {
           stand.current = r.stand;
-          basisText.current = r.text;
-          if (erg.art === "remote-uebernommen" && aktuellerText.current === t) {
-            aktuellerText.current = erg.text;
-            griff.current?.neuLaden(erg.text);
-            setSeite((s) => s && { ...s, text: erg.text });
-            setText(erg.text);
-            letzteTitelQuelle = titelQuelle(erg.text);
-            setNeuGeladen(true);
-            queueMicrotask(() => {
-              if (gilt() && aktuellerText.current === erg.text) textSpeicher.current?.uebernehmen(erg.text, true);
-            });
-          }
+          basisText.current = erg.text;
+          aktuellerText.current = erg.text;
+          griff.current?.neuLaden(erg.text);
+          setSeite((s) => s && { ...s, text: erg.text });
+          setText(erg.text);
+          letzteTitelQuelle = titelQuelle(erg.text);
+          setNeuGeladen(true);
           setKonflikt(null);
+          uebernehmeNachLauf(erg.text);
         }
         return;
-      }
-      if (erg.art === "zusammengefuehrt") {
+      } else if (erg.art === "zusammengefuehrt") {
+        // User typed while the first save was in flight: let the next autosave merge the newer text against r.text.
+        if (gilt() && aktuellerText.current !== t) return;
         const r2 = await notizSeiteSpeichern(id, erg.text, r.stand);
         if (r2.art === "ok") {
           eigenerStand = r2.stand;
           eigeneBasis = erg.text;
-          if (gilt()) {
+          if (!gilt()) return;
+          if (aktuellerText.current === t) {
             stand.current = r2.stand;
             basisText.current = erg.text;
+            aktuellerText.current = erg.text;
+            griff.current?.neuLaden(erg.text);
             setSeite((s) => s && { ...s, text: erg.text, knoten: r2.knoten });
-            if (aktuellerText.current === t) {
-              aktuellerText.current = erg.text;
-              griff.current?.neuLaden(erg.text);
-              setText(erg.text);
-              // Sync notizSpeicher after its current write finishes so it does not re-save the merged text.
-              queueMicrotask(() => {
-                if (gilt() && aktuellerText.current === erg.text) textSpeicher.current?.uebernehmen(erg.text, true);
-              });
-            }
+            setText(erg.text);
+            uebernehmeNachLauf(erg.text);
             letzteTitelQuelle = titelQuelle(erg.text);
             setKonflikt(null);
             setAutoMergeHinweis(true);
+            return;
           }
-          return;
-        }
-        if (gilt() && !fensterSchliesst()) {
-          setKonflikt({ basis: eigeneBasis, lokal: t, remote: r2.text, stand: r2.stand });
-          setAutoMergeHinweis(false);
-          throw uebersetze(
-            leseAppSprache(),
-            "Die Datei wurde außerhalb der App geändert.",
-            "The file was modified outside the app.",
-          );
+          // User kept typing during r2: merge their newer edits against what was just written (`erg.text`).
+          const nachMerge = fuehreTextDreiWegeZusammen(t, aktuellerText.current, erg.text);
+          if (nachMerge.art === "zusammengefuehrt") {
+            stand.current = r2.stand;
+            basisText.current = erg.text;
+            aktuellerText.current = nachMerge.text;
+            griff.current?.neuLaden(nachMerge.text);
+            setSeite((s) => s && { ...s, text: nachMerge.text, knoten: r2.knoten });
+            setText(nachMerge.text);
+            textSpeicher.current?.aendern(nachMerge.text);
+            letzteTitelQuelle = titelQuelle(nachMerge.text);
+            setKonflikt(null);
+            setAutoMergeHinweis(true);
+            return;
+          }
+          if (nachMerge.art === "unveraendert" || nachMerge.art === "remote-uebernommen") {
+            stand.current = r2.stand;
+            basisText.current = erg.text;
+            setSeite((s) => s && { ...s, knoten: r2.knoten });
+            if (nachMerge.art === "remote-uebernommen") {
+              aktuellerText.current = erg.text;
+              griff.current?.neuLaden(erg.text);
+              setSeite((s) => s && { ...s, text: erg.text });
+              setText(erg.text);
+              uebernehmeNachLauf(erg.text);
+            }
+            setKonflikt(null);
+            setAutoMergeHinweis(true);
+            return;
+          }
+          if (!fensterSchliesst()) werfeKonflikt(t, aktuellerText.current, erg.text, r2.stand);
+        } else if (gilt() && !fensterSchliesst()) {
+          werfeKonflikt(eigeneBasis, t, r2.text, r2.stand);
         }
       }
       if (gilt() && !fensterSchliesst()) {
-        setKonflikt({ basis: eigeneBasis, lokal: t, remote: r.text, stand: r.stand });
-        setAutoMergeHinweis(false);
-        throw uebersetze(
-          leseAppSprache(),
-          "Die Datei wurde außerhalb der App geändert.",
-          "The file was modified outside the app.",
-        );
+        werfeKonflikt(eigeneBasis, t, r.text, r.stand);
       }
       // Nobody is left to decide: the text goes into a note of its own instead of getting lost.
       const kopieTitel = (eigenerTitel || titelRef.current || "Ohne Titel").trim();
@@ -667,7 +725,7 @@ export function Seite({
   /** Keeps both versions stacked in the editor (with Ctrl+Z) and saves immediately. */
   function beideFassungen() {
     if (!konflikt) return;
-    const kombiniert = verbindeBeideFassungen(konflikt.lokal, konflikt.remote);
+    const kombiniert = verbindeBeideFassungen(aktuellerText.current, konflikt.remote);
     stand.current = konflikt.stand;
     basisText.current = konflikt.remote;
     aktuellerText.current = kombiniert;
