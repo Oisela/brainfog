@@ -2252,7 +2252,7 @@ export function BrettFlaeche({
       const [x0, x1] = [Math.min(au.a[0], au.b[0]), Math.max(au.a[0], au.b[0])];
       const [y0, y1] = [Math.min(au.a[1], au.b[1]), Math.max(au.a[1], au.b[1])];
       // Every tile the rectangle touches, strokes left out (they have no tile bar); none clears the choice.
-      const ids = elemente.filter((el) => {
+      const ids = anzeigeElemente.filter((el) => {
         if (el.art === "strich") return false;
         const g = elementGeometrie(el, kisten.get(el.id));
         const k = Number.isFinite(g.x) && Number.isFinite(g.y) && g.breite > 0 && g.hoehe > 0 ? { x: g.x, y: g.y, b: g.breite, h: g.hoehe } : undefined;
@@ -2477,8 +2477,14 @@ export function BrettFlaeche({
   };
 
   // The chosen tile and its bar (0.8.9, A1). A stroke has no box of its own to stand above.
-  const kachel = wz === "schieben" ? elemente.find((x) => x.id === wahl && x.art !== "strich") : undefined;
+  const kachel = wz === "schieben" ? anzeigeElemente.find((x) => x.id === wahl && x.art !== "strich") : undefined;
   kachelIdRef.current = kachel?.id ?? null;
+  useEffect(() => {
+    if (!aktivAufgabeId) return;
+    const erlaubte = new Set(anzeigeElemente.map((el) => el.id));
+    setWahl((alt) => (alt && !erlaubte.has(alt) ? null : alt));
+    setMehr((alt) => (alt.some((id) => !erlaubte.has(id)) ? alt.filter((id) => erlaubte.has(id)) : alt));
+  }, [aktivAufgabeId, anzeigeElemente]);
   // The chosen tiles lie in front of the others (feedback 5. 12.). A mark, not a new order:
   // moving their nodes would reload an applet's frame. `.brett-ebene` stays above them.
   const vorn = kachel ? gewaehlte.join(" ") : "";
@@ -2488,7 +2494,7 @@ export function BrettFlaeche({
     const els = vorn.split(" ").flatMap((id) => [...welt.querySelectorAll(`.brett-el[data-id="${CSS.escape(id)}"]`)]);
     for (const el of els) el.setAttribute("data-vorn", "");
     return () => els.forEach((el) => el.removeAttribute("data-vorn"));
-  }, [vorn, elemente]);
+  }, [vorn, anzeigeElemente]);
   // Signalling (0.8.55, D2) and field marks (0.8.56, D2b): the newest piece, Feld B breaking
   // points, and Feld C covered tutor elements. Set again when a lazy tile swaps in.
   const blickMit = blick?.mit?.join(" ");
@@ -2842,11 +2848,11 @@ export function BrettFlaeche({
   const rahmenSchluessel = useMemo(() => JSON.stringify([...rahmenTitel(elemente, teile, haken, hilfe1.koepfe)]), [elemente, teile, haken, hilfe1]);
   const rahmen = useMemo(() => new Map<string, string>(JSON.parse(rahmenSchluessel)), [rahmenSchluessel]);
   // Not on every frame of a pan: only when the tiles or their boxes change.
-  const skizzenRahmen = useMemo(() => skizzen(elemente, kisten), [elemente, kisten]);
+  const skizzenRahmen = useMemo(() => skizzen(anzeigeElemente, kisten), [anzeigeElemente, kisten]);
   const { rasterRahmen, rechenRahmen } = useMemo(() => {
     const rasterMap = new Map<string, Kiste[]>();
     const rechenMap = new Map<string, Kiste[]>();
-    for (const el of elemente) {
+    for (const el of anzeigeElemente) {
       const k = kistenJetzt.get(el.id);
       if (!k) continue;
       const r = (el as { raster?: string }).raster;
@@ -2871,7 +2877,7 @@ export function BrettFlaeche({
       return out;
     };
     return { rasterRahmen: zuHuellen(rasterMap), rechenRahmen: zuHuellen(rechenMap) };
-  }, [elemente, kistenJetzt]);
+  }, [anzeigeElemente, kistenJetzt]);
   // A label or part of a sketch: its bar stands above the sketch's frame, not over the drawing (test 29. 11., R3).
   const anSkizze = useMemo(() => skizzeVon(elemente), [elemente]);
   const skizzeDerWahl = kachel && skizzenRahmen.find(({ id }) => id === kachel.id || id === anSkizze.get(kachel.id));

@@ -408,4 +408,53 @@ describe("Karte 3507: Unter-Whiteboards pro Aufgabe & semantische Kachel-Farben"
     expect(splitCss).toContain(":root[data-anim=\"aus\"]");
     expect(tutorCss).toMatch(/@container wb-kopf \(max-width: 520px\)[\s\S]*?\.wb-kopf-name\s*\{[^}]*min-width:\s*var\(--knopf-h-klein\);/);
   });
+
+  it("5. clears hidden-tile selection bars and renders no ghost raster/rechenrahmen frames inside a task sub-whiteboard", async () => {
+    const standMitRahmen: BrettStand = {
+      ...beispielBrett(),
+      elemente: [
+        {
+          id: "TH1",
+          wer: "tutor",
+          art: "text",
+          x: 2,
+          y: 2,
+          text: "Theorie im Raster",
+          raster: "Theorie-Raster",
+          rechenrahmen: "Theorie-Rechnung",
+        } as BrettStand["elemente"][number],
+        {
+          id: "LB1",
+          wer: "tutor",
+          art: "loesungsblatt",
+          ziel: "lb-3507-1",
+          aufgabe: "1",
+          titel: "Aufgabe 1",
+          x: 30,
+          y: 2,
+          b: 60,
+          h: 85,
+        },
+      ],
+    };
+
+    await act(async () => {
+      root.render(<BrettFlaeche stand={standMitRahmen} aendern={async () => {}} />);
+    });
+
+    // Click TH1 on main board to select it
+    const th1 = box.querySelector<HTMLElement>('[data-id="TH1"]')!;
+    expect(th1).not.toBeNull();
+    await act(async () => {
+      th1.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, button: 0, clientX: 10, clientY: 10 }));
+      th1.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1, button: 0, clientX: 10, clientY: 10 }));
+    });
+
+    // Switch to LB1 sub-whiteboard: TH1 is hidden, so neither its tile bar nor any ghost frames may render
+    await act(async () => unterbrettAnsicht.oeffne("B-3507", "LB1"));
+    expect(box.querySelector('[data-id="TH1"]')).toBeNull();
+    expect(box.querySelector(".kachel-leiste")).toBeNull();
+    expect(box.querySelector(".brett-raster-rahmen")).toBeNull();
+    expect(box.querySelector(".brett-rechenrahmen-box")).toBeNull();
+  });
 });
