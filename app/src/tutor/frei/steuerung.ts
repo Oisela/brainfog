@@ -9,6 +9,7 @@ import { meldeAppFehler } from "../../feedback/konsole";
 import { merkeNutzerEingabe, merkeTutorAufruf, merkeTutorNachricht } from "../../feedback/ringpuffer";
 import type { Modellmeldung } from "../typen";
 import { istVerdeckteRunde } from "./verdeckt";
+import { extrahiereVorwissenCheck, freiVorwissenCheck } from "./vorwissenCheck.logik";
 import {
   tauriFreiApi,
   type BildAnhang,
@@ -175,6 +176,7 @@ export class FreiSteuerung {
     // The answer to a question in between, so it stands its reading time before the board goes on.
     let antwort = "";
     this.flush();
+    freiVorwissenCheck.schliesse();
     this.setze({ frage, live: null, karten: [], zeile: null, meldung: null, zugId: lauf });
     // BG2: the core decides by the words whether this is bigger than one tile; the app only reads it.
     const ansage = eigenerRuf || hatBilder ? null : await Promise.resolve(this.api.hintergrundAnsage(frage)).catch(() => null);
@@ -209,6 +211,7 @@ export class FreiSteuerung {
       }
       this.flush();
       antwort = a.text;
+      freiVorwissenCheck.setze(eigenerRuf || a.abgelehnt ? null : extrahiereVorwissenCheck(a.text));
       const modell = a.meldung?.gemeldet ?? a.meldung?.gewaehlt ?? null;
       merkeTutorNachricht(a.text);
       merkeTutorAufruf({ name: "tutor_frei_frage", abgelehnt: a.abgelehnt, modell });
@@ -423,6 +426,7 @@ export class FreiSteuerung {
     this.lauf++;
     this.chatNr++;
     this.flush();
+    freiVorwissenCheck.schliesse();
     this.setze({
       stand: this.z.stand ? { ...this.z.stand, chat_id: null, verlauf: [] } : null,
       frage: null,

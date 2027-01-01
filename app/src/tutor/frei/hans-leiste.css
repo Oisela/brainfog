@@ -25,6 +25,10 @@
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
+.hans-unten:not(.hans-seite):has(> .vw-check) > .hans-leiste {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
 .hans-rechts {
   flex: 1;
   min-width: 0;

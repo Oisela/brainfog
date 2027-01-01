@@ -8,10 +8,14 @@ import "./tutor.css";
 const AUFRUF = /^\*Werkzeug( schreibt)?: `([A-Za-z0-9_]*)`\*$/;
 const KOPIERT_MS = 1500;
 
-/** Splits the tool-call lines off an answer, so they can stand as one small line. */
+const VORWISSEN_CHECK_ZU = /^```vorwissen-check[^\n]*\n[\s\S]*?^```[ \t]*$/gim;
+const VORWISSEN_CHECK_OFFEN = /(?:^|\n)```vorwissen-check[^\n]*[\s\S]*$/i;
+
+/** Splits the tool-call lines off an answer and hides structured vorwissen-check blocks. */
 export function trenneWerkzeuge(text: string): { text: string; werkzeuge: string[] } {
   const werkzeuge: string[] = [];
-  const rest = text.split("\n").filter((zeile) => {
+  const ohneCheck = text.replace(VORWISSEN_CHECK_ZU, "").replace(VORWISSEN_CHECK_OFFEN, "");
+  const rest = ohneCheck.split("\n").filter((zeile) => {
     const m = AUFRUF.exec(zeile.trim());
     if (m) werkzeuge.push(m[1] ? `${m[2]} (schreibt)` : m[2]);
     return !m;
