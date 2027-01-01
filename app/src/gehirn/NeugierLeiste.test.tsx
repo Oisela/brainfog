@@ -153,4 +153,48 @@ describe("NeugierLeiste", () => {
     expect(ziel.querySelector('[data-testid="neugier-nachbarn"]')?.textContent).toContain("Jump next");
     expect(ziel.querySelector('[data-testid="neugier-spur"]')?.textContent).toContain("Trail");
   });
+
+  it("navigates search hits with ArrowDown/ArrowUp and closes/clears on Escape", () => {
+    const d = testDaten();
+    const alle = new Map(d.knoten.map((k) => [k.id, k]));
+    const onWaehle = vi.fn();
+
+    act(() => {
+      root.render(
+        <NeugierLeiste
+          daten={d}
+          alle={alle}
+          auswahl={null}
+          verlauf={[]}
+          onWaehle={onWaehle}
+          onUeberraschMich={() => {}}
+        />,
+      );
+    });
+
+    const input = ziel.querySelector<HTMLInputElement>('[data-testid="neugier-suche"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(input, "gitter");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    });
+    const treffer = ziel.querySelectorAll<HTMLButtonElement>('[data-testid="neugier-treffer"] button');
+    expect(treffer[1].getAttribute("aria-selected")).toBe("true");
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    });
+    expect(treffer[0].getAttribute("aria-selected")).toBe("true");
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(input.value).toBe("");
+    expect(ziel.querySelector('[data-testid="neugier-treffer"]')).toBeNull();
+    expect(onWaehle).not.toHaveBeenCalled();
+  });
 });
