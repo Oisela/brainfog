@@ -1374,6 +1374,7 @@ mod tests {
                 erstes_wort_ms: None,
                 exit_code: Some(0),
                 fehler: None,
+                lauf_id: None,
             }),
             None,
         );
@@ -1423,6 +1424,7 @@ mod tests {
                     runden_anzahl: 1,
                     bericht: ZugAssemblerBericht::default(),
                     zeit_ms: 1_000,
+                    lauf_id: None,
                 }),
                 None,
             )
