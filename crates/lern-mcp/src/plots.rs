@@ -318,20 +318,24 @@ fn parse_werte_tex_makros(inhalt: &str) -> Vec<(String, String)> {
     out
 }
 
+struct WerteTexGelesen {
+    bytes: Vec<u8>,
+    makros: Vec<(String, String)>,
+}
+
 /// Safely reads `generiert/werte.tex` inside `projekt_canon` (rejecting symlinks/escapes) and
-/// returns `(raw_bytes, parsed_macros)` if the file exists.
-fn lies_werte_tex_sicher(
-    projekt_canon: &Path,
-) -> ToolResult<Option<(Vec<u8>, Vec<(String, String)>)>> {
+/// returns its raw bytes and parsed macros if the file exists.
+fn lies_werte_tex_sicher(projekt_canon: &Path) -> ToolResult<Option<WerteTexGelesen>> {
     let pfad = pruefe_ziel_sicher(projekt_canon, "generiert", "werte.tex")?;
     if !pfad.exists() {
         return Ok(None);
     }
     let bytes = std::fs::read(&pfad)
         .map_err(|e| format!("Fehler: `generiert/werte.tex` nicht lesbar: {e}"))?;
-    let text = String::from_utf8(bytes.clone())
+    let text = std::str::from_utf8(&bytes)
         .map_err(|_| "Fehler: `generiert/werte.tex` ist kein gültiges UTF-8.".to_string())?;
-    Ok(Some((bytes, parse_werte_tex_makros(&text))))
+    let makros = parse_werte_tex_makros(text);
+    Ok(Some(WerteTexGelesen { bytes, makros }))
 }
 
 fn makros_zu_json(makros: &[(String, String)]) -> (Vec<String>, Vec<Value>) {
@@ -429,7 +433,7 @@ impl Werkzeuge {
             }));
         }
 
-        let rt = plots::python_runtime_status(None);
+        let rt = plots::python_runtime_status(self.app_daten.as_deref());
         if !rt.bereit {
             let hinweis = rt.hinweis.clone().unwrap_or_else(|| {
                 "Python-Plot-Laufzeit nicht bereit; Plot-Spec wurde gespeichert, aber nicht ausgeführt."
@@ -494,9 +498,9 @@ impl Werkzeuge {
 
         let (werte_vorhanden, werte_sha256_aktuell, makros, makro_details) =
             match lies_werte_tex_sicher(&projekt_canon)? {
-                Some((bytes, liste)) => {
-                    let aktuell = plots::sha256_hex(&bytes) == provenance.werte_sha256;
-                    let (namen, details) = makros_zu_json(&liste);
+                Some(gelesen) => {
+                    let aktuell = plots::sha256_hex(&gelesen.bytes) == provenance.werte_sha256;
+                    let (namen, details) = makros_zu_json(&gelesen.makros);
                     (true, Some(aktuell), namen, details)
                 }
                 None => (false, None, Vec::new(), Vec::new()),
