@@ -31,6 +31,22 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.99 (2027-01-01)
+
+Sammel-Release mit eigenem Modell-Server über OpenAI-kompatible API (Ollama / Home-Server), Live-Sync 3-Wege-Merge und Konflikt-Banner im Notizen-Editor, Browser-/Tailscale-RPC-Bridge samt Browser-Modus-Banner, schlankem RSS/Atom-Reader mit Übernahme ins Fach, interaktivem lokalem Uni-Physik-Tutorial für Lektion & Übung ohne KI, der Cortex-v2-Zentrale (Gesamtfortschritt, Multi-Quellen, Kapitel-/Aufgaben-Modus, Vorab-Lektionen), dem Umstieg auf wartbares `yaml_serde` im Kern sowie Teil 1/4 des deterministischen Physik-Plot-Kerns (KI-Schreibschutz, 5 Templates, ODR/Pint/DIN-1333, Figure-Hook) (Linux und Windows). Enthält alle 8 PRs seit `v0.8.98` (`#1415`, `#1422`–`#1428`).
+
+### Neu & Verbessert
+- **Eigener Modell-Server über OpenAI-kompatible API (`#1415`):** Unterstützung für eigene OpenAI-kompatible Server (z. B. Ollama oder Home-Server) samt Verbindungsprüfung, Modellauswahl in den Einstellungen und sauberem Verhalten in der Fallback-Kette.
+- **Live-Sync 3-Wege-Merge & Konflikt-Banner im Notizen-Editor (`#1422`):** Automatisches Zusammenführen paralleler Änderungen im Notizen-Editor per 3-Wege-Merge inklusive Konflikt-Banner zur gezielten Auflösung ohne Datenverlust.
+- **Browser-/Tailscale-RPC-Bridge & Browser-Modus-Banner (`#1424`):** Anbindung der Browser-App an die lokale Desktop-Instanz über eine RPC-Bridge (z. B. via Tailscale) mit automatischer Health-Prüfung und Browser-Modus-Banner.
+- **Schlanker RSS/Atom-Reader mit Übernahme ins Fach (`#1423`):** Integrierte Feeds-Ansicht zum Abonnieren und Lesen von RSS-/Atom-Feeds sowie direkter Übernahme von Artikeln als Notiz ins passende Fach.
+- **Interaktives lokales Uni-Physik-Tutorial (`#1425`):** Vollständig lokal und ohne KI laufendes Uni-Physik-Tutorial für Lektion und Übung inklusive Markdown-/KaTeX-Hinweisen.
+- **Cortex v2 Zentrale (`#1426`):** Überarbeitete Cortex-Detailansicht mit Gesamtfortschrittsbalken, Multi-Quellen-Überblick, Wechsel zwischen Kapitel- und Aufgaben-/Probeprüfungs-Modus sowie Vorab-Generieren und Aktualisieren von Lektionen.
+- **Deterministischer Physik-Plot-Kern (Teil 1/4, `#1428`):** Reproduzierbare Physik-Plots mit KI-Schreibschutz für generierte Dateien, 5 Templates, ODR-Fit, Pint-Einheitenprüfung, DIN-1333-Rundung, Figure-Hook und Tauri-Commands.
+
+### Technisches & Stabilität
+- **Wartbares `yaml_serde` statt `serde_yaml` (`#1427`):** Das nicht mehr gewartete `serde_yaml` wurde im Rust-Kern durch das weitergeführte `yaml_serde` ersetzt, abgesichert durch einen eigenen YAML-Vertragstest.
+
 ## v0.8.98 (2027-01-01)
 
 Sammel-Release mit globaler Befehlspalette (`Strg+K`) für Ansichten und zentrale Aktionen, YouTube-Lernansicht in der isolierten Web-Kachel mit Zeitstempel-Notizen und Tutor-Kontext, Reinspringen mit Schnellsuche, Neugier-Sprung und Spur-Verlauf im Wissensgraph, Second-Brain-Filtern (Hubs, Isoliert, Können) samt 2-Hop-Verbindungen im Wissensgraph sowie dem Web-Clipper Kern-Ingest (`lern_core::web_clip`) samt Chrome-Erweiterung (Manifest V3) (Linux und Windows). Enthält alle 5 PRs seit `v0.8.97` (`#1416`–`#1420`).
