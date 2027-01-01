@@ -7,7 +7,7 @@ import type { GehirnAnsicht } from "../../../../typen/GehirnAnsicht";
 import { tutorBrainErfahrungZurueck, type TutorBrainUebersicht } from "../../api";
 import { abschlussBus } from "../abschlussBus";
 import { ansicht, FACH1, knoten, stand } from "../testdaten";
-import { GehirnVisualTab, leseKortexFarben } from "./GehirnVisualTab";
+import { bereiteVerweisSpruenge, GehirnVisualTab, leseKortexFarben } from "./GehirnVisualTab";
 
 vi.mock("../../api", async (original) => ({
   ...(await original<typeof import("../../api")>()),
@@ -490,4 +490,58 @@ describe("GehirnVisualTab Design-Tokens & Satzschreibung (Karte 3217)", () => {
     expect(host.querySelector('[data-testid="gehirn-3d-canvas"]')?.getAttribute("data-theme")).toBe("dunkel");
   });
 });
+
+describe("GehirnVisualTab SPRÜNGE-Deduplizierung & EN-Seitenkürzel (Karte 3207)", () => {
+  it("dedupliziert identische Sprungziele und unterscheidet verschiedene Ziele mit gleichem Titel", () => {
+    const spruenge = bereiteVerweisSpruenge(
+      [
+        { art: "lektion", lektion: "L1", lektion_titel: "Bewegungsgleichung", thema: "T1" },
+        { art: "lektion", lektion: "L1", lektion_titel: "Bewegungsgleichung", thema: "T1" },
+        { art: "schritt", lektion: "L1", lektion_titel: "Mechanik I", thema: "T1", schritt: "2", schritt_titel: "Bewegungsgleichung" },
+        { art: "schritt", lektion: "L1", lektion_titel: "Mechanik I", thema: "T1", schritt: "2", schritt_titel: "Bewegungsgleichung" },
+        { art: "schritt", lektion: "L2", lektion_titel: "Bewegungsgleichung", thema: "T2", schritt: "4", schritt_titel: "Bewegungsgleichung" },
+        { art: "herkunft", text: "Ignoriert" },
+        { art: "seite", quelle: "Q-OFFLINE", titel: "Skript", seite: 3, datei: false },
+      ],
+      "de",
+    );
+
+    expect(spruenge.map((s) => s.label)).toEqual([
+      "Bewegungsgleichung (Lektion)",
+      "Bewegungsgleichung (Mechanik I · Schritt 2)",
+      "Bewegungsgleichung (Schritt 4)",
+    ]);
+  });
+
+  it("unterscheidet zwei verschiedene Lektionen mit identischem Titel und nutzt S./p. je Sprache", () => {
+    const de = bereiteVerweisSpruenge(
+      [
+        { art: "lektion", lektion: "L1", lektion_titel: "Bewegungsgleichung", thema: null },
+        { art: "lektion", lektion: "L2", lektion_titel: "Bewegungsgleichung", thema: null },
+        { art: "seite", quelle: "Q1", titel: "Skript", seite: 12, datei: true },
+      ],
+      "de",
+    );
+    expect(de.map((s) => s.label)).toEqual([
+      "Bewegungsgleichung (Lektion) [L1]",
+      "Bewegungsgleichung (Lektion) [L2]",
+      "Skript, S. 12",
+    ]);
+
+    const en = bereiteVerweisSpruenge(
+      [
+        { art: "lektion", lektion: "L1", lektion_titel: "Equation of Motion", thema: null },
+        { art: "schritt", lektion: "L1", lektion_titel: "Equation of Motion", thema: null, schritt: "3", schritt_titel: "Equation of Motion" },
+        { art: "seite", quelle: "Q1", titel: "Lecture Notes", seite: 12, datei: true },
+      ],
+      "en",
+    );
+    expect(en.map((s) => s.label)).toEqual([
+      "Equation of Motion (Lesson)",
+      "Equation of Motion (Step 3)",
+      "Lecture Notes, p. 12",
+    ]);
+  });
+});
+
 

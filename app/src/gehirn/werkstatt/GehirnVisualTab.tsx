@@ -1331,6 +1331,79 @@ function Icon({ name }: { name: "replay" | "reset" | "minus" | "plus" | "fs" | "
   }
 }
 
+export interface VerweisSprung {
+  key: string;
+  label: string;
+  verweis: GehirnVerweis;
+}
+
+/** Deduplicates identical jump targets and disambiguates distinct targets that share a title. */
+export function bereiteVerweisSpruenge(
+  verweise: readonly GehirnVerweis[] | undefined,
+  sprache: AppSprache,
+): VerweisSprung[] {
+  if (!verweise || verweise.length === 0) return [];
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const gesehen = new Set<string>();
+  const roh: Array<{ key: string; baseLabel: string; verweis: Exclude<GehirnVerweis, { art: "herkunft" }> }> = [];
+
+  for (const v of verweise) {
+    if (v.art === "herkunft" || (v.art === "seite" && !v.datei)) continue;
+    const key =
+      v.art === "schritt"
+        ? `schritt:${v.lektion}:${v.schritt}`
+        : v.art === "lektion"
+          ? `lektion:${v.lektion}`
+          : `seite:${v.quelle}:${v.seite}`;
+    if (gesehen.has(key)) continue;
+    gesehen.add(key);
+
+    const baseLabel =
+      v.art === "schritt"
+        ? v.schritt_titel || v.schritt
+        : v.art === "lektion"
+          ? v.lektion_titel
+          : `${v.titel ?? t("Quelle", "Source")}, ${t("S.", "p.")} ${v.seite}`;
+    roh.push({ key, baseLabel, verweis: v });
+  }
+
+  const labelAnzahl = new Map<string, number>();
+  for (const eintrag of roh) {
+    labelAnzahl.set(eintrag.baseLabel, (labelAnzahl.get(eintrag.baseLabel) ?? 0) + 1);
+  }
+
+  const mitZusatz = roh.map((eintrag) => {
+    if ((labelAnzahl.get(eintrag.baseLabel) ?? 0) <= 1) {
+      return { ...eintrag, label: eintrag.baseLabel };
+    }
+    const v = eintrag.verweis;
+    let zusatz: string;
+    if (v.art === "schritt") {
+      const schrittHinweis = `${t("Schritt", "Step")} ${v.schritt}`;
+      zusatz =
+        v.lektion_titel && v.lektion_titel !== eintrag.baseLabel
+          ? `${v.lektion_titel} · ${schrittHinweis}`
+          : schrittHinweis;
+    } else if (v.art === "lektion") {
+      zusatz = t("Lektion", "Lesson");
+    } else {
+      zusatz = v.quelle;
+    }
+    return { ...eintrag, label: `${eintrag.baseLabel} (${zusatz})` };
+  });
+
+  const endAnzahl = new Map<string, number>();
+  for (const eintrag of mitZusatz) {
+    endAnzahl.set(eintrag.label, (endAnzahl.get(eintrag.label) ?? 0) + 1);
+  }
+
+  return mitZusatz.map(({ key, label, verweis }) => {
+    if ((endAnzahl.get(label) ?? 0) <= 1) return { key, label, verweis };
+    const idHinweis = verweis.art === "seite" ? verweis.quelle : verweis.lektion;
+    return { key, label: `${label} [${idHinweis}]`, verweis };
+  });
+}
+
 export interface GehirnVisualTabProps {
   /** Real vault graph data; when omitted, fetched via `gehirnAnsicht()`. */
   gehirnDaten?: GehirnAnsicht | null;
@@ -2076,6 +2149,10 @@ export function GehirnVisualTab({
   }, [activeRegion, alleNodes, animAus, isFullscreen, istLeer, selectedId, timeframe]);
 
   const selectedNode = alleNodeById[selectedId] ?? alleNodes[0] ?? null;
+  const verweisSpruenge = useMemo(
+    () => bereiteVerweisSpruenge(selectedNode?.verweise, sprache),
+    [selectedNode?.verweise, sprache],
+  );
 
   const linkedNodes = useMemo(() => {
     if (!selectedNode) return [];
@@ -2251,7 +2328,7 @@ export function GehirnVisualTab({
 
             {(selectedNode.fachId && onOeffneFach) ||
             (selectedNode.notizen && selectedNode.notizen.length > 0 && onOeffneNotiz) ||
-            (selectedNode.verweise && selectedNode.verweise.length > 0 && onSpringe) ||
+            (verweisSpruenge.length > 0 && onSpringe) ||
             (selectedNode.chronikZiel && selectedNode.chronikZiel.art !== "keins" && onChronikZiel) ||
             (selectedNode.vaultKnotenId && onAlleDetails) ? (
               <div className="cw-c3d-links-wrap">
@@ -2275,16 +2352,13 @@ export function GehirnVisualTab({
                       </button>
                     ) : null,
                   )}
-                  {selectedNode.verweise?.map((v, i) => {
-                    if (v.art === "herkunft" || (v.art === "seite" && !v.datei) || !onSpringe) return null;
-                    const label = v.art === "schritt" ? v.schritt_titel || v.schritt : v.art === "lektion" ? v.lektion_titel : `${v.titel ?? t("Quelle", "Source")}, S. ${v.seite}`;
-                    return (
-                      <button key={i} type="button" className="cw-c3d-link-btn" onClick={() => onSpringe(v)}>
-                        <span>{label}</span>
+                  {onSpringe &&
+                    verweisSpruenge.map((sp) => (
+                      <button key={sp.key} type="button" className="cw-c3d-link-btn" onClick={() => onSpringe(sp.verweis)}>
+                        <span>{sp.label}</span>
                         <span className="cw-c3d-mono cw-muted">→</span>
                       </button>
-                    );
-                  })}
+                    ))}
                   {selectedNode.chronikZiel && selectedNode.chronikZiel.art !== "keins" && onChronikZiel && (
                     <button type="button" className="cw-c3d-link-btn" onClick={() => onChronikZiel(selectedNode.chronikZiel!)}>
                       <span>{t("Zum Eintrag springen", "Open entry")}</span>

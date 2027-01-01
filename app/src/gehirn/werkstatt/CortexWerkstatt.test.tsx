@@ -656,7 +656,7 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
       await act(async () => {
         root.render(<CortexWerkstatt bereich="einstellungen" />);
       });
-      expect(host.textContent).toContain("21 Vorlagen");
+      expect(host.querySelector('[data-testid="cw-tab-vorlagen"] .cw-tab-badge')?.textContent).toBe("21");
 
       // Zuerst Admin-A/B auf Regie (G1) stellen
       await klickText(/Admin-A\/B-Training/);
@@ -851,15 +851,31 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     await act(async () => {
       root.render(<CortexWerkstatt bereich="einstellungen" />);
     });
-    const beschreibung = host.querySelector(".cw-kopfzeile p")?.textContent ?? "";
-    expect(beschreibung).not.toContain("Aufklappbarer Schritt-für-Schritt-Flowchart");
-    expect(beschreibung).not.toContain("Gehirn → Flowchart");
-    expect(beschreibung).toContain("90°-Flowchart");
+    // Karte 3209: Einstellungen.tsx renders the page title & subtitle; embedded Tutor-Werkstatt omits duplicate h1/subtitle and dev tags
+    expect(host.querySelector("h1")).toBeNull();
+    expect(host.textContent).not.toContain("Basis: CX1–CX3");
+    expect(host.textContent).not.toContain("Tiefe & Admin");
 
     await klickText(/Curator-Test/);
     await klickText(/^In Cortex übernehmen$/);
     expect(host.querySelector(".cw-erledigt-zeile")?.textContent).toContain("(übernommen)");
     expect(host.querySelector(".cw-erledigt-zeile")?.textContent).not.toContain("(uebernommen)");
+
+    try {
+      await act(async () => {
+        setzeAppSprache("en");
+      });
+      await act(async () => {
+        root.render(<CortexWerkstatt bereich="einstellungen" />);
+      });
+      await klickText(/^Reset sample data$/);
+      expect(host.querySelector('[role="status"]')?.textContent).toContain("Reset sample data to initial state.");
+    } finally {
+      await act(async () => {
+        setzeAppSprache("de");
+      });
+      localStorage.clear();
+    }
   });
 
   it("stapelt 3D-Gehirn-Grids bei <= 960 px sauber einspaltig ohne waagrechten Überlauf (800 px Split-Screen, AT1668)", () => {
