@@ -1628,6 +1628,34 @@ impl<'a> ApiRunde<'a> {
     }
 }
 
+/// KW6 / Karte 3526: background builds and internal preparation turns (`!ist_getippt`) neither
+/// pull in old live-chat history nor belong to the live chat; free background questions
+/// (`tutor_frei_vorbereiten`, `ist_getippt == true`) still read their snapshotted history (#2005).
+fn verlauf_fuer_runde(
+    tutor: &TutorState,
+    kontext: &FreiKontext,
+    zweck: Zweck,
+    ist_getippt: bool,
+) -> Vec<Austausch> {
+    let ohne_verlauf = zweck == Zweck::Bauen || (zweck == Zweck::Vorbereiten && !ist_getippt);
+    if ohne_verlauf {
+        return Vec::new();
+    }
+    let limit = if kontext.mini_kontext() {
+        MINI_MAX_VERLAUF
+    } else {
+        FREI_MAX_VERLAUF
+    };
+    fuer_modell_mit_limit(
+        tutor
+            .frei
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .verlauf(),
+        limit,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn runde_frei(
     app: &tauri::AppHandle,
@@ -1681,25 +1709,7 @@ async fn runde_frei(
         ..TutorStueck::default()
     });
     // The chat of the log, whichever connection wrote it: a chat goes on after a change of it.
-    // KW6: a build is no part of the chat: it sees none of it and leaves nothing in it.
-    let bauen = zweck == Zweck::Bauen;
-    let verlauf_limit = if kontext.mini_kontext() {
-        MINI_MAX_VERLAUF
-    } else {
-        FREI_MAX_VERLAUF
-    };
-    let verlauf = if bauen {
-        Vec::new()
-    } else {
-        fuer_modell_mit_limit(
-            tutor
-                .frei
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .verlauf(),
-            verlauf_limit,
-        )
-    };
+    let verlauf = verlauf_fuer_runde(tutor, &kontext, zweck, ist_getippt);
     #[cfg(feature = "abo-motor")]
     if v.art == ART_ABO {
         if let Some(l) = live_state.as_deref() {
@@ -2007,7 +2017,7 @@ where
     F: FnOnce(&str) -> Result<D, lern_ki_http::HttpFehler> + Send,
 {
     let beginn = phasen.beginn;
-    let bauen = zweck == Zweck::Bauen;
+    let ohne_chat = matches!(zweck, Zweck::Bauen | Zweck::Vorbereiten);
     // PA6: what the chat fetched before stays for the rest of it.
     let geholt = tutor
         .frei
@@ -2044,8 +2054,8 @@ where
         aktivitaet: &tutor.aktivitaet,
     };
     let start_stand = tutor.frei_stand.load(Ordering::SeqCst);
-    // A build writes no exchange: a `stand` that is none makes `merke` skip it (KW6).
-    let stand = if bauen { KEIN_CHAT } else { start_stand };
+    // Builds and preparations write no exchange: `KEIN_CHAT` makes `merke` skip them (KW6, Karte 3526).
+    let stand = if ohne_chat { KEIN_CHAT } else { start_stand };
     let mut erstes_wort = None;
     let mut erster_chunk_geloggt = false;
     let mut senden = |t: &str| {
@@ -2188,7 +2198,7 @@ where
     if let Some(d) = denker {
         a.warnungen.extend(d.warnungen);
     }
-    if !bauen && stand != KEIN_CHAT && tutor.frei_stand.load(Ordering::SeqCst) == stand {
+    if !ohne_chat && stand != KEIN_CHAT && tutor.frei_stand.load(Ordering::SeqCst) == stand {
         tutor
             .frei
             .lock()
