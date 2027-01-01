@@ -1032,4 +1032,108 @@ describe("LatexArbeitsflaeche", () => {
     expect(onPdfNeu).not.toHaveBeenCalled();
     expect(vi.mocked(api.laden).mock.calls.filter(([p]) => p === pfadA)).toHaveLength(0);
   });
+
+  it("switches sidebar between Gliederung and Daten, shows 3-color seals, recomputes all, and inserts plot via PlotDialog (FT3567)", async () => {
+    const projektMitDaten: LatexProjekt = {
+      ...PROJEKT,
+      dateien: [
+        "main.tex",
+        "daten/pendel.csv",
+        "plots/pendel.plot.json",
+        "plots/spektrum.plot.json",
+        "generiert/werte.tex",
+      ],
+    };
+    const provOk = {
+      runner_version: "1.0.0",
+      rohdatei_sha256: "a",
+      spec_sha256: "b",
+      werte_sha256: "c",
+      n_punkte: 10,
+      n_ausgeschlossen: 0,
+      x_min: 0,
+      x_max: 1,
+      y_min: 0,
+      y_max: 4,
+      chi2_red: 1.02,
+      freiheitsgrade: 8,
+      pruefsiegel: "ok" as const,
+      fehler: [],
+      unsicherheiten: [{ makro: "FockGNull", wert: 9.81, u_a: 0.02, u_b: 0.01, u_c: 0.02, einheit: "m/s^2" }],
+    };
+    const api = latex({
+      laden: vi.fn(async (p: string) =>
+        p.endsWith("generiert/werte.tex")
+          ? { ...projektMitDaten, aktive_datei: "generiert/werte.tex", inhalt: "\\newcommand{\\FockGNull}{\\SI{9.81}{m/s^2}}" }
+          : projektMitDaten,
+      ),
+      plotProvenanceLesen: vi.fn(async (_root: string, name: string) => {
+        if (name === "pendel") return provOk;
+        throw new Error("not found");
+      }),
+      plotAusfuehren: vi.fn(async (_root: string, spec: string) => ({
+        ok: true,
+        pdf_pfad: `/uni/Labor/Pendel/${spec.replace(".plot.json", ".pdf")}`,
+        werte_tex_pfad: "/uni/Labor/Pendel/generiert/werte.tex",
+        provenance_pfad: `/uni/Labor/Pendel/${spec.replace(".plot.json", ".provenance.json")}`,
+        provenance: provOk,
+        stdout: "",
+        stderr: "",
+        dauer_ms: 150,
+      })),
+      datenVorschau: vi.fn(async () => ({
+        trenner: ";",
+        dezimalzeichen: ",",
+        encoding: "UTF-8",
+        uebersprungene_zeilen: 1,
+        spalten: ["l", "T2"],
+        einheiten: ["m", "s^2"],
+        blaetter: [],
+        gewaehltes_blatt: null,
+        zeilen: [["0,5", "2,0"]],
+        problem_zellen: [],
+        statistik: [],
+        gesamt_zeilen: 10,
+      })),
+    });
+
+    await zeige(api);
+    await warte(0);
+
+    // Header shows overall badge (veraltet because spektrum has no provenance yet) + Alle neu rechnen
+    const gesamt = el.querySelector("[data-testid=\"latex-plot-gesamt\"]")!;
+    expect(gesamt).not.toBeNull();
+    expect(gesamt.getAttribute("data-siegel")).toBe("veraltet");
+    expect(gesamt.textContent).toContain("⟳ Veraltet");
+
+    // Switch sidebar tab to Daten
+    const datenTab = [...el.querySelectorAll<HTMLButtonElement>("aside.latex-gliederung [role=\"tab\"]")].find(
+      (b) => b.textContent === "Daten",
+    )!;
+    await act(async () => datenTab.click());
+    expect(el.querySelector("[data-testid=\"latex-daten-fach\"]")).not.toBeNull();
+    expect(el.querySelector("[data-testid=\"plot-eintrag-pendel\"]")?.textContent).toContain("✓ Rechenkern · aktuell");
+    expect(el.querySelector("[data-testid=\"plot-eintrag-spektrum\"]")?.textContent).toContain("⟳ Veraltet");
+
+    // 1-click "Alle neu rechnen" updates overall badge to ok
+    await act(async () => knopf("Alle neu rechnen")!.click());
+    await warte(0);
+    expect(api.plotAusfuehren).toHaveBeenCalledTimes(2);
+    expect(el.querySelector("[data-testid=\"latex-plot-gesamt\"]")?.getAttribute("data-siegel")).toBe("ok");
+
+    // Open PlotDialog from raw file row and insert figure block into editor
+    const plotBtn = [...el.querySelectorAll<HTMLButtonElement>(".latex-daten-zeile button")][0]!;
+    await act(async () => plotBtn.click());
+    await warte(0);
+    const rechnenBtn = [...document.body.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Rechnen & Plot bauen"),
+    )!;
+    await act(async () => rechnenBtn.click());
+    await warte(0);
+    const einfuegenBtn = [...document.body.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Plot + \\Wert einfügen"),
+    )!;
+    await act(async () => einfuegenBtn.click());
+    expect(view().state.doc.toString()).toContain("\\includegraphics[width=0.85\\linewidth]{plots/pendel.pdf}");
+  });
 });

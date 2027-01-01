@@ -8,8 +8,22 @@ import { leseAppSprache, pl, uebersetze, useAppSprache, type AppSprache } from "
 import { legeVor, oeffneTutorLeiste } from "../../tutor/anfrage";
 import { CoachZeile } from "../CoachZeile";
 import { useSchreibRand, type SchreibText } from "../useSchreibRand";
-import { latexApi, latexEinstellung, type KompilierErgebnis, type LatexApi, type LatexProjekt, type LogMeldung } from "./api";
-import { LatexQuelle } from "./LatexArbeitsplatz";
+import { latexApi, latexEinstellung, type KompilierErgebnis, type LatexApi, type LatexProjekt, type LogMeldung, type PlotAusfuehrungErgebnis } from "./api";
+import { fuegeInEditorEin, LatexQuelle } from "./LatexArbeitsplatz";
+import { PlotDialog } from "./PlotDialog";
+import {
+  bewertePlotSiegel,
+  gesamtPlotStatus,
+  hatWerteTex,
+  leseWerteMakros,
+  plotNameAusSpec,
+  plotSpecsAus,
+  pruefsiegelKurztext,
+  rohdateienAus,
+  siegelLabel,
+  type PlotEintragStatus,
+  type WerteMakro,
+} from "./plotDaten";
 import { LatexKonsole } from "./LatexKonsole";
 import {
   DEFAULT_LAYOUT,
@@ -157,6 +171,12 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
   const [dirty, setDirty] = useState(false);
   const [hinweis, setHinweis] = useState<string | null>(null);
   const [speicherFehler, setSpeicherFehler] = useState<string | null>(null);
+  const [seitenTab, setSeitenTab] = useState<"gliederung" | "daten">("gliederung");
+  const [plotStatusMap, setPlotStatusMap] = useState<Record<string, PlotEintragStatus>>({});
+  const [plotLaeuft, setPlotLaeuft] = useState<Record<string, boolean>>({});
+  const [alleRechnen, setAlleRechnen] = useState(false);
+  const [werteMakros, setWerteMakros] = useState<WerteMakro[]>([]);
+  const [plotDialogZiel, setPlotDialogZiel] = useState<{ rohdatei: string; specPfad?: string } | null>(null);
   const wurzel = useRef<HTMLDivElement>(null);
   const teileRef = useRef<HTMLDivElement>(null);
   const linksRef = useRef<HTMLDivElement>(null);
@@ -179,6 +199,147 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
     () => (typeof document === "undefined" ? coach.erweiterungen : [tooltips({ parent: document.body }), ...coach.erweiterungen]),
     [coach.erweiterungen],
   );
+
+  const rohdateien = useMemo(() => rohdateienAus(projekt?.dateien ?? []), [projekt?.dateien]);
+  const plotSpecs = useMemo(() => plotSpecsAus(projekt?.dateien ?? []), [projekt?.dateien]);
+  const plotEintraege = useMemo<PlotEintragStatus[]>(
+    () =>
+      plotSpecs.map(
+        (specPfad) =>
+          plotStatusMap[specPfad] ?? {
+            specPfad,
+            name: plotNameAusSpec(specPfad),
+            stand: "veraltet",
+            provenance: null,
+            fehlerText: null,
+          },
+      ),
+    [plotSpecs, plotStatusMap],
+  );
+  const gesamtSiegel = useMemo(() => gesamtPlotStatus(plotEintraege), [plotEintraege]);
+
+  const ladeWerteMakros = (projektOrdner: string, dateien: readonly string[]) => {
+    if (!hatWerteTex(dateien)) {
+      setWerteMakros([]);
+      return;
+    }
+    latex
+      .laden(`${projektOrdner}/generiert/werte.tex`)
+      .then(
+        (w) => {
+          if (montiert.current) setWerteMakros(leseWerteMakros(w.inhalt));
+        },
+        () => {},
+      );
+  };
+
+  useEffect(() => {
+    if (!projekt) return;
+    let aktiv = true;
+    ladeWerteMakros(projekt.projekt_ordner, projekt.dateien);
+    if (plotSpecs.length === 0) {
+      setPlotStatusMap({});
+      return;
+    }
+    if (!latex.plotProvenanceLesen) return;
+    Promise.all(
+      plotSpecs.map(async (specPfad): Promise<PlotEintragStatus> => {
+        const name = plotNameAusSpec(specPfad);
+        try {
+          const prov = await latex.plotProvenanceLesen!(projekt.projekt_ordner, name);
+          const fehlerText = prov.fehler[0] ?? null;
+          return { specPfad, name, stand: bewertePlotSiegel(prov, false, fehlerText), provenance: prov, fehlerText };
+        } catch (err) {
+          const msg = String(err);
+          const fehlt = /nicht gefunden|not found|no such file|os error 2/i.test(msg);
+          return {
+            specPfad,
+            name,
+            stand: fehlt ? "veraltet" : "fehler",
+            provenance: null,
+            fehlerText: fehlt ? null : msg,
+          };
+        }
+      }),
+    ).then((liste) => {
+      if (!aktiv) return;
+      const neu: Record<string, PlotEintragStatus> = {};
+      for (const e of liste) neu[e.specPfad] = e;
+      setPlotStatusMap(neu);
+    });
+    return () => {
+      aktiv = false;
+    };
+  }, [projekt?.projekt_ordner, projekt?.dateien.join("|")]);
+
+  async function rechnePlot(specPfad: string) {
+    if (!projekt || !latex.plotAusfuehren) return;
+    const name = plotNameAusSpec(specPfad);
+    setPlotLaeuft((alt) => ({ ...alt, [specPfad]: true }));
+    try {
+      const erg = await latex.plotAusfuehren(projekt.projekt_ordner, specPfad);
+      if (!montiert.current) return;
+      const fehlerText = !erg.ok ? erg.provenance.fehler[0] || erg.stderr.trim() || tr("Rechenfehler", "Compute error") : null;
+      setPlotStatusMap((alt) => ({
+        ...alt,
+        [specPfad]: {
+          specPfad,
+          name,
+          stand: bewertePlotSiegel(erg.provenance, false, fehlerText),
+          provenance: erg.provenance,
+          fehlerText,
+        },
+      }));
+      ladeWerteMakros(projekt.projekt_ordner, [...projekt.dateien, "generiert/werte.tex"]);
+      onDateienNeu?.();
+    } catch (err) {
+      if (!montiert.current) return;
+      const msg = String(err);
+      setPlotStatusMap((alt) => ({
+        ...alt,
+        [specPfad]: { specPfad, name, stand: "fehler", provenance: null, fehlerText: msg },
+      }));
+    } finally {
+      if (montiert.current) setPlotLaeuft((alt) => ({ ...alt, [specPfad]: false }));
+    }
+  }
+
+  async function rechneAllePlots() {
+    if (plotSpecs.length === 0 || alleRechnen) return;
+    setAlleRechnen(true);
+    try {
+      for (const s of plotSpecs) {
+        await rechnePlot(s);
+      }
+    } finally {
+      if (montiert.current) setAlleRechnen(false);
+    }
+  }
+
+  function uebernehmePlotErgebnis(specPfad: string, erg: PlotAusfuehrungErgebnis) {
+    if (!projekt) return;
+    const name = plotNameAusSpec(specPfad);
+    const fehlerText = !erg.ok ? erg.provenance.fehler[0] || erg.stderr.trim() || tr("Rechenfehler", "Compute error") : null;
+    setPlotStatusMap((alt) => ({
+      ...alt,
+      [specPfad]: {
+        specPfad,
+        name,
+        stand: bewertePlotSiegel(erg.provenance, false, fehlerText),
+        provenance: erg.provenance,
+        fehlerText,
+      },
+    }));
+    ladeWerteMakros(projekt.projekt_ordner, [...projekt.dateien, "generiert/werte.tex"]);
+    onDateienNeu?.();
+  }
+
+  function fuegePlotBlockEin(block: string) {
+    const v = view();
+    if (!v) return;
+    if (ansicht === "pdf") waehleAnsicht(schmal ? "editor" : "split");
+    fuegeInEditorEin(v, block);
+  }
 
   useEffect(() => {
     montiert.current = true;
@@ -519,6 +680,25 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
           <span className="status latex-stand" data-testid="latex-stand" data-stand={stand} data-dirty={dirty || undefined}>
             {badgeText(stand, ergebnis, dirty, sprache)}
           </span>
+          {(rohdateien.length > 0 || plotSpecs.length > 0) && (
+            <span className="latex-plot-kopf-status" data-testid="latex-plot-gesamt" data-siegel={gesamtSiegel ?? "veraltet"}>
+              <span className="status latex-plot-siegel" data-siegel={gesamtSiegel ?? "veraltet"}>
+                {gesamtSiegel
+                  ? siegelLabel(gesamtSiegel, sprache)
+                  : `${rohdateien.length} ${pl(sprache, rohdateien.length, "Messdatei", "Messdateien", "data file", "data files")}`}
+              </span>
+              {plotSpecs.length > 0 && (
+                <button
+                  type="button"
+                  className="latex-plot-alle-btn"
+                  disabled={alleRechnen}
+                  onClick={() => void rechneAllePlots()}
+                >
+                  {alleRechnen ? tr("Rechnet …", "Computing …") : tr("Alle neu rechnen", "Recompute all")}
+                </button>
+              )}
+            </span>
+          )}
         </div>
         <div className="latex-kopf-gruppe" role="group" aria-label={tr("Kompilieren", "Compile")}>
           <button
@@ -876,19 +1056,119 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
                 {...dragProps("gliederung")}
               >
                 {panelKopf("gliederung", tr("Gliederung", "Outline"))}
+                <div className="latex-seiten-tabs">
+                  <span className="auswahl latex-seiten-auswahl" role="tablist" aria-label={tr("Seitenfach", "Sidebar")}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={seitenTab === "gliederung"}
+                      onClick={() => setSeitenTab("gliederung")}
+                    >
+                      {tr("Gliederung", "Outline")}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={seitenTab === "daten"}
+                      onClick={() => setSeitenTab("daten")}
+                    >
+                      {tr("Daten", "Data")}
+                    </button>
+                  </span>
+                </div>
                 <div className="latex-gliederung-inhalt">
-                  {projekt.gliederung.length === 0 ? (
-                    <p className="gedaempft klein">{tr("Keine Abschnitte.", "No sections.")}</p>
+                  {seitenTab === "gliederung" ? (
+                    projekt.gliederung.length === 0 ? (
+                      <p className="gedaempft klein">{tr("Keine Abschnitte.", "No sections.")}</p>
+                    ) : (
+                      <ul>
+                        {projekt.gliederung.map((g) => (
+                          <li key={`${g.zeile}-${g.titel}`} className={g.ebene > 1 ? "sub" : undefined}>
+                            <button type="button" className="latex-baum-datei" onClick={() => springeZu(null, g.zeile)}>
+                              {g.titel} <span className="gedaempft">{tr("Z.", "L.")}{g.zeile}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )
                   ) : (
-                    <ul>
-                      {projekt.gliederung.map((g) => (
-                        <li key={`${g.zeile}-${g.titel}`} className={g.ebene > 1 ? "sub" : undefined}>
-                          <button type="button" className="latex-baum-datei" onClick={() => springeZu(null, g.zeile)}>
-                            {g.titel} <span className="gedaempft">{tr("Z.", "L.")}{g.zeile}</span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
+                    <div className="latex-daten-fach" data-testid="latex-daten-fach">
+                      <section className="latex-daten-gruppe">
+                        <strong className="klein gedaempft">{tr("Rohdateien", "Raw data")}</strong>
+                        {rohdateien.length === 0 ? (
+                          <p className="gedaempft klein">{tr("Keine Messdateien in daten/.", "No data files in daten/.")}</p>
+                        ) : (
+                          <ul>
+                            {rohdateien.map((datei) => (
+                              <li key={datei} className="latex-daten-zeile">
+                                <span className="latex-daten-name" aria-label={datei}>
+                                  {datei.replace(/^daten\//i, "")}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="latex-daten-btn"
+                                  onClick={() => setPlotDialogZiel({ rohdatei: datei })}
+                                >
+                                  {tr("Plot", "Plot")}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </section>
+                      <section className="latex-daten-gruppe">
+                        <strong className="klein gedaempft">{tr("Plots & Prüfsiegel", "Plots & seals")}</strong>
+                        {plotEintraege.length === 0 ? (
+                          <p className="gedaempft klein">{tr("Noch keine Plots in plots/.", "No plots in plots/ yet.")}</p>
+                        ) : (
+                          <ul>
+                            {plotEintraege.map((e) => (
+                              <li key={e.specPfad} className="latex-plot-karte" data-testid={`plot-eintrag-${e.name}`}>
+                                <div className="latex-plot-karte-kopf">
+                                  <span className="latex-daten-name" aria-label={e.specPfad}>
+                                    {e.name}
+                                  </span>
+                                  <span className="status latex-plot-siegel" data-siegel={e.stand}>
+                                    {siegelLabel(e.stand, sprache)}
+                                  </span>
+                                </div>
+                                {e.provenance && e.stand === "ok" && (
+                                  <p className="klein gedaempft latex-plot-detail">
+                                    {pruefsiegelKurztext(e.provenance, sprache)}
+                                  </p>
+                                )}
+                                {e.stand === "fehler" && e.fehlerText && (
+                                  <p className="klein fehler latex-plot-detail">{e.fehlerText}</p>
+                                )}
+                                <div className="latex-plot-karte-aktionen">
+                                  <button
+                                    type="button"
+                                    className="latex-daten-btn"
+                                    disabled={Boolean(plotLaeuft[e.specPfad])}
+                                    onClick={() => void rechnePlot(e.specPfad)}
+                                  >
+                                    {plotLaeuft[e.specPfad]
+                                      ? tr("Rechnet …", "Computing …")
+                                      : tr("Neu rechnen", "Recompute")}
+                                  </button>
+                                  {rohdateien.length > 0 && (
+                                    <button
+                                      type="button"
+                                      className="latex-daten-btn"
+                                      onClick={() =>
+                                        setPlotDialogZiel({ rohdatei: rohdateien[0], specPfad: e.specPfad })
+                                      }
+                                    >
+                                      {tr("Öffnen", "Open")}
+                                    </button>
+                                  )}
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </section>
+                    </div>
                   )}
                 </div>
               </aside>
@@ -901,7 +1181,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
               {...dragProps("editor")}
             >
               {panelKopf("editor", panelNamen.editor, editorSolo)}
-              <LatexQuelle key={pfad} quelle={projekt.inhalt} aendern={aendern} erweiterungen={editorErweiterungen} />
+              <LatexQuelle key={pfad} quelle={projekt.inhalt} aendern={aendern} erweiterungen={editorErweiterungen} makros={werteMakros} />
               {konsole && (
                 <div
                   className="latex-trenner-waagrecht"
@@ -993,6 +1273,18 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
         {/* No „Überdenken“: it would send the raw source (preamble, environments) to the AI and could move LaTeX lines. */}
         <CoachZeile {...coach.zeile} {...randZeile} />
       </div>
+      {plotDialogZiel && (
+        <PlotDialog
+          projektOrdner={projekt.projekt_ordner}
+          rohdatei={plotDialogZiel.rohdatei}
+          specPfad={plotDialogZiel.specPfad}
+          initialProvenance={plotDialogZiel.specPfad ? (plotStatusMap[plotDialogZiel.specPfad]?.provenance ?? null) : null}
+          latex={latex}
+          onErgebnis={(specPfad, erg) => uebernehmePlotErgebnis(specPfad, erg)}
+          onEinfuegen={fuegePlotBlockEin}
+          onSchliessen={() => setPlotDialogZiel(null)}
+        />
+      )}
     </div>
   );
 }

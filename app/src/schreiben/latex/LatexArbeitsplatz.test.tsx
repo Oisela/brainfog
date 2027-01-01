@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   LatexArbeitsplatz,
   LatexKarte,
+  fuegeInEditorEin,
   LatexQuelle,
+  latexVorschlaege,
   type LatexMarke,
   type LatexProjektDatei,
 } from "./LatexArbeitsplatz";
@@ -490,5 +492,40 @@ describe("LatexQuelle", () => {
       root.render(<LatexQuelle quelle="Gespeichert" aendern={aendern} />);
     });
     expect(view().state.doc.toString()).toBe("Benutzertext");
+  });
+
+  it("includes dynamic werte.tex macros in \\-autocompletion and inserts text at cursor (FT3567)", () => {
+    const aendern = vi.fn();
+    act(() => {
+      root.render(
+        <LatexQuelle
+          quelle="Ergebnis: \\Fock"
+          aendern={aendern}
+          makros={[{ name: "FockGNull", befehl: "\\FockGNull", rohWert: "\\SI{9.81}{m/s^2}", detail: "9.81 m/s^2" }]}
+        />,
+      );
+    });
+    const v = view();
+    const res = latexVorschlaege(
+      {
+        state: v.state,
+        pos: v.state.doc.length,
+        explicit: true,
+        matchBefore: (re: RegExp) => {
+          const line = v.state.doc.sliceString(0, v.state.doc.length);
+          const m = new RegExp(re.source + "$").exec(line);
+          return m ? { from: m.index, to: v.state.doc.length, text: m[0] } : null;
+        },
+      } as never,
+      [{ name: "FockGNull", befehl: "\\FockGNull", rohWert: "\\SI{9.81}{m/s^2}", detail: "9.81 m/s^2" }],
+    );
+    expect(res).not.toBeNull();
+    expect(res!.options[0]).toMatchObject({ label: "\\FockGNull", detail: "9.81 m/s^2" });
+
+    act(() => {
+      v.dispatch({ selection: { anchor: 0 } });
+      fuegeInEditorEin(v, "\\begin{figure}\\end{figure}\n");
+    });
+    expect(v.state.doc.toString().startsWith("\\begin{figure}\\end{figure}\n")).toBe(true);
   });
 });
