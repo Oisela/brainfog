@@ -47,6 +47,7 @@ mod didaktik_feedback;
 mod kamera;
 mod kette;
 mod latex;
+mod latex_plots;
 mod lektionen_archiv;
 mod leseplan;
 mod mini_browser;
@@ -3399,6 +3400,9 @@ pub fn run() {
             latex::latex_pdf_lesen,
             latex::latex_synctex_vorwaerts,
             latex::latex_synctex_rueckwaerts,
+            latex_plots::latex_plot_status,
+            latex_plots::latex_plot_ausfuehren,
+            latex_plots::latex_plot_provenance_lesen,
             kamera::kamera_freigabe_setzen,
             kamera::kamera_kalibrierung_laden,
             kamera::kamera_kalibrierung_speichern,

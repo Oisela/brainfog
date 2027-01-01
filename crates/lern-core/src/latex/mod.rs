@@ -4,6 +4,7 @@
 
 pub mod compiler;
 pub mod gliederung;
+pub mod plots;
 pub mod projekt;
 pub mod synctex;
 pub mod vorlagen;
@@ -15,6 +16,14 @@ pub use compiler::{
     STANDARD_TIMEOUT,
 };
 pub use gliederung::{gliederung, log_parsen, Abschnitt, LogMeldung, LogSchwere};
+pub use plots::{
+    formatiere_din1333_kern, formatiere_din1333_siunitx, generiere_werte_tex, plot_ausfuehren,
+    provenance_lesen, python_runtime_pfad, python_runtime_status, schreibe_werte_tex, sha256_hex,
+    validiere_plot_spec, AusgeschlossenerPunkt, FitModell, GenerierterWert,
+    PlotAusfuehrungErgebnis, PlotProvenance, PlotSerie, PlotSpalten, PlotSpec, PlotTemplate,
+    PruefSiegel, PythonRuntimeStatus, PLOT_RUNNER_VERSION, PLOT_STANDARD_TIMEOUT,
+    UV_PYTHON_LOCKFILE,
+};
 pub use projekt::{
     pdf_exportieren, pfad_sicher_im_vault, projekt_anlegen, projekt_aufloesen, projekt_laden,
     vorschau_pdf, LatexProjekt, PdfExportErgebnis,
