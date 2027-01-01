@@ -151,5 +151,124 @@ class TestAntiSchummelUndSpec(unittest.TestCase):
             )
 
 
+
+
+class TestNachbesserungSicherheitUndHook(unittest.TestCase):
+    def test_din1333_lehnt_ueberlauf_und_subnormal_ab(self) -> None:
+        for w, u in [
+            (1e20, 1.0),
+            (1.0, 1e-20),
+            (1.0, 1e-320),
+            (float("inf"), 0.1),
+            (1.0, float("inf")),
+        ]:
+            with self.assertRaises(plot_engine.PlotFehler, msg=f"({w}, {u})"):
+                plot_engine.formatiere_din1333_siunitx(w, u)
+
+    def test_latex_injection_in_name_einheit_und_sha256_abgelehnt(self) -> None:
+        with self.assertRaises(plot_engine.PlotFehler):
+            plot_engine.generiere_werte_tex(
+                "pendel\n\\newcommand{\\Fake}{1}",
+                [{"makro": "PendelG", "wert": 9.81, "unsicherheit": 0.02, "einheit": "m/s^2"}],
+                "abc123",
+            )
+        with self.assertRaises(plot_engine.PlotFehler):
+            plot_engine.generiere_werte_tex(
+                "pendel",
+                [{"makro": "PendelG", "wert": 9.81, "unsicherheit": 0.02, "einheit": "m}\\input{evil}"}],
+                "abc123",
+            )
+        with self.assertRaises(plot_engine.PlotFehler):
+            plot_engine.generiere_werte_tex(
+                "pendel",
+                [{"makro": "PendelG", "wert": 9.81, "unsicherheit": 0.02, "einheit": "m/s^2"}],
+                "abc123\n\\input{evil}",
+            )
+        with self.assertRaises(plot_engine.PlotFehler):
+            plot_engine.validiere_spec_dict(
+                {
+                    "name": "pendel\n\\input{evil}",
+                    "template": "xy_fit",
+                    "rohdatei": "daten/a.csv",
+                    "spalten": {"x": "t", "y": "s"},
+                }
+            )
+
+    def test_symlink_ausgabeordner_abgelehnt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as aussen:
+            root = Path(tmp)
+            (root / "generiert").symlink_to(Path(aussen))
+            with self.assertRaises(plot_engine.PlotFehler):
+                plot_engine.pruefe_ausgabe_pfad_sicher(root, root / "generiert" / "werte.tex")
+
+    def test_figure_hook_prueft_zusatzserien_und_histogramm_gauss_guard(self) -> None:
+        self.assertFalse(plot_engine.histogramm_gauss_fit_moeglich(4))
+        self.assertTrue(plot_engine.histogramm_gauss_fit_moeglich(5))
+
+        class _FakeLine:
+            def __init__(self, gid: str, x: list[float], y: list[float]) -> None:
+                self._gid = gid
+                self._x = x
+                self._y = y
+
+            def get_gid(self) -> str:
+                return self._gid
+
+            def get_xdata(self) -> list[float]:
+                return self._x
+
+            def get_ydata(self) -> list[float]:
+                return self._y
+
+        class _FakeAx:
+            def __init__(self, lines: list[_FakeLine]) -> None:
+                self._lines = lines
+
+            def get_lines(self) -> list[_FakeLine]:
+                return self._lines
+
+        ax = _FakeAx(
+            [
+                _FakeLine("brainfog-rohdaten", [1.0, 2.0], [3.0, 4.0]),
+                _FakeLine("brainfog-serie-2", [1.0, 5.0], [3.0, 6.0]),
+            ]
+        )
+        # Valid bounds covering both series pass.
+        plot_engine._figure_hook_pruefen(
+            ax,
+            [1.0, 2.0],
+            [3.0, 4.0],
+            [],
+            [],
+            [0.0, 6.0],
+            [0.0, 7.0],
+            zusatz_serien=[("brainfog-serie-2", [1.0, 5.0], [3.0, 6.0])],
+        )
+        # Bounds clipping the additional series fail.
+        with self.assertRaises(plot_engine.PlotFehler):
+            plot_engine._figure_hook_pruefen(
+                ax,
+                [1.0, 2.0],
+                [3.0, 4.0],
+                [],
+                [],
+                [0.0, 3.0],
+                [0.0, 7.0],
+                zusatz_serien=[("brainfog-serie-2", [1.0, 5.0], [3.0, 6.0])],
+            )
+        # Tampered additional series array fails.
+        with self.assertRaises(plot_engine.PlotFehler):
+            plot_engine._figure_hook_pruefen(
+                ax,
+                [1.0, 2.0],
+                [3.0, 4.0],
+                [],
+                [],
+                None,
+                None,
+                zusatz_serien=[("brainfog-serie-2", [1.0, 5.0], [3.0, 999.0])],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

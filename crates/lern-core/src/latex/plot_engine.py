@@ -41,6 +41,8 @@ ERLAUBTE_FIT_MODELLE = {
 OFFSET_EINHEITEN = {"degC", "degF", "celsius", "fahrenheit"}
 WINKEL_EINHEITEN = {"deg", "rad", "degree", "radian", "degrees", "radians"}
 MAKRO_RE = re.compile(r"^[A-Za-z]+$")
+PLOT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
+EINHEIT_RE = re.compile(r"^[A-Za-z0-9^*/._\- ()]*$")
 
 
 class PlotFehler(ValueError):
@@ -51,7 +53,33 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def schreibe_atomar(ziel: Path, data: bytes) -> None:
+def pruefe_ausgabe_pfad_sicher(projekt_root: Path, ziel: Path) -> None:
+    """Rejects symlinks on output directories/files and verifies canonical containment."""
+    root_canon = projekt_root.resolve()
+    try:
+        rel = ziel.relative_to(projekt_root)
+    except ValueError:
+        try:
+            rel = ziel.relative_to(root_canon)
+        except ValueError as exc:
+            raise PlotFehler(f"Ausgabepfad liegt außerhalb des Projekts: {ziel}") from exc
+
+    aktuell = root_canon
+    for teil in rel.parts:
+        aktuell = aktuell / teil
+        if aktuell.is_symlink():
+            raise PlotFehler(f"Symlink-Schutz: Ausgabepfad darf keinen Symlink enthalten: {aktuell}")
+        if aktuell.exists():
+            kanon = aktuell.resolve()
+            if not kanon.is_relative_to(root_canon):
+                raise PlotFehler(f"Ausgabepfad liegt außerhalb des Projekts: {aktuell}")
+
+
+def schreibe_atomar(ziel: Path, data: bytes, projekt_root: Path | None = None) -> None:
+    if projekt_root is not None:
+        pruefe_ausgabe_pfad_sicher(projekt_root, ziel)
+    if ziel.parent.is_symlink() or ziel.is_symlink():
+        raise PlotFehler(f"Symlink-Schutz: Zielpfad darf kein Symlink sein: {ziel}")
     ziel.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".tmp-plot-", dir=str(ziel.parent))
     try:
@@ -76,11 +104,16 @@ def formatiere_din1333_kern(wert: float, unsicherheit: float) -> str:
         raise PlotFehler("Unsicherheit muss strikt positiv sein.")
 
     exp_u = math.floor(math.log10(unsicherheit))
-    mant_u = unsicherheit / (10.0**exp_u)
+    scale_u = 10.0**exp_u
+    if not math.isfinite(scale_u) or scale_u == 0.0:
+        raise PlotFehler("Unsicherheit liegt außerhalb des darstellbaren Gleitkommabereichs.")
+    mant_u = unsicherheit / scale_u
     # DIN 1333: 2 significant digits when leading digit is 1 or 2, else 1.
     sig = 2 if mant_u < 3.0 - 1e-12 else 1
     step_exp = exp_u - (sig - 1)
     scale = 10.0**step_exp
+    if not math.isfinite(scale) or scale == 0.0:
+        raise PlotFehler("Unsicherheit liegt außerhalb des darstellbaren Gleitkommabereichs.")
     # Round uncertainty UP per DIN 1333, with tiny epsilon against binary FP overshoot.
     u_int = math.ceil(unsicherheit / scale - 1e-12)
     if sig == 1 and u_int >= 10:
@@ -88,14 +121,22 @@ def formatiere_din1333_kern(wert: float, unsicherheit: float) -> str:
         sig = 2
         step_exp = exp_u - 1
         scale = 10.0**step_exp
+        if not math.isfinite(scale) or scale == 0.0:
+            raise PlotFehler("Unsicherheit liegt außerhalb des darstellbaren Gleitkommabereichs.")
         u_int = math.ceil(unsicherheit / scale - 1e-12)
     elif sig == 2 and u_int >= 100:
         step_exp += 1
         scale = 10.0**step_exp
+        if not math.isfinite(scale) or scale == 0.0:
+            raise PlotFehler("Unsicherheit liegt außerhalb des darstellbaren Gleitkommabereichs.")
         u_int = math.ceil(unsicherheit / scale - 1e-12)
 
     # Half-away-from-zero rounding for deterministic agreement with Rust `f64::round`.
     scaled_v = wert / scale
+    if not math.isfinite(scaled_v) or abs(scaled_v) > 1e15:
+        raise PlotFehler(
+            "Verhältnis von Wert zu Unsicherheit überschreitet die 15-stellige Präzisionsgrenze."
+        )
     if scaled_v >= 0.0:
         v_int = int(math.floor(scaled_v + 0.5))
     else:
@@ -139,18 +180,39 @@ def formatiere_din1333_siunitx(wert: float, unsicherheit: float) -> str:
     return f"\\num{{{formatiere_din1333_kern(wert, unsicherheit)}}}"
 
 
+def pruefe_plot_name(name: str) -> str:
+    if not isinstance(name, str) or any(c in name for c in ("\n", "\r", "\0")):
+        raise PlotFehler(f"Ungültiger Plot-Name: {name!r}")
+    sauber = name.strip()
+    if ".." in sauber or not PLOT_NAME_RE.match(sauber):
+        raise PlotFehler(f"Ungültiger Plot-Name: {name!r}")
+    return sauber
+
+
+def pruefe_einheit_sicher(einheit: str, feld: str = "einheit") -> str:
+    if not isinstance(einheit, str) or any(c in einheit for c in ("\n", "\r", "\0")):
+        raise PlotFehler(f"`{feld}` enthält unzulässige Steuerzeichen: {einheit!r}")
+    sauber = einheit.strip()
+    if len(sauber) > 80 or not EINHEIT_RE.match(sauber):
+        raise PlotFehler(f"`{feld}` enthält unzulässige Zeichen für `siunitx`: {einheit!r}")
+    return sauber
+
+
 def generiere_werte_tex(spec_name: str, werte: list[dict[str, Any]], sha256_hex: str) -> str:
+    name = pruefe_plot_name(spec_name)
+    if not isinstance(sha256_hex, str) or not sha256_hex.strip() or any(ord(c) < 32 for c in sha256_hex):
+        raise PlotFehler("Ungültiger SHA-256-Fingerabdruck.")
     zeilen = [
         "% AUTOGENERATED — NICHT VON KI BEARBEITEN",
-        f"% Plot: {spec_name}",
-        f"% SHA256: {sha256_hex}",
+        f"% Plot: {name}",
+        f"% SHA256: {sha256_hex.strip()}",
     ]
     for eintrag in werte:
         makro = str(eintrag["makro"]).strip()
         if not MAKRO_RE.match(makro):
             raise PlotFehler(f"Ungültiger LaTeX-Makroname: {makro!r}")
         kern = formatiere_din1333_kern(float(eintrag["wert"]), float(eintrag["unsicherheit"]))
-        einheit = str(eintrag.get("einheit", "")).strip()
+        einheit = pruefe_einheit_sicher(str(eintrag.get("einheit", "")), "einheit")
         if einheit:
             zeilen.append(f"\\newcommand{{\\{makro}}}{{\\SI{{{kern}}}{{{einheit}}}}}")
         else:
@@ -177,10 +239,14 @@ def pruefe_rohdatei_pfad(rohdatei: str) -> str:
 def validiere_spec_dict(spec: dict[str, Any]) -> None:
     if not isinstance(spec, dict):
         raise PlotFehler("Plot-Spec muss ein JSON-Objekt sein.")
+    if spec.get("name") is not None:
+        pruefe_plot_name(spec["name"])
     template = spec.get("template")
     if template not in ERLAUBTE_TEMPLATES:
         raise PlotFehler(f"Unbekanntes Plot-Template: {template!r}")
     pruefe_rohdatei_pfad(spec.get("rohdatei", ""))
+    pruefe_einheit_sicher(str(spec.get("x_einheit", "")), "x_einheit")
+    pruefe_einheit_sicher(str(spec.get("y_einheit", "")), "y_einheit")
 
     spalten = spec.get("spalten")
     if not isinstance(spalten, dict) or not str(spalten.get("x", "")).strip():
@@ -230,6 +296,10 @@ def validiere_spec_dict(spec: dict[str, Any]) -> None:
         if not isinstance(serie, dict):
             raise PlotFehler("Eintrag in `weitere_serien` muss ein Objekt sein.")
         pruefe_rohdatei_pfad(serie.get("rohdatei", ""))
+        if serie.get("x_einheit") is not None:
+            pruefe_einheit_sicher(str(serie["x_einheit"]), "weitere_serien.x_einheit")
+        if serie.get("y_einheit") is not None:
+            pruefe_einheit_sicher(str(serie["y_einheit"]), "weitere_serien.y_einheit")
 
 
 def pruefe_einheit_ausdruck(einheit: str, ureg: Any = None) -> None:
@@ -508,6 +578,11 @@ def _fit_ausfuehren(
     return (lambda xv: f_odr(params, xv)), ergebnis, chi2_red, dof
 
 
+def histogramm_gauss_fit_moeglich(n_bins: int) -> bool:
+    """4-parameter Gaussian fit requires strictly positive degrees of freedom (n_bins > 4)."""
+    return n_bins > 4
+
+
 def _figure_hook_pruefen(
     ax: Any,
     erwartet_x: list[float],
@@ -516,6 +591,7 @@ def _figure_hook_pruefen(
     ausgeschlossen_y: list[float],
     xlim: list[float] | None,
     ylim: list[float] | None,
+    zusatz_serien: list[tuple[str, list[float], list[float]]] | None = None,
 ) -> None:
     """Verifies plotted Matplotlib Line2D arrays against raw data (anti-cheat hook)."""
     pruefe_grenzen_schneiden_nicht_ab(erwartet_x, erwartet_y, xlim, ylim)
@@ -527,6 +603,21 @@ def _figure_hook_pruefen(
     gx = [float(v) for v in linie.get_xdata()]
     gy = [float(v) for v in linie.get_ydata()]
     pruefe_gezeichnete_daten(erwartet_x, erwartet_y, gx, gy)
+
+    for gid, sx, sy in zusatz_serien or []:
+        pruefe_grenzen_schneiden_nicht_ab(sx, sy, xlim, ylim)
+        s_linien = [l for l in ax.get_lines() if l.get_gid() == gid]
+        if not s_linien:
+            raise PlotFehler(
+                f"Anti-Schummel-Prüfung: Zusatzserie `{gid}` wurde nicht in der Abbildung gefunden."
+            )
+        sl = s_linien[0]
+        pruefe_gezeichnete_daten(
+            sx,
+            sy,
+            [float(v) for v in sl.get_xdata()],
+            [float(v) for v in sl.get_ydata()],
+        )
 
     if ausgeschlossen_x:
         ex_linien = [l for l in ax.get_lines() if l.get_gid() == "brainfog-ausgeschlossen"]
@@ -735,8 +826,27 @@ def plot_ausfuehren(
             x_arr = np.array(x_in, dtype=float)
             bins = int(spec.get("bins") or max(5, int(math.sqrt(len(x_arr)))))
             counts, edges, _ = ax.hist(x_arr, bins=bins, color="#1f4e79", alpha=0.75, edgecolor="white")
-            # Hidden marker line carrying raw data for the uniform figure-hook check.
             pruefe_grenzen_schneiden_nicht_ab(x_in, None, xlim, None)
+            if x_ex:
+                ex_y_hist = [0.0] * len(x_ex)
+                ex_l, = ax.plot(
+                    x_ex,
+                    ex_y_hist,
+                    linestyle="None",
+                    marker="x",
+                    ms=6,
+                    mew=1.5,
+                    color="#c0392b",
+                    clip_on=False,
+                    label="Ausgeschlossen",
+                )
+                ex_l.set_gid("brainfog-ausgeschlossen")
+                pruefe_gezeichnete_daten(
+                    x_ex,
+                    ex_y_hist,
+                    [float(v) for v in ex_l.get_xdata()],
+                    [float(v) for v in ex_l.get_ydata()],
+                )
             mittel = float(np.mean(x_arr))
             std = float(np.std(x_arr, ddof=1)) if len(x_arr) > 1 else 1e-12
             werte_liste.append(
@@ -747,13 +857,14 @@ def plot_ausfuehren(
                     "einheit": x_einheit,
                 }
             )
-            if fit_modell == "gauss" and len(counts) >= 4:
+            if fit_modell == "gauss" and histogramm_gauss_fit_moeglich(len(counts)):
                 zentren = 0.5 * (edges[:-1] + edges[1:])
                 f_fit, _, chi2_red, dof = _fit_ausfuehren("gauss", zentren, counts, None, None)
                 provenance["chi2_red"] = chi2_red
                 provenance["freiheitsgrade"] = dof
                 xg = np.linspace(float(edges[0]), float(edges[-1]), 300)
                 ax.plot(xg, f_fit(xg), color="#d35400", lw=1.4, label="Gauß-Fit")
+            if x_ex or (fit_modell == "gauss" and histogramm_gauss_fit_moeglich(len(counts))):
                 ax.legend(loc="best")
             if xlim:
                 ax.set_xlim(xlim[0], xlim[1])
@@ -802,6 +913,7 @@ def plot_ausfuehren(
             if x_ex:
                 ex_l, = ax.plot(x_ex, y_ex, "x", color="#c0392b", label="Ausgeschlossen")
                 ex_l.set_gid("brainfog-ausgeschlossen")
+            zusatz_serien: list[tuple[str, list[float], list[float]]] = []
             for idx_s, serie in enumerate(spec.get("weitere_serien") or [], start=2):
                 s_x_e = str(serie.get("x_einheit", x_einheit)).strip()
                 s_y_e = str(serie.get("y_einheit", y_einheit)).strip()
@@ -812,12 +924,15 @@ def plot_ausfuehren(
                 s_sp = serie["spalten"]
                 sx = spalte_extrahieren(s_kopf, s_daten, s_sp["x"])
                 sy = spalte_extrahieren(s_kopf, s_daten, s_sp["y"])
-                ax.plot(sx, sy, "s--", ms=3.5, label=serie.get("label") or f"Serie {idx_s}")
+                gid = f"brainfog-serie-{idx_s}"
+                s_linie, = ax.plot(sx, sy, "s--", ms=3.5, label=serie.get("label") or f"Serie {idx_s}")
+                s_linie.set_gid(gid)
+                zusatz_serien.append((gid, sx, sy))
             if xlim:
                 ax.set_xlim(xlim[0], xlim[1])
             if ylim:
                 ax.set_ylim(ylim[0], ylim[1])
-            _figure_hook_pruefen(ax, x_in, y_in, x_ex, y_ex, xlim, ylim)
+            _figure_hook_pruefen(ax, x_in, y_in, x_ex, y_ex, xlim, ylim, zusatz_serien=zusatz_serien)
             ax.set_xlabel(spec.get("x_label") or f"{spalten['x']} [{x_einheit}]".strip())
             ax.set_ylabel(spec.get("y_label") or f"{spalten['y']} [{y_einheit}]".strip())
             ax.legend(loc="best")
@@ -860,6 +975,9 @@ def plot_ausfuehren(
             fig.suptitle(spec["titel"])
         fig.tight_layout()
 
+        pruefe_ausgabe_pfad_sicher(projekt_root, pdf_ziel)
+        pruefe_ausgabe_pfad_sicher(projekt_root, werte_ziel)
+        pruefe_ausgabe_pfad_sicher(projekt_root, provenance_ziel)
         pdf_ziel.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
             prefix=".tmp-pdf-", suffix=".pdf", dir=str(pdf_ziel.parent), delete=False
@@ -879,7 +997,7 @@ def plot_ausfuehren(
         spec_name = spec.get("name") or Path(spec_rel).name.removesuffix(".plot.json")
         werte_tex = generiere_werte_tex(spec_name, werte_liste, roh_sha)
         werte_bytes = werte_tex.encode("utf-8")
-        schreibe_atomar(werte_ziel, werte_bytes)
+        schreibe_atomar(werte_ziel, werte_bytes, projekt_root=projekt_root)
 
         provenance["werte_sha256"] = sha256_bytes(werte_bytes)
         provenance["pruefsiegel"] = "ok"
@@ -888,7 +1006,7 @@ def plot_ausfuehren(
         provenance["pruefsiegel"] = "fehler"
 
     prov_bytes = (json.dumps(provenance, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
-    schreibe_atomar(provenance_ziel, prov_bytes)
+    schreibe_atomar(provenance_ziel, prov_bytes, projekt_root=projekt_root)
     return provenance
 
 
