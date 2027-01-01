@@ -43,6 +43,10 @@ schritt "App: build, test, clippy"
 schritt "KaTeX"
 (cd scripts/katex && npm ci && npm test && node pruefe-katex.mjs ../../docs/beispiel/vault)
 
+schritt "Didaktik-Canaries"
+scripts/didaktik-canaries.sh --selbsttest
+scripts/didaktik-canaries.sh
+
 
 if [ "${1:-}" = "--ohne-ui" ]; then
   echo; echo "Grün OHNE App-Bau, Sandbox-Selbsttest und UI-Geometrie. Für einen PR reicht das nicht."
