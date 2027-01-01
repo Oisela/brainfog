@@ -1,0 +1,85 @@
+/* Video view of a web tile with a YouTube address (#1873). */
+.youtube-start {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  padding: var(--s3);
+  background: var(--faint);
+  text-align: center;
+}
+
+.brett-web-knopf.youtube-laden {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.brett-web-knopf.youtube-laden:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  color: var(--on-accent);
+}
+
+.youtube-leiste {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--rule);
+}
+
+.youtube-eingabe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1) var(--s2);
+}
+
+.youtube-eingabe > input:not(.youtube-zeit) {
+  flex: 1 1 40%;
+}
+
+.youtube-eingabe > .youtube-zeit {
+  flex: 0 0 5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.youtube-zeit[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+
+.youtube-notizen {
+  height: 5em;
+  font-size: 0.85em;
+  margin: 0;
+  padding: 0 var(--s2) var(--s1);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  list-style: none;
+}
+
+.youtube-notizen > li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  padding: var(--s-fein) 0;
+}
+
+.youtube-notizen .brett-web-knopf {
+  flex: 0 0 auto;
+  min-width: 5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.youtube-notizen span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

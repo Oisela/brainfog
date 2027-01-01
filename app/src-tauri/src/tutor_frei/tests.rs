@@ -1183,6 +1183,15 @@ fn the_context_names_the_pen_on_one_short_line_and_rejects_a_broken_image() {
         kontext_text(&v, &mit_bezug),
         "Bezug seiner Frage (zeile ab 0 gezählt): E1, zeile 1\n"
     );
+    let langer_bezug = FreiKontext {
+        bezug: Some("x".repeat(5000)),
+        ..FreiKontext::default()
+    };
+    assert_eq!(
+        kontext_text(&v, &langer_bezug).matches('x').count(),
+        1200,
+        "room for a video and its notes, but bounded"
+    );
     assert!(stift_foto(&k).is_err());
 
     let mut png = vec![

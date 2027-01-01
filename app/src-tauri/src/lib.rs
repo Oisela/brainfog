@@ -2766,6 +2766,7 @@ pub fn run() {
             mini_browser::mini_browser_oeffnen,
             mini_browser::mini_browser_lage,
             mini_browser::mini_browser_laden,
+            mini_browser::mini_browser_springe,
             mini_browser::mini_browser_schritt,
             mini_browser::mini_browser_stand,
             mini_browser::mini_browser_schliessen,

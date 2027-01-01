@@ -10,6 +10,10 @@ import { WEB_ABWURF, WEB_STELLE, type WebAbwurf } from "../flaeche";
 import { KACHEL_ZEIGEN } from "../geometrie";
 import { BrettKontext, Text } from "../karten";
 import { klassifiziereWebEingabe } from "../webSuche";
+import { gueltigeSekunde, istSpieler, spielerUrl, videoTitel, videoUrl, youtubeVideo, zeitText } from "../../youtube/adresse";
+import { videoBezug, videoFrage } from "../../youtube/tutor";
+import { videoNotizen, VideoLeiste, VideoStart } from "../../youtube/VideoAnsicht";
+import { legeVor, oeffneTutorLeiste } from "../../tutor/anfrage";
 import { kannLive, useLive, WebLive, type LiveGriff, type LiveSchritt, type LiveStand } from "./WebLive";
 import type { BrettElement } from "../../../../typen/BrettElement";
 import type { WebInhalt } from "../../../../typen/WebInhalt";
@@ -102,6 +106,18 @@ export function auswahlAuszug(range: Range, wurzel: HTMLElement): Auswahl | null
   return { auszug, stelle: Number(block?.getAttribute("data-stelle") ?? 0) };
 }
 
+interface VideoStand {
+  id: string;
+  sekunde: number;
+  titel: string;
+}
+
+/** The place an address names; the title stays as long as it is the same video. */
+const abAdresse = (url: string) => (alt: VideoStand): VideoStand => {
+  const ziel = youtubeVideo(url);
+  return ziel ? { ...ziel, titel: ziel.id === alt.id ? alt.titel : "" } : alt;
+};
+
 export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const [sprache] = useAppSprache();
   const [stand, setStand] = useState<WebVerlauf>(() => holeVerlauf(el.id, el.url));
@@ -126,6 +142,19 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const [liveStand, setLiveStand] = useState<LiveStand | null>(null);
   const [abgelegt, setAbgelegt] = useState("");
   const griff = useRef<LiveGriff>(null);
+  // A YouTube address shows as a video with notes (#1873). `spieler`: the live page is YouTube's bare
+  // player and not the real page; `sekunde`: where the video stands, or starts once it is loaded.
+  const brett = useContext(BrettKontext);
+  const video = youtubeVideo(aktiveUrl);
+  const [spieler, setSpieler] = useState(false);
+  const [liveNr, setLiveNr] = useState(0);
+  // Of one video: another one starts anew. An address he goes to himself counts with its time (`abAdresse`).
+  const [videoStand, setVideoStand] = useState<VideoStand>({ id: "", sekunde: 0, titel: "" });
+  const videoStart = useRef<HTMLButtonElement>(null);
+  const spielt = live && spieler;
+  const seiteLive = live && !spieler;
+  const videoId = video?.id;
+  const { sekunde, titel: liveTitel } = videoStand.id === videoId ? videoStand : { sekunde: video?.sekunde ?? 0, titel: "" };
 
   useEffect(() => {
     const aktuell = holeVerlauf(el.id, el.url);
@@ -146,8 +175,9 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   }, []);
 
   useEffect(() => {
-    // Meanwhile the real page is on show; the reader loads once it is back.
-    if (live) return;
+    // Meanwhile the real page is on show; the reader loads once it is back. A video has no reader text,
+    // and nothing goes to YouTube before he loads it.
+    if (live || videoId) return;
     let aktiv = true;
     setInhalt(null);
     setFehler(null);
@@ -162,14 +192,17 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
     return () => {
       aktiv = false;
     };
-  }, [aktiveUrl, versuch, live]);
+  }, [aktiveUrl, versuch, live, videoId]);
 
+  const springeZuNotiz = useRef<(url: string) => boolean>(() => false);
   // Back from a cut-out (WebAusschnittKarte): navigate to its source page if needed, then light up the block.
   useEffect(() => {
     const anwenden = (d: WebSprung) => {
       webSprung.delete(el.id);
+      if (d.url && springeZuNotiz.current(d.url)) return;
       setLive(false);
       if (d.url) {
+        setVideoStand(abAdresse(d.url));
         const neu = merkeUrl(el.id, el.url, d.url);
         if (neu) {
           setStand(neu);
@@ -203,21 +236,41 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
     return () => clearTimeout(aus);
   }, [leuchtetStelle, inhalt]);
 
-  const seite = live ? null : inhalt;
-  const marke = !live ? auswahl : liveStand?.auswahl && liveStand.auswahl !== abgelegt ? { auszug: liveStand.auswahl, stelle: 0 } : null;
+  const seite = live || video ? null : inhalt;
+  const marke = spielt ? null : !live ? auswahl : liveStand?.auswahl && liveStand.auswahl !== abgelegt ? { auszug: liveStand.auswahl, stelle: 0 } : null;
   const domain = seite?.domain || domainFallback(aktiveUrl);
-  const titel = (live ? liveStand?.titel : seite?.titel) || (aktiveUrl === el.url ? el.titel : undefined) || domain;
+  const titel =
+    (video ? liveTitel : live ? liveStand?.titel : seite?.titel) ||
+    (aktiveUrl === el.url ? el.titel : undefined) ||
+    (video ? uebersetze(sprache, "YouTube-Video", "YouTube video") : domain);
   const pdf = seite?.pdf_hinweis;
   const halt = (e: { stopPropagation: () => void }) => e.stopPropagation();
   const aktualisiereVerlauf = (neu: WebVerlauf) => {
     webVerlauf.set(el.id, neu);
     setStand(neu);
+    setVideoStand(abAdresse(neu.verlauf[neu.index] ?? el.url));
   };
-  const schalteLive = (an: boolean) => {
+  const schalteLive = (an: boolean, alsSpieler = false) => {
     setMeldung(null);
     setAuswahl(null);
     setLiveStand(null);
+    setSpieler(alsSpieler);
+    setLiveNr((n) => n + 1);
     setLive(an);
+  };
+  const springe = (s: number) => {
+    setVideoStand({ id: videoId ?? "", sekunde: s, titel: liveTitel });
+    setMeldung(null);
+    if (!live) videoStart.current?.focus({ preventScroll: true });
+    // Before the video runs there is nothing to move, so the page starts over at that second.
+    else if (gueltigeSekunde(liveStand?.sekunde) === null && videoId) liveLaden(spieler ? spielerUrl(videoId, s) : videoUrl(videoId, s));
+    else void griff.current?.springe(s).catch(liveFehler);
+  };
+  springeZuNotiz.current = (url) => {
+    const ziel = youtubeVideo(url);
+    if (!ziel || ziel.id !== videoId) return false;
+    springe(ziel.sekunde);
+    return true;
   };
   const liveFehler = (e: unknown) => setMeldung(String(e));
   const liveSchritt = (art: LiveSchritt) => {
@@ -230,6 +283,19 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   };
   const uebernimmStand = (s: LiveStand) => {
     setLiveStand(s);
+    const laeuft = (s.url ? youtubeVideo(s.url) : null) ?? video;
+    // The page went to a time of its own: it counts until the video itself tells where it is.
+    const neueZeit = s.url && !istSpieler(s.url) && !gleicheUrl(s.url, aktiveUrl) ? laeuft?.sekunde : 0;
+    if (laeuft)
+      setVideoStand((alt) => {
+        const bisher = alt.id === laeuft.id ? alt : laeuft.id === videoId ? { sekunde, titel: "" } : { sekunde: laeuft.sekunde, titel: "" };
+        return { id: laeuft.id, sekunde: gueltigeSekunde(s.sekunde) ?? (neueZeit || bisher.sekunde), titel: videoTitel(s.titel) || bisher.titel };
+      });
+    if (spieler) {
+      // A link inside the player leads to the real page in the same tile.
+      if (!s.url || istSpieler(s.url)) return;
+      setSpieler(false);
+    }
     if (!s.auswahl) setAbgelegt("");
     // The page moves on by itself: address bar, cut-outs and the reader afterwards follow it.
     if (s.url && !gleicheUrl(s.url, aktiveUrl)) {
@@ -245,23 +311,26 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const neuLaden = () => {
     webCache.delete(aktiveUrl);
     setMeldung(null);
+    if (spielt) schalteLive(true, true);
     setVersuch((n) => n + 1);
   };
   const navigiere = (zielUrl: string) => {
     setMeldung(null);
     setAuswahl(null);
     setLeuchtet(null);
+    setVideoStand(abAdresse(zielUrl));
     const neu = merkeUrl(el.id, el.url, zielUrl);
-    if (neu) setStand(neu);
-    else neuLaden();
+    if (!neu) return neuLaden();
+    setLive(false);
+    setStand(neu);
   };
   const absenden = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const art = klassifiziereWebEingabe(eingabe);
     if (art.art === "url") {
-      if (live) liveLaden(art.url);
+      if (seiteLive) liveLaden(art.url);
       else navigiere(art.url);
-    } else if (art.art === "suche" && live) liveLaden(suchUrl(art.begriff, maschine));
+    } else if (art.art === "suche" && seiteLive) liveLaden(suchUrl(art.begriff, maschine));
     else if (art.art === "suche") {
       // Reader mode cannot render JS-only search results or clickable links yet, so keep search in the browser.
       setMeldung(null);
@@ -274,13 +343,19 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   };
   // Only a writable board listens for WEB_ABWURF; elsewhere a picture would land in the vault with no tile.
   const nurLesen = () => !!kachel.current?.closest(".brett-raum:not(.schreibbar)");
-  const ziehe = (d: Omit<WebAbwurf, "von" | "url" | "titel">) => {
+  const ziehe = (d: Omit<WebAbwurf, "von" | "url" | "titel"> & { url?: string }) => {
     if (nurLesen()) return;
     const detail: WebAbwurf = { von: el.id, url: aktiveUrl, titel, ...d };
     kachel.current?.dispatchEvent(new CustomEvent(WEB_ABWURF, { bubbles: true, detail }));
     setAuswahl(null);
     // The mark stays in the foreign page; the button comes back with the next one.
     if (live) setAbgelegt(liveStand?.auswahl ?? "");
+  };
+  const notizen = video ? videoNotizen(brett?.elemente ?? [], video.id) : [];
+  const frageTutor = (bei: number, entwurf: string) => {
+    if (!video) return;
+    oeffneTutorLeiste();
+    legeVor(videoFrage(sprache, bei) + entwurf, videoBezug(el.id, { id: video.id, titel, sekunde: bei }, notizen));
   };
   const merkeAuswahl = () => {
     const s = window.getSelection();
@@ -314,6 +389,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
       });
   };
 
+  const originalUrl = video ? videoUrl(video.id, sekunde) : aktiveUrl;
   const zurueckLabel = uebersetze(sprache, "Zurück", "Back");
   const vorwaertsLabel = uebersetze(sprache, "Vorwärts", "Forward");
   const aufsWhiteboardLabel = uebersetze(sprache, "Aufs Whiteboard ziehen", "Add to whiteboard");
@@ -343,20 +419,24 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
               type="button"
               className="brett-web-knopf"
               title={
-                live
+                video
+                  ? seiteLive
+                    ? uebersetze(sprache, "Nur das Video zeigen, ohne die Seite drumherum", "Show only the video, without the page around it")
+                    : uebersetze(sprache, "Die ganze YouTube-Seite in der Kachel zeigen, an derselben Stelle", "Show the whole YouTube page in the tile, at the same place")
+                  : live
                   ? uebersetze(sprache, "Zurück zum ruhigen Lesetext, mit Bildern und Formeln zum Ablegen", "Back to the calm reader text, with images and formulas to place")
                   : uebersetze(sprache, "Die Webseite selbst in der Kachel zeigen, mit Links und Skripten", "Show the web page itself in the tile, with links and scripts")
               }
-              onClick={() => schalteLive(!live)}
+              onClick={() => (video ? schalteLive(true, seiteLive) : schalteLive(!live))}
             >
-              {live ? uebersetze(sprache, "Leseansicht", "Reader view") : uebersetze(sprache, "Echte Seite", "Real page")}
+              {seiteLive ? (video ? uebersetze(sprache, "Nur das Video", "Video only") : uebersetze(sprache, "Leseansicht", "Reader view")) : uebersetze(sprache, "Echte Seite", "Real page")}
             </button>
           )}
           <button
             type="button"
             className="brett-web-knopf"
-            onClick={() => void linkOeffnen(aktiveUrl).catch(() => {})}
-            title={aktiveUrl}
+            onClick={() => void linkOeffnen(originalUrl).catch(() => {})}
+            title={originalUrl}
           >
             {uebersetze(sprache, "Original öffnen", "Open original")}
           </button>
@@ -376,9 +456,10 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           className="brett-web-knopf"
           aria-label={zurueckLabel}
           title={zurueckLabel}
-          disabled={!live && verlaufIdx === 0}
+          disabled={!seiteLive && verlaufIdx === 0}
           onClick={() => {
-            if (live) return liveSchritt("zurueck");
+            if (seiteLive) return liveSchritt("zurueck");
+            setLive(false);
             setMeldung(null);
             setAuswahl(null);
             setLeuchtet(null);
@@ -393,9 +474,10 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           className="brett-web-knopf"
           aria-label={vorwaertsLabel}
           title={vorwaertsLabel}
-          disabled={!live && verlaufIdx >= verlauf.length - 1}
+          disabled={!seiteLive && verlaufIdx >= verlauf.length - 1}
           onClick={() => {
-            if (live) return liveSchritt("vor");
+            if (seiteLive) return liveSchritt("vor");
+            setLive(false);
             setMeldung(null);
             setAuswahl(null);
             setLeuchtet(null);
@@ -410,7 +492,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           className="brett-web-knopf"
           aria-label={uebersetze(sprache, "Neu laden", "Reload")}
           title={uebersetze(sprache, "Seite in der Kachel neu laden", "Reload page in tile")}
-          onClick={() => (live ? liveSchritt("neu") : neuLaden())}
+          onClick={() => (seiteLive ? liveSchritt("neu") : neuLaden())}
         >
           ↻
         </button>
@@ -420,7 +502,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           aria-label={uebersetze(sprache, "Adresse oder Suchbegriff", "URL or search query")}
           placeholder={uebersetze(sprache, "URL oder Suchbegriff …", "URL or search query …")}
           title={
-            live
+            seiteLive
               ? uebersetze(sprache, "URL oder Suchbegriff hier in der Kachel öffnen", "Open URL or search query here in the tile")
               : uebersetze(sprache, "URL hier laden, Suchbegriff im Browser öffnen", "Load URL here, open search query in browser")
           }
@@ -436,7 +518,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           className="brett-web-knopf"
           aria-label={uebersetze(sprache, "Öffnen oder suchen", "Open or search")}
           title={
-            live
+            seiteLive
               ? uebersetze(sprache, "URL oder Suchbegriff hier in der Kachel öffnen", "Open URL or search query here in the tile")
               : uebersetze(
                   sprache,
@@ -475,13 +557,21 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
       )}
       {live ? (
         <WebLive
-          url={aktiveUrl}
+          key={liveNr}
+          url={!video ? aktiveUrl : spieler ? spielerUrl(video.id, sekunde) : videoUrl(video.id, sekunde)}
           griff={griff}
           onStand={uebernimmStand}
           onEnde={(grund) => {
             schalteLive(false);
             if (grund) setMeldung(grund);
           }}
+        />
+      ) : video ? (
+        <VideoStart
+          ref={videoStart}
+          sekunde={sekunde}
+          onLaden={kannLive() ? () => schalteLive(true, true) : undefined}
+          onBrowser={() => void linkOeffnen(originalUrl).catch(liveFehler)}
         />
       ) : (
         <div ref={leser} className="brett-web-inhalt" onWheel={halt} onMouseUp={merkeAuswahl} onKeyUp={merkeAuswahl}>
@@ -566,6 +656,21 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           )}
         </div>
       )}
+      {video && (
+        <VideoLeiste
+          key={video.id}
+          sekunde={sekunde}
+          hilfe={live && gueltigeSekunde(liveStand?.sekunde) === null}
+          notizen={notizen}
+          onSprung={springe}
+          onNotiz={(bei, text) => {
+            if (nurLesen()) return false;
+            ziehe({ url: videoUrl(video.id, bei), auszug: text, stelle: 0 });
+            return true;
+          }}
+          onFrage={frageTutor}
+        />
+      )}
     </article>
   );
 }
@@ -599,7 +704,9 @@ export function WebAusschnittKarte({ el, style }: { el: WebEl; style: CSSPropert
   const brett = useContext(BrettKontext);
   const [meldung, setMeldung] = useState<string | null>(null);
   const domain = domainFallback(el.url);
+  const video = youtubeVideo(el.url);
   const quelle = [
+    video && zeitText(video.sekunde),
     el.titel,
     domain,
     el.abgerufen &&

@@ -1,3 +1,4 @@
+import { youtubeVideo } from "../youtube/adresse";
 import { invoke } from "@tauri-apps/api/core";
 import type { BrettEreignis } from "./api";
 import { ausweichen } from "./ausweichen";
@@ -142,7 +143,9 @@ export function istOeffentlicheUrl(roh: string): boolean {
 export function webKachel(roh: string, px: number, py: number, id: string): BrettEreignis | null {
   const url = roh.trim();
   if (!istOeffentlicheUrl(url)) return null;
-  return { art: "brett_lege", wer: "ich", element: { art: "web", id, url, x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT), b: 40, h: 30 } };
+  // A video also needs room for its notes (#1873).
+  const [b, h] = youtubeVideo(url) ? [64, 52] : [40, 30];
+  return { art: "brett_lege", wer: "ich", element: { art: "web", id, url, x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT), b, h } };
 }
 
 /** A cut-out pulled from a web tile (0.9, RW2), sent from the tile to the board's plane (bubbles). */
@@ -165,7 +168,9 @@ export interface WebAbwurf {
 export function webAusschnitt(d: WebAbwurf, quelle: Kiste | undefined, andere: readonly Kiste[], id: string, heute: string): BrettEreignis {
   const [b, h] = d.bild ? [24, 20] : [24, 10];
   const k = { x: quelle ? quelle.x + quelle.b + 2 * EINHEIT : 0, y: quelle?.y ?? 0, b: b * EINHEIT, h: h * EINHEIT };
-  const [dx, dy] = ausweichen(k, andere, EINHEIT, EINHEIT);
+  // With room for the source line, which stands above a cut-out: several notes land one over the other.
+  const zeile = 3 * EINHEIT;
+  const [dx, dy] = ausweichen({ ...k, y: k.y - zeile, h: k.h + 2 * zeile }, andere, EINHEIT, EINHEIT);
   // By characters, not UTF-16 units; the core takes a title of 60 and a cut-out of 2000.
   const kurz = (t: string | undefined, n: number) => (t ? [...t].slice(0, n).join("") : undefined);
   const element = {

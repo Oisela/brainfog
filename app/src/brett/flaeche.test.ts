@@ -61,6 +61,8 @@ describe("Gruppen und Einrasten (0.8.9, A6)", () => {
     expect(Math.abs(notizEl.h / notizEl.b - 297 / 210)).toBeLessThan(0.01);
     expect(dateiKachel("brett", "B", 0, 0, "W")).toMatchObject({ element: { art: "brett", b: 40, h: 28 } });
     expect(webKachel("https://example.org", 0, 0, "U")).toMatchObject({ element: { art: "web", b: 40, h: 30 } });
+    // A video has its notes below it (#1873).
+    expect(webKachel("https://youtu.be/aB3_-xyz012", 0, 0, "U")).toMatchObject({ element: { art: "web", url: "https://youtu.be/aB3_-xyz012", b: 64, h: 52 } });
   });
 
   it("webKachel accepts only public http(s) URLs without credentials or local/private hosts", () => {
@@ -170,6 +172,8 @@ describe("webAusschnitt (0.9, RW2)", () => {
     for (const a of [quelle, daneben]) {
       expect(k.x + k.b <= a.x || a.x + a.b <= k.x || k.y + k.h <= a.y || a.y + a.h <= k.y).toBe(true);
     }
+    // The source line above the lower one of the two stays free (#1873).
+    if (k.x === daneben.x) expect(Math.max(k.y, daneben.y) - Math.min(k.y + k.h, daneben.y + daneben.h)).toBeGreaterThanOrEqual(36);
   });
 });
 
