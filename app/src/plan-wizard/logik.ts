@@ -90,6 +90,8 @@ export function zuWizardSchritt(alt: number): number {
 export interface CortexDokument {
   datei: string;
   titel: string;
+  /** Vault-relative path when backed by a file-vault entry; `null` for core-only sheets/past exams. */
+  pfad: string | null;
   /** Backing file-vault ID when present; `null` for core-only sheets/past exams. */
   vaultId: string | null;
   cortex: string | null;
@@ -100,9 +102,29 @@ export interface CortexDokument {
   quelle: "datei" | "lernmittel" | "beides";
 }
 
+const APP_DATEI_ARTEN = new Set(["whiteboard", "applet", "lektion"]);
+
 function dateiBasisname(pfad: string): string {
   const i = pfad.lastIndexOf("/");
   return i >= 0 ? pfad.slice(i + 1) : pfad;
+}
+
+/** Normalized basename of a PDF source path without fragment, matching Explorer & QuellenPriorisierung. */
+export function kurzQuelle(pfad: string): string {
+  return (
+    (pfad.split("#")[0] ?? "")
+      .split(/[/\\]/)
+      .pop()
+      ?.trim()
+      .toLowerCase() ?? ""
+  );
+}
+
+/** Whether a Cortex document is a present PDF eligible as Prio-1 `hauptskriptum` (not `.original.pdf`, not app-owned). */
+export function istPdfDokument(d: Pick<CortexDokument, "da" | "pfad" | "dateiArt">): boolean {
+  if (!d.da || !d.pfad || APP_DATEI_ARTEN.has(d.dateiArt ?? "")) return false;
+  const k = d.pfad.trim().toLowerCase();
+  return k.endsWith(".pdf") && !k.endsWith(".original.pdf");
 }
 
 /** Matches all file-vault documents of a subject's Cortex and merges them with `lernmittel` (no duplicates). */
@@ -133,6 +155,7 @@ export function dokumenteFuerFach(
     aus.push({
       datei: d.kennung,
       titel: lm?.titel ?? dateiBasisname(d.pfad),
+      pfad: d.pfad,
       vaultId: d.vaultId,
       cortex: d.cortex,
       dateiArt: d.art,
@@ -148,6 +171,7 @@ export function dokumenteFuerFach(
     aus.push({
       datei: lm.datei,
       titel: lm.titel,
+      pfad: null,
       vaultId: null,
       cortex: null,
       dateiArt: null,
@@ -227,6 +251,7 @@ export function zeitVorschau(zeit: Lernzeit, faecher: readonly FachZeile[], budg
 export interface FachKontext {
   regeln: readonly { text: string }[];
   quellen: readonly LernmittelZeile[];
+  hauptskriptum?: string | null;
 }
 
 /** The request the tutor gets; it answers with a proposal via `plan_vorschlagen`, nothing is written before "Plan übernehmen".
@@ -262,6 +287,7 @@ export function planAuftrag(
       f.datum && `Prüfung am ${f.datum}`,
       f.prio && `Priorität ${f.prio}`,
       k?.regeln.length && `Regeln: ${k.regeln.map((r) => r.text).join("; ")}`,
+      k?.hauptskriptum && `Hauptskriptum (Prio 1): ${dateiBasisname(k.hauptskriptum)}`,
       titel("durcharbeiten").length && `Prio 1: ${titel("durcharbeiten").join(", ")}`,
       titel("nicht").length && `Ignorieren: ${titel("nicht").join(", ")}`,
     ].filter(Boolean);

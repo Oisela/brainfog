@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { QuellenRang } from "../../../typen/QuellenRang";
 import type { FachZeile, TutorBrainUebersicht } from "../api";
 import type { Entscheidung } from "../cortex/fachApi";
 import type { PlanSeiteDaten, PlanVorschlag } from "../tag/planApi";
@@ -76,6 +77,7 @@ function fake(
     lernmittelFehler?: string;
     dateien?: PlanWizardDatei[];
     dateiArtFehler?: string;
+    quellenRaenge?: Record<string, QuellenRang>;
     aenderungen?: Awaited<ReturnType<PlanWizardApi["aenderungen"]>>;
   } = {},
 ) {
@@ -87,6 +89,7 @@ function fake(
         { vaultId: "V1", kennung: "skript.pdf", pfad: "T3/Skript.pdf", art: "skript", cortex: "T3", herkunft: null, da: true },
         { vaultId: "V1", kennung: "notiz.md", pfad: "T3/Notizen.md", art: "notiz", cortex: "T3", herkunft: null, da: true },
       ];
+  let raengeStand: Record<string, QuellenRang> = start.quellenRaenge ? structuredClone(start.quellenRaenge) : {};
   let aenderungenStand = start.aenderungen ?? {
     hinweis: false,
     gruende: [],
@@ -141,6 +144,15 @@ function fake(
       if (start.dateiArtFehler) throw new Error(start.dateiArtFehler);
       log.push(`datei-art ${vaultId} ${datei} ${art} ${cortex ?? "-"}`);
       dateienStand = dateienStand.map((d) => (d.vaultId === vaultId && d.kennung === datei ? { ...d, art } : d));
+    },
+    quellenRang: async (fach) =>
+      structuredClone(raengeStand[fach] ?? { fach, hauptskriptum: null, hat_leseplan: false, quellen: [] }),
+    quellenRangSetzen: async (fach, quellen, hauptskriptum) => {
+      log.push(`hauptskriptum ${fach} ${hauptskriptum ?? "-"} [${quellen.join(",")}]`);
+      const alt = raengeStand[fach] ?? { fach, hauptskriptum: null, hat_leseplan: false, quellen: [] };
+      const neu: QuellenRang = { ...alt, quellen: [...quellen], hauptskriptum };
+      raengeStand = { ...raengeStand, [fach]: neu };
+      return structuredClone(neu);
     },
     tutorFragen: async (text) => {
       log.push(`tutor ${text}`);
@@ -1302,5 +1314,79 @@ describe("PlanWizard Schritt 3 und 4 (PA2-02)", () => {
     expect(document.body.textContent).toContain("Skip");
     await klick("Skip");
     expect(titel()).toBe("Time & study days");
+  });
+
+  it("lets step 1 pin and clear hauptskriptum directly in the document list and forwards it to planAuftrag (3469)", async () => {
+    const T4: FachZeile = {
+      id: "F-T4",
+      titel: "Theoretische Physik IV",
+      kurz: "T4",
+      datum: "2027-02-20",
+      tage_bis: 30,
+      themen: [],
+      prio: "hoch",
+    };
+    const pfad = "10-Theoretische Physik IV/Skriptum Theorie IV (Version 2026-03-16).pdf";
+    const { api, log } = fake({
+      faecher: [T4],
+      dateien: [
+        { vaultId: "V1", kennung: "t4-skript", pfad, art: "skript", cortex: "10-Theoretische Physik IV", herkunft: null, da: true },
+        { vaultId: "V1", kennung: "t4-fehlt", pfad: "10-Theoretische Physik IV/Fehlt.pdf", art: "skript", cortex: "10-Theoretische Physik IV", herkunft: null, da: false },
+        { vaultId: "V1", kennung: "t4-notiz", pfad: "10-Theoretische Physik IV/Notizen.md", art: "notiz", cortex: "10-Theoretische Physik IV", herkunft: null, da: true },
+      ],
+    });
+    await oeffne(api);
+    await klick("Alles neu planen");
+
+    // Only present PDFs offer the Hauptskriptum action; missing PDFs and non-PDFs do not.
+    const setzenBtn = document.querySelector<HTMLButtonElement>("[data-testid='dok-haupt-setzen-t4-skript']");
+    expect(setzenBtn).not.toBeNull();
+    expect(document.querySelector("[data-testid='dok-haupt-setzen-t4-fehlt']")).toBeNull();
+    expect(document.querySelector("[data-testid='dok-haupt-setzen-t4-notiz']")).toBeNull();
+    expect(document.querySelector("[data-testid='dok-haupt-t4-skript']")).toBeNull();
+
+    // Pinning updates quellenRangSetzen, shows the Hauptskriptum badge and switches to the clear button.
+    await act(async () => setzenBtn!.click());
+    expect(log).toContain(`hauptskriptum F-T4 ${pfad} [${pfad}]`);
+    expect(document.querySelector("[data-testid='dok-haupt-t4-skript']")?.textContent).toContain("Hauptskriptum");
+    expect(document.querySelector("[data-testid='dok-haupt-entfernen-t4-skript']")).not.toBeNull();
+
+    // Stepping to proposal creation forwards the pinned Hauptskriptum into the tutor prompt.
+    await klick("Weiter");
+    await klick("Überspringen");
+    await klick("Weiter");
+    await klick("Vorschlag holen");
+    const tutorAufruf = log.find((e) => e.startsWith("tutor "));
+    expect(tutorAufruf).toContain("Hauptskriptum (Prio 1): Skriptum Theorie IV (Version 2026-03-16).pdf");
+
+    // Jumping back to step 1 and clearing Hauptskriptum removes the badge and persists null.
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-schritt-0']")!.click());
+    const entfernenBtn = document.querySelector<HTMLButtonElement>("[data-testid='dok-haupt-entfernen-t4-skript']")!;
+    await act(async () => entfernenBtn.click());
+    expect(log).toContain("hauptskriptum F-T4 - []");
+    expect(document.querySelector("[data-testid='dok-haupt-t4-skript']")).toBeNull();
+    expect(document.querySelector("[data-testid='dok-haupt-setzen-t4-skript']")).not.toBeNull();
+  });
+
+  it("preserves existing leseplan rangfolge when pinning hauptskriptum before initial quellenRang loaded (3469)", async () => {
+    const { api, log } = fake({
+      dateien: [
+        { vaultId: "V1", kennung: "skript.pdf", pfad: "T3/Skript.pdf", art: "skript", cortex: "T3", herkunft: null, da: true },
+        { vaultId: "V1", kennung: "folien.pdf", pfad: "T3/Folien.pdf", art: "folien", cortex: "T3", herkunft: null, da: true },
+      ],
+    });
+    let aufrufe = 0;
+    api.quellenRang = async (fach) => {
+      aufrufe += 1;
+      // Simulate initial background read failing so quellenRaenge[fach] stays undefined on click.
+      if (aufrufe === 1) throw new Error("voruebergehend");
+      return { fach, hauptskriptum: null, hat_leseplan: true, quellen: ["T3/Folien.pdf", "T3/Skript.pdf"] };
+    };
+    await oeffne(api);
+    await klick("Alles neu planen");
+
+    const setzenBtn = document.querySelector<HTMLButtonElement>("[data-testid='dok-haupt-setzen-skript.pdf']")!;
+    await act(async () => setzenBtn.click());
+    expect(log).toContain("hauptskriptum F-T3 T3/Skript.pdf [T3/Skript.pdf,T3/Folien.pdf]");
   });
 });

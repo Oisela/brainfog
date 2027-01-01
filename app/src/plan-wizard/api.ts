@@ -9,7 +9,7 @@ import {
   type Prio,
   type TutorBrainUebersicht,
 } from "../api";
-import { grenzeJeTagLesen } from "../cortex/befehle";
+import { grenzeJeTagLesen, quellenRang, quellenRangSetzen, type QuellenRang } from "../cortex/befehle";
 import { fachPauseSetzen, lernmittelListe, lernmittelSetzen, type Entscheidung, type LernmittelZeile } from "../cortex/fachApi";
 import { tagesgrenzeLesen } from "../einstellungen/befehle";
 import { explorerApi } from "../explorer/api";
@@ -44,6 +44,10 @@ export interface PlanWizardApi {
   cortexDateien?(): Promise<PlanWizardDatei[]>;
   /** Persists a document's kind via the existing `dateien_einordnen` command. */
   dateiArtSetzen?(vaultId: string, datei: string, art: string, cortex: string | null): Promise<void>;
+  /** Reads the subject's PDF source rank and pinned `hauptskriptum`. */
+  quellenRang?(fach: string): Promise<QuellenRang>;
+  /** Updates the subject's PDF source rank and pinned `hauptskriptum`. */
+  quellenRangSetzen?(fach: string, quellen: string[], hauptskriptum: string | null): Promise<QuellenRang>;
   /** Asks the tutor; it may leave a plan proposal (Step 4). */
   tutorFragen(text: string): Promise<string>;
   /** Ends the running `tutorFragen`, which then rejects. */
@@ -91,6 +95,8 @@ export const tauriPlanWizardApi: PlanWizardApi = {
     return listen.flat();
   },
   dateiArtSetzen: (vaultId, datei, art, cortex) => explorerApi.einordnen(vaultId, datei, art, cortex),
+  quellenRang: (fach) => quellenRang(fach),
+  quellenRangSetzen: (fach, quellen, hauptskriptum) => quellenRangSetzen(fach, quellen, hauptskriptum),
   tutorFragen: async (text) => (await tauriFreiApi.frage(text, { ansicht: "plan", fach: null, blatt: null }, () => {})).text,
   tutorAbbrechen: () => tauriFreiApi.abbrechen(),
   lernzeit: async () => {

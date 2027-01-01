@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import { createPortal } from "react-dom";
 import type { AufgabenTreffer } from "../../../typen/AufgabenTreffer";
 import type { PlanAenderungen } from "../../../typen/PlanAenderungen";
+import type { QuellenRang } from "../../../typen/QuellenRang";
 import type { FachZeile, Prio, TutorBrainUebersicht } from "../api";
 import { Pruefungsangaben } from "../ansichten/Pruefungsangaben";
 import { LernzeitJeTag, QuellenPriorisierung } from "../cortex/CortexEinstellungen";
@@ -26,6 +27,8 @@ import {
   cortexVon,
   dokumenteFuerFach,
   feinschliffAuftrag,
+  istPdfDokument,
+  kurzQuelle,
   lerntageVon,
   LERNMODI,
   LERNMODUS_EN,
@@ -181,6 +184,8 @@ export function PlanWizard({
   const [fehler, setFehler] = useState<string | null>(null);
   const [budget, setBudget] = useState<Record<string, string>>({});
   const [quellen, setQuellen] = useState<Record<string, LernmittelZeile[]>>({});
+  const [quellenRaenge, setQuellenRaenge] = useState<Record<string, QuellenRang>>({});
+  const [rangVersion, setRangVersion] = useState<Record<string, number>>({});
   const [dateien, setDateien] = useState<PlanWizardDatei[] | null>(null);
   const [fachIndex, setFachIndex] = useState(0);
   const [antwort, setAntwort] = useState<string | null>(null);
@@ -218,6 +223,7 @@ export function PlanWizard({
   const montiertRef = useRef(true);
   const ladeSeqRef = useRef(0);
   const quellenSeqRef = useRef<Record<string, number>>({});
+  const rangSeqRef = useRef<Record<string, number>>({});
   const dateienSeqRef = useRef(0);
   const laeuftRef = useRef(false);
   const tueSeqRef = useRef(0);
@@ -292,6 +298,25 @@ export function PlanWizard({
       aktiv = false;
     };
   }, [schritt, tutorOffen, aktiveIds, api]);
+
+  useEffect(() => {
+    if (schritt !== 0 || !api.quellenRang) return;
+    let aktiv = true;
+    for (const id of aktiveIds.split(" ").filter(Boolean)) {
+      const seq = (rangSeqRef.current[id] ?? 0) + 1;
+      rangSeqRef.current[id] = seq;
+      api.quellenRang(id).then(
+        (r) => {
+          if (!aktiv || !montiertRef.current || rangSeqRef.current[id] !== seq) return;
+          setQuellenRaenge((alt) => ({ ...alt, [id]: r }));
+        },
+        () => {},
+      );
+    }
+    return () => {
+      aktiv = false;
+    };
+  }, [schritt, aktiveIds, api]);
 
   useEffect(() => {
     if (schritt !== 0 && schritt !== 2) return;
@@ -418,6 +443,26 @@ export function PlanWizard({
     return alle;
   }
 
+  /** Loads missing PDF source ranks (including `hauptskriptum`) so Step 4 forwards them into `planAuftrag`. */
+  async function alleRaengeLaden(): Promise<Record<string, QuellenRang>> {
+    if (!api.quellenRang) return quellenRaenge;
+    const fehlend = aktive.filter((f) => !quellenRaenge[f.id]);
+    if (fehlend.length === 0) return quellenRaenge;
+    const eintraege = await Promise.all(
+      fehlend.map(async (f) => {
+        try {
+          return [f.id, await api.quellenRang!(f.id)] as const;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const geladen = Object.fromEntries(eintraege.filter((x): x is readonly [string, QuellenRang] => x !== null));
+    const alle = { ...quellenRaenge, ...geladen };
+    if (montiertRef.current && Object.keys(geladen).length > 0) setQuellenRaenge((alt) => ({ ...alt, ...geladen }));
+    return alle;
+  }
+
   function tutorKontext(alleQuellen: Record<string, LernmittelZeile[]>): WizardTutorKontext {
     return {
       faecher: daten!.faecher,
@@ -505,6 +550,37 @@ export function PlanWizard({
     setDateien((alt) =>
       alt ? alt.map((d) => (d.vaultId === dok.vaultId && d.kennung === dok.datei ? { ...d, art } : d)) : alt,
     );
+  }
+
+  async function rangNachladen(fach: string) {
+    if (!api.quellenRang) return;
+    const seq = (rangSeqRef.current[fach] ?? 0) + 1;
+    rangSeqRef.current[fach] = seq;
+    try {
+      const stand = await api.quellenRang(fach);
+      if (!montiertRef.current || rangSeqRef.current[fach] !== seq) return;
+      setQuellenRaenge((alt) => ({ ...alt, [fach]: stand }));
+    } catch {
+      // Ignore transient read errors while syncing from QuellenPriorisierung.
+    }
+  }
+
+  async function hauptskriptumSetzen(fach: string, pfad: string | null) {
+    if (!api.quellenRangSetzen) return;
+    const aktuell =
+      quellenRaenge[fach] ??
+      (api.quellenRang ? await api.quellenRang(fach) : { fach, hauptskriptum: null, hat_leseplan: false, quellen: [] });
+    const neu = pfad
+      ? aktuell.hat_leseplan
+        ? [pfad, ...aktuell.quellen.filter((q) => kurzQuelle(q) !== kurzQuelle(pfad))]
+        : [pfad]
+      : aktuell.hat_leseplan
+        ? aktuell.quellen
+        : [];
+    const stand = await api.quellenRangSetzen(fach, neu, pfad);
+    rangSeqRef.current[fach] = (rangSeqRef.current[fach] ?? 0) + 1;
+    setQuellenRaenge((alt) => ({ ...alt, [fach]: stand }));
+    setRangVersion((alt) => ({ ...alt, [fach]: (alt[fach] ?? 0) + 1 }));
   }
 
   async function wendeAenderungAn(a: WizardAenderung) {
@@ -949,7 +1025,11 @@ export function PlanWizard({
 
         {!suche && (
           <section aria-label={t("Quellen-Priorisierung", "Source prioritization")}>
-            <QuellenPriorisierung fachId={f.id} />
+            <QuellenPriorisierung
+              key={`${f.id}-${rangVersion[f.id] ?? 0}`}
+              fachId={f.id}
+              onGeaendert={() => void rangNachladen(f.id)}
+            />
           </section>
         )}
         <section className={!suche ? "plan-wizard-getrennt" : undefined} aria-label={t(`Dokumente in ${name(f)}`, `Documents in ${name(f)}`)}>
@@ -964,6 +1044,11 @@ export function PlanWizard({
             <ul className="plan-wizard-liste" data-testid={`fach-dokumente-${f.id}`}>
               {sichtbar.map((d) => {
                 const status = d.entscheidung !== null ? dokumentStatus(d.entscheidung, t) : null;
+                const rang = quellenRaenge[f.id];
+                const kannHaupt = Boolean(api.quellenRangSetzen) && istPdfDokument(d) && d.pfad !== null;
+                const istHaupt = Boolean(
+                  kannHaupt && rang?.hauptskriptum && kurzQuelle(rang.hauptskriptum) === kurzQuelle(d.pfad!),
+                );
                 const artWert = d.dateiArt && d.dateiArt in ARTEN ? d.dateiArt : "";
                 const lernmittelLabel = d.lernmittelArt
                   ? {
@@ -976,6 +1061,11 @@ export function PlanWizard({
                   <li key={d.datei} className="plan-wizard-dok-zeile" data-testid={`dok-zeile-${d.datei}`}>
                     <span className="plan-wizard-dok-info">
                       <span className="plan-wizard-text">{d.titel}</span>
+                      {istHaupt && (
+                        <span className="status status-geloest" data-testid={`dok-haupt-${d.datei}`}>
+                          {t("Hauptskriptum", "Main script")}
+                        </span>
+                      )}
                       {status && (
                         <span className={status.klasse} data-testid={`dok-status-${d.datei}`}>
                           {status.text}
@@ -988,6 +1078,21 @@ export function PlanWizard({
                       )}
                     </span>
                     <span className="plan-wizard-dok-steuerung">
+                      {kannHaupt && (
+                        <button
+                          type="button"
+                          data-testid={istHaupt ? `dok-haupt-entfernen-${d.datei}` : `dok-haupt-setzen-${d.datei}`}
+                          aria-label={
+                            istHaupt
+                              ? t(`Hauptskriptum „${d.titel}“ entfernen`, `Clear main script "${d.titel}"`)
+                              : t(`„${d.titel}“ als Hauptskriptum (Prio 1)`, `Set "${d.titel}" as main script (Prio 1)`)
+                          }
+                          disabled={laeuft}
+                          onClick={() => void tue(() => hauptskriptumSetzen(f.id, istHaupt ? null : d.pfad!))}
+                        >
+                          {istHaupt ? t("Hauptskriptum entfernen", "Clear main script") : t("Als Hauptskriptum", "Main script")}
+                        </button>
+                      )}
                       {d.vaultId && api.dateiArtSetzen ? (
                         <select
                           aria-label={t(`Dokumenttyp ${d.titel}`, `Document type ${d.titel}`)}
@@ -1367,8 +1472,19 @@ export function PlanWizard({
   }
 
   /** Everything from steps 1-3 as the tutor gets it. */
-  function auftrag(art: Modus | "feinschliff", alle: Record<string, LernmittelZeile[]>, z: Lernzeit | null, wuensche: readonly string[]) {
-    const kontext: Record<string, FachKontext> = Object.fromEntries(aktive.map((f) => [f.id, { regeln: regelnVon(f), quellen: alle[f.id] ?? [] }]));
+  function auftrag(
+    art: Modus | "feinschliff",
+    alle: Record<string, LernmittelZeile[]>,
+    raenge: Record<string, QuellenRang>,
+    z: Lernzeit | null,
+    wuensche: readonly string[],
+  ) {
+    const kontext: Record<string, FachKontext> = Object.fromEntries(
+      aktive.map((f) => [
+        f.id,
+        { regeln: regelnVon(f), quellen: alle[f.id] ?? [], hauptskriptum: raenge[f.id]?.hauptskriptum ?? null },
+      ]),
+    );
     return planAuftrag(art, daten!.faecher, budget, kontext, g?.profil_vorschau, [...planungsKontext, ...wuensche], z);
   }
 
@@ -1382,15 +1498,15 @@ export function PlanWizard({
     setOhneNeuen(false);
     setAntwort(null);
     try {
-      const [alle, gelesen] = await Promise.all([alleQuellenLaden(), zeitLesen()]);
+      const [alle, raenge, gelesen] = await Promise.all([alleQuellenLaden(), alleRaengeLaden(), zeitLesen()]);
       if (!montiertRef.current || seq !== planSeqRef.current) return;
       const z = gelesen ?? zeit;
       setZeit(z);
-      const angaben = auftrag("update", alle, z, feinschliffe);
+      const angaben = auftrag("update", alle, raenge, z, feinschliffe);
       const text =
         wunsch && bisher
-          ? feinschliffAuftrag(auftrag("feinschliff", alle, z, feinschliffe), bisher, wunsch, daten!.faecher, daten!.seite.titel)
-          : auftrag(modus!, alle, z, feinschliffe);
+          ? feinschliffAuftrag(auftrag("feinschliff", alle, raenge, z, feinschliffe), bisher, wunsch, daten!.faecher, daten!.seite.titel)
+          : auftrag(modus!, alle, raenge, z, feinschliffe);
       // Only call backend tutorAbbrechen while tutorFragen is actually in flight so unrelated background preparations stay untouched.
       tutorFrageAktivRef.current = true;
       let antwortText: string;
@@ -1414,7 +1530,7 @@ export function PlanWizard({
       const wuensche = wunsch ? [...feinschliffe, wunsch] : feinschliffe;
       setFeinschliffe(wuensche);
       if (wunsch) setFeinschliff("");
-      setGeholt({ id: neu.id, angaben: wunsch ? auftrag("update", alle, z, wuensche) : angaben });
+      setGeholt({ id: neu.id, angaben: wunsch ? auftrag("update", alle, raenge, z, wuensche) : angaben });
       // Replaced by its own successor; left open it would come back as a proposal after this one is taken.
       if (bisher && (wunsch || bisher.id === geholt?.id)) await api.entscheiden(bisher.id, false).catch(() => {});
     } catch (e) {
@@ -1469,7 +1585,10 @@ export function PlanWizard({
     const wochenStand = new Map((v?.vergleich.wochen ?? []).map((w) => [w.ab, w]));
     // A week can change in its days alone, without any item.
     const wochen = [...new Set([...jeWoche.keys(), ...(suche ? [] : wochenStand.keys())])].sort();
-    const veraltet = v && v.quelle !== "app" && (geholt?.id !== v.id ? "frueher" : geholt.angaben !== auftrag("update", quellen, zeit, feinschliffe) ? "geaendert" : null);
+    const veraltet =
+      v &&
+      v.quelle !== "app" &&
+      (geholt?.id !== v.id ? "frueher" : geholt.angaben !== auftrag("update", quellen, quellenRaenge, zeit, feinschliffe) ? "geaendert" : null);
     return (
       <div className="plan-wizard-abschnitte">
         {kontextHinweis()}
