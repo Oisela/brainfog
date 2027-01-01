@@ -4,13 +4,14 @@ import type { DateiVault } from "../../../typen/DateiVault";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
 import { DATEIEN_GEAENDERT, type Baum } from "../explorer/api";
-import { ARTEN } from "../explorer/abgleich";
+import { artenFuer } from "../explorer/abgleich";
 import { textAbgleich } from "../pdfquellen/abgleich";
 import { PdfOrdner } from "../pdfquellen/PdfOrdner";
 import { detectPlatform, type Platform } from "../update/release";
+import { uebersetze, useAppSprache } from "./appSprache";
 import {
   einstellungenDateienApi,
-  SCHALTER,
+  schalterFuer,
   type EinordnenVorschlag,
   type EinstellungenDateienApi,
   type OrdnerSchalter,
@@ -35,6 +36,8 @@ export function SeiteDateien({
   api?: EinstellungenDateienApi;
   os?: Platform;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [vaults, setVaults] = useState<DateiVault[] | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
@@ -71,7 +74,7 @@ export function SeiteDateien({
       await f();
       geaendert();
     } catch (e) {
-      if (lebtRef.current) setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e, sprache));
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) {
@@ -87,7 +90,7 @@ export function SeiteDateien({
     setLaeuft(true);
     setFehler(null);
     try {
-      const pfad = await open({ directory: true, title: "Ordner als Vault wählen" });
+      const pfad = await open({ directory: true, title: t("Ordner als Vault wählen", "Choose folder as vault") });
       if (typeof pfad === "string") {
         const e = await api.einrichten(pfad);
         await api.einlesen(e.id);
@@ -96,7 +99,7 @@ export function SeiteDateien({
         if (lebtRef.current) await laden();
       }
     } catch (e) {
-      if (lebtRef.current) setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e, sprache));
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) setLaeuft(false);
@@ -108,26 +111,40 @@ export function SeiteDateien({
       <section id="e-vaults" aria-labelledby="h-vaults">
         <h2 id="h-vaults">
           <Hilfe
-            name="Vaults"
-            text="Ordner, in denen die App arbeitet, z. B. dein Uni-Ordner in Google Drive. Die Dateien bleiben, wo sie sind. Entfernen löscht nichts, weder Dateien noch was die App über sie weiß."
+            name={t("Vaults", "Vaults")}
+            text={t(
+              "Ordner, in denen die App arbeitet, z. B. dein Uni-Ordner in Google Drive. Die Dateien bleiben, wo sie sind. Entfernen löscht nichts, weder Dateien noch was die App über sie weiß.",
+              "Folders the app works in, e.g. your university folder in Google Drive. Files stay where they are. Removing deletes nothing — neither files nor what the app knows about them.",
+            )}
           >
-            Vaults
+            {t("Vaults", "Vaults")}
           </Hilfe>
         </h2>
-        <Zeile name="Ordner" hilfe="Jeder gewählte Ordner mit allen Unterordnern.">
+        <Zeile
+          name={t("Ordner", "Folders")}
+          hilfe={t("Jeder gewählte Ordner mit allen Unterordnern.", "Every chosen folder with all subfolders.")}
+        >
           <button type="button" disabled={laeuft} onClick={() => void hinzufuegen()}>
-            Ordner hinzufügen
+            {t("Ordner hinzufügen", "Add folder")}
           </button>
         </Zeile>
-        {vaults?.length === 0 && <p className="gedaempft klein">Noch kein Vault gewählt.</p>}
+        {vaults?.length === 0 && <p className="gedaempft klein">{t("Noch kein Vault gewählt.", "No vault chosen yet.")}</p>}
         {vaults && vaults.length > 0 && (
           <ul className="pdf-ordner-liste">
             {vaults.map((v) => (
               <li key={v.id}>
-                <b>{v.name}</b> <span className="mono pfad">{v.pfad ? ohneVerbatim(v.pfad) : "auf diesem Gerät nicht eingerichtet"}</span>{" "}
+                <b>{v.name}</b>{" "}
+                <span className="mono pfad">
+                  {v.pfad ? ohneVerbatim(v.pfad) : t("auf diesem Gerät nicht eingerichtet", "not set up on this device")}
+                </span>{" "}
                 {frage === v.id ? (
                   <>
-                    <span className="klein">Es wird nichts gelöscht, weder Dateien noch was die App über sie weiß.</span>{" "}
+                    <span className="klein">
+                      {t(
+                        "Es wird nichts gelöscht, weder Dateien noch was die App über sie weiß.",
+                        "Nothing is deleted — neither files nor what the app knows about them.",
+                      )}
+                    </span>{" "}
                     <button
                       type="button"
                       disabled={laeuft}
@@ -136,21 +153,21 @@ export function SeiteDateien({
                         void machen(() => api.entfernen(v.id));
                       }}
                     >
-                      Auf allen Geräten entfernen
+                      {t("Auf allen Geräten entfernen", "Remove on all devices")}
                     </button>{" "}
                     <button type="button" disabled={laeuft} onClick={() => setFrage(null)}>
-                      Behalten
+                      {t("Behalten", "Keep")}
                     </button>
                   </>
                 ) : (
                   <button
                     type="button"
                     disabled={laeuft}
-                    aria-label={`${v.name} entfernen`}
-                    title={`${v.name} entfernen`}
+                    aria-label={t(`${v.name} entfernen`, `Remove ${v.name}`)}
+                    title={t(`${v.name} entfernen`, `Remove ${v.name}`)}
                     onClick={() => setFrage(v.id)}
                   >
-                    Entfernen
+                    {t("Entfernen", "Remove")}
                   </button>
                 )}
               </li>
@@ -176,6 +193,8 @@ export function SeiteDateien({
 
 /** The command that syncs Google Drive before the memory; stored when the field is left. */
 function DriveBefehl({ api, os }: { api: EinstellungenDateienApi; os: Platform }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const istWindows = os === "windows";
   const [text, setText] = useState<string | null>(null);
   // Track the last loaded/saved emptiness separately so clearing an explicit command does not lock the field mid-edit.
@@ -216,7 +235,7 @@ function DriveBefehl({ api, os }: { api: EinstellungenDateienApi; os: Platform }
       setGespeichertLeer(teile.length === 0);
       melde("drive-befehl");
     } catch (e) {
-      if (lebtRef.current && seq === speicherSeqRef.current) setFehler(fehlerText(e));
+      if (lebtRef.current && seq === speicherSeqRef.current) setFehler(fehlerText(e, sprache));
     }
   }
 
@@ -225,20 +244,32 @@ function DriveBefehl({ api, os }: { api: EinstellungenDateienApi; os: Platform }
       <div className="einstellung-text">
         <span className="einstellung-name">
           <Hilfe
-            name="Abgleich mit Google Drive"
+            name={t("Abgleich mit Google Drive", "Sync with Google Drive")}
             text={
               istWindows
-                ? "Unter Windows übernimmt Google Drive für Desktop den Abgleich selbst. Ein Klick auf das Abgleich-Symbol liest deine Vaults nur neu ein; ein eigener Drive-Befehl ist nicht nötig."
-                : "Ein Klick auf das Abgleich-Symbol startet zuerst diesen Befehl, damit z. B. Google Drive neue Dateien auf den Rechner holt, z. B. systemctl --user start rclone-gdrive-bisync.service. Danach liest die App deine Vaults neu ein; ist das Feld leer, liest sie nur ein."
+                ? t(
+                    "Unter Windows übernimmt Google Drive für Desktop den Abgleich selbst. Ein Klick auf das Abgleich-Symbol liest deine Vaults nur neu ein; ein eigener Drive-Befehl ist nicht nötig.",
+                    "On Windows, Google Drive for Desktop handles syncing itself. Clicking the sync icon simply rescans your vaults; no custom Drive command is needed.",
+                  )
+                : t(
+                    "Ein Klick auf das Abgleich-Symbol startet zuerst diesen Befehl, damit z. B. Google Drive neue Dateien auf den Rechner holt, z. B. systemctl --user start rclone-gdrive-bisync.service. Danach liest die App deine Vaults neu ein; ist das Feld leer, liest sie nur ein.",
+                    "Clicking the sync icon runs this command first so e.g. Google Drive fetches new files onto your computer, e.g. systemctl --user start rclone-gdrive-bisync.service. Afterwards the app rescans your vaults; if left empty, it only rescans.",
+                  )
             }
           >
-            <label htmlFor="drive-befehl">Abgleich mit Google Drive</label>
+            <label htmlFor="drive-befehl">{t("Abgleich mit Google Drive", "Sync with Google Drive")}</label>
           </Hilfe>
         </span>
         <span className="einstellung-beschreibung">
           {istWindows
-            ? "Unter Windows übernimmt Google Drive für Desktop den Abgleich selbst. Leer: kein zusätzlicher Drive-Schritt."
-            : "Der Befehl, den das Abgleich-Symbol zuerst startet: Programm und Argumente, ohne Shell. Leer: kein Drive-Schritt."}
+            ? t(
+                "Unter Windows übernimmt Google Drive für Desktop den Abgleich selbst. Leer: kein zusätzlicher Drive-Schritt.",
+                "On Windows, Google Drive for Desktop handles syncing itself. Empty: no extra Drive step.",
+              )
+            : t(
+                "Der Befehl, den das Abgleich-Symbol zuerst startet: Programm und Argumente, ohne Shell. Leer: kein Drive-Schritt.",
+                "Command started first by the sync icon: program and arguments, no shell. Empty: no Drive step.",
+              )}
         </span>
         {fehler && (
           <span className="fehler klein" role="alert">
@@ -265,6 +296,8 @@ function DriveBefehl({ api, os }: { api: EinstellungenDateienApi; os: Platform }
 
 /** The folders of one vault on the left, what holds for the chosen one on the right. */
 function VaultOrdner({ vault, api }: { vault: DateiVault; api: EinstellungenDateienApi }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [baum, setBaum] = useState<Baum | null>(null);
   const [gewaehlt, setGewaehlt] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -293,8 +326,12 @@ function VaultOrdner({ vault, api }: { vault: DateiVault; api: EinstellungenDate
   const wahl = gewaehlt ?? baum?.ordner[0] ?? null;
   return (
     <section aria-labelledby={h}>
-      <h2 id={h}>Ordner in {vault.name}</h2>
-      {baum && baum.ordner.length > 0 && <p className="klein gedaempft">Klick auf einen Ordner: rechts steht, was dort gilt.</p>}
+      <h2 id={h}>{t(`Ordner in ${vault.name}`, `Folders in ${vault.name}`)}</h2>
+      {baum && baum.ordner.length > 0 && (
+        <p className="klein gedaempft">
+          {t("Klick auf einen Ordner: rechts steht, was dort gilt.", "Click a folder: its rules appear on the right.")}
+        </p>
+      )}
       {fehler && (
         <p className="fehler klein" role="alert">
           {fehler}
@@ -302,7 +339,7 @@ function VaultOrdner({ vault, api }: { vault: DateiVault; api: EinstellungenDate
       )}
       {baum && (
         <div className="dateien-ordner">
-          <ul className="dateien-ordner-liste" aria-label={`Ordner in ${vault.name}`}>
+          <ul className="dateien-ordner-liste" aria-label={t(`Ordner in ${vault.name}`, `Folders in ${vault.name}`)}>
             {baum.ordner.map((o) => (
               <li key={o} style={{ paddingLeft: `${o.split("/").length - 1}em` }}>
                 <button
@@ -335,6 +372,8 @@ function OrdnerFeld({
   api: EinstellungenDateienApi;
   danach: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [s, setS] = useState<OrdnerSchalter | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
@@ -371,7 +410,7 @@ function OrdnerFeld({
       geaendert();
       if (lebtRef.current) danach();
     } catch (e) {
-      if (lebtRef.current) setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e, sprache));
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) {
@@ -384,22 +423,29 @@ function OrdnerFeld({
   return (
     <div className="dateien-ordner-feld">
       <h3>{ordner}</h3>
-      <p className="klein gedaempft">Was hier gilt. Alles lässt sich jederzeit zurückstellen, es geht nichts verloren.</p>
+      <p className="klein gedaempft">
+        {t(
+          "Was hier gilt. Alles lässt sich jederzeit zurückstellen, es geht nichts verloren.",
+          "What applies here. Everything can be changed back anytime; nothing is lost.",
+        )}
+      </p>
       {s &&
-        SCHALTER.filter((x) => oben || x.schalter !== "cortex").map((x) => (
-          <div key={x.schalter} className="einstellung">
-            <div className="einstellung-text">
-              <span className="einstellung-name">{x.titel}</span>
-              <span className="einstellung-beschreibung">{x.text}</span>
+        schalterFuer(sprache)
+          .filter((x) => oben || x.schalter !== "cortex")
+          .map((x) => (
+            <div key={x.schalter} className="einstellung">
+              <div className="einstellung-text">
+                <span className="einstellung-name">{x.titel}</span>
+                <span className="einstellung-beschreibung">{x.text}</span>
+              </div>
+              <div className="einstellung-wert">
+                <Schalter an={s[x.schalter]} disabled={laeuft} onWechsel={(an) => void wechsel(x.schalter, an)}>
+                  {/* The name stands on the left already; here only for screen readers. */}
+                  <span className="visuell-verborgen">{x.titel}</span>
+                </Schalter>
+              </div>
             </div>
-            <div className="einstellung-wert">
-              <Schalter an={s[x.schalter]} disabled={laeuft} onWechsel={(an) => void wechsel(x.schalter, an)}>
-                {/* The name stands on the left already; here only for screen readers. */}
-                <span className="visuell-verborgen">{x.titel}</span>
-              </Schalter>
-            </div>
-          </div>
-        ))}
+          ))}
       {fehler && (
         <p className="fehler klein" role="alert">
           {fehler}
@@ -417,6 +463,9 @@ interface VorschlagZeile extends EinordnenVorschlag {
 
 /** "Ordner einordnen lassen": Claude proposes, nothing is filed before the user's yes per file. */
 export function Einordnen({ vault, ordner, api }: { vault: string; ordner: string; api: EinstellungenDateienApi }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const arten = artenFuer(sprache);
   const [zeilen, setZeilen] = useState<VorschlagZeile[] | null>(null);
   const [mehr, setMehr] = useState(0);
   const [laeuft, setLaeuft] = useState(false);
@@ -443,7 +492,7 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
       setMehr(e.mehr);
       setErledigt(0);
     } catch (e) {
-      if (lebtRef.current) setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e, sprache));
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) setLaeuft(false);
@@ -469,7 +518,7 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
           setZeilen((alt) => alt?.filter((x) => x.kennung !== z.kennung) ?? null);
           setErledigt((n) => n + 1);
         } catch (e) {
-          if (lebtRef.current) setFehler(`${z.pfad}: ${fehlerText(e)}`);
+          if (lebtRef.current) setFehler(`${z.pfad}: ${fehlerText(e, sprache)}`);
           break;
         }
       }
@@ -482,9 +531,15 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
 
   return (
     <div className="einordnen">
-      <Zeile name="Ordner einordnen lassen" hilfe="Claude sieht nur die Namen der Dateien dieses Ordners und schlägt vor, was jede ist und von wem. Eingetragen wird erst, was du bestätigst.">
+      <Zeile
+        name={t("Ordner einordnen lassen", "Classify folder")}
+        hilfe={t(
+          "Claude sieht nur die Namen der Dateien dieses Ordners und schlägt vor, was jede ist und von wem. Eingetragen wird erst, was du bestätigst.",
+          "Claude only sees the filenames in this folder and suggests what each file is and where it comes from. Nothing is saved until you confirm.",
+        )}
+      >
         <button type="button" disabled={laeuft} onClick={() => void vorschlagen()}>
-          {laeuft ? "Claude ordnet ein …" : "Ordner einordnen lassen"}
+          {laeuft ? t("Claude ordnet ein …", "Claude is classifying …") : t("Ordner einordnen lassen", "Classify folder")}
         </button>
       </Zeile>
       {fehler && (
@@ -494,7 +549,7 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
       )}
       {erledigt > 0 && (
         <p className="klein erfolg" role="status">
-          {erledigt} eingetragen.
+          {t(`${erledigt} eingetragen.`, `${erledigt} saved.`)}
         </p>
       )}
       {zeilen && zeilen.length > 0 && (
@@ -502,9 +557,9 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
           <table className="einordnen-liste">
             <thead>
               <tr>
-                <th>Datei</th>
-                <th>Art</th>
-                <th>Herkunft</th>
+                <th>{t("Datei", "File")}</th>
+                <th>{t("Art", "Type")}</th>
+                <th>{t("Herkunft", "Source")}</th>
                 <th />
               </tr>
             </thead>
@@ -513,8 +568,13 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
                 <tr key={z.kennung}>
                   <td className="mono">{z.pfad.slice(ordner.length + 1)}</td>
                   <td>
-                    <select aria-label={`Art von ${z.pfad}`} value={z.art} disabled={laeuft} onChange={(e) => aendere(z.kennung, { art: e.target.value })}>
-                      {Object.entries(ARTEN).map(([id, name]) => (
+                    <select
+                      aria-label={t(`Art von ${z.pfad}`, `Type of ${z.pfad}`)}
+                      value={z.art}
+                      disabled={laeuft}
+                      onChange={(e) => aendere(z.kennung, { art: e.target.value })}
+                    >
+                      {Object.entries(arten).map(([id, name]) => (
                         <option key={id} value={id}>
                           {name}
                         </option>
@@ -523,7 +583,7 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
                   </td>
                   <td>
                     <input
-                      aria-label={`Herkunft von ${z.pfad}`}
+                      aria-label={t(`Herkunft von ${z.pfad}`, `Source of ${z.pfad}`)}
                       value={z.herkunft ?? ""}
                       maxLength={120}
                       disabled={laeuft}
@@ -534,11 +594,11 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
                     <button
                       type="button"
                       disabled={laeuft}
-                      aria-label={`${z.pfad} bestätigen`}
-                      title={`${z.pfad} bestätigen`}
+                      aria-label={t(`${z.pfad} bestätigen`, `Confirm ${z.pfad}`)}
+                      title={t(`${z.pfad} bestätigen`, `Confirm ${z.pfad}`)}
                       onClick={() => void ja([z])}
                     >
-                      Ja
+                      {t("Ja", "Yes")}
                     </button>
                   </td>
                 </tr>
@@ -546,12 +606,16 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
             </tbody>
           </table>
           <button type="button" disabled={laeuft} onClick={() => void ja(zeilen)}>
-            Alle bestätigen
+            {t("Alle bestätigen", "Confirm all")}
           </button>
         </>
       )}
-      {zeilen?.length === 0 && erledigt === 0 && <p className="klein gedaempft">Keine Vorschläge.</p>}
-      {mehr > 0 && <p className="klein gedaempft">{mehr} weitere Dateien kommen beim nächsten Mal dran.</p>}
+      {zeilen?.length === 0 && erledigt === 0 && <p className="klein gedaempft">{t("Keine Vorschläge.", "No suggestions.")}</p>}
+      {mehr > 0 && (
+        <p className="klein gedaempft">
+          {t(`${mehr} weitere Dateien kommen beim nächsten Mal dran.`, `${mehr} more files will be handled next time.`)}
+        </p>
+      )}
     </div>
   );
 }

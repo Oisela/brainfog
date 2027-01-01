@@ -176,18 +176,21 @@ function SpielerSkizze({ d, t }: { d: Darstellung; t: (de: string, en: string) =
 }
 
 /** „in 12 Tagen“, „heute“ or „vorbei“ for the day of an exam. */
-export function terminStand(iso: string, heute: Date = new Date()): string {
+export function terminStand(iso: string, heute: Date = new Date(), sprache: AppSprache = "de"): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  if (!m) return "offen";
+  if (!m) return uebersetze(sprache, "offen", "open");
   const tag = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   const jetzt = Date.UTC(heute.getFullYear(), heute.getMonth(), heute.getDate());
   const tage = Math.round((tag - jetzt) / 86_400_000);
-  if (tage < 0) return "vorbei";
-  if (tage === 0) return "heute";
-  return tage === 1 ? "morgen" : `in ${tage} Tagen`;
+  if (tage < 0) return uebersetze(sprache, "vorbei", "past");
+  if (tage === 0) return uebersetze(sprache, "heute", "today");
+  if (tage === 1) return uebersetze(sprache, "morgen", "tomorrow");
+  return uebersetze(sprache, `in ${tage} Tagen`, `in ${tage} days`);
 }
 
 function Pruefungstermine() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [faecher, setFaecher] = useState<FachZeile[] | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   useEffect(() => {
@@ -196,25 +199,33 @@ function Pruefungstermine() {
       (e) => setFehler(String(e)),
     );
   }, []);
-  if (fehler) return <p className="fehler klein">Termine konnten nicht gelesen werden: {fehler}</p>;
-  if (!faecher) return <p className="gedaempft klein">Termine werden gelesen …</p>;
-  if (faecher.length === 0) return <p className="gedaempft klein">Noch keine Fächer im Vault.</p>;
+  if (fehler) {
+    return (
+      <p className="fehler klein">
+        {t("Termine konnten nicht gelesen werden:", "Could not load exam dates:")} {fehler}
+      </p>
+    );
+  }
+  if (!faecher) return <p className="gedaempft klein">{t("Termine werden gelesen …", "Loading exam dates …")}</p>;
+  if (faecher.length === 0) return <p className="gedaempft klein">{t("Noch keine Fächer im Vault.", "No subjects in the vault yet.")}</p>;
   return (
     <table className="termin-tabelle ausblick-tabelle">
       <thead>
         <tr>
-          <th scope="col">Fach</th>
-          <th scope="col">Termin</th>
-          <th scope="col">Stand</th>
+          <th scope="col">{t("Fach", "Subject")}</th>
+          <th scope="col">{t("Termin", "Date")}</th>
+          <th scope="col">{t("Stand", "Status")}</th>
         </tr>
       </thead>
       <tbody>
         {faecher.map((f) => (
           <tr key={f.id}>
             <td>{f.titel}</td>
-            <td className={f.datum ? "termin" : "termin gedaempft"}>{f.datum ? datumText(f.datum) : "kein Termin"}</td>
+            <td className={f.datum ? "termin" : "termin gedaempft"}>
+              {f.datum ? datumText(f.datum, sprache) : t("kein Termin", "no date")}
+            </td>
             <td>
-              <SymbolBild name="uhr" groesse={14} /> {f.datum ? terminStand(f.datum) : "offen"}
+              <SymbolBild name="uhr" groesse={14} /> {f.datum ? terminStand(f.datum, new Date(), sprache) : t("offen", "open")}
             </td>
           </tr>
         ))}
@@ -662,33 +673,47 @@ function SeiteDarstellung() {
 }
 
 function SeiteLernen() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
     <>
       <section id="e-lernen" aria-labelledby="h-lernzeit">
-        <h2 id="h-lernzeit">Lernzeit & Tagesziel</h2>
+        <h2 id="h-lernzeit">{t("Lernzeit & Tagesziel", "Study time & daily goal")}</h2>
         <Tagesgrenze />
         <LernzeitJeTag />
       </section>
       <section id="e-pausen" aria-labelledby="h-pausen">
-        <h2 id="h-pausen">Timer & Pausen</h2>
+        <h2 id="h-pausen">{t("Timer & Pausen", "Timer & breaks")}</h2>
         <PausenEinstellung />
       </section>
       <section id="e-karten" aria-labelledby="h-karten">
-        <h2 id="h-karten">Karten (Wiederholen)</h2>
+        <h2 id="h-karten">{t("Karten (Wiederholen)", "Cards (review)")}</h2>
         <KartenGrenzenEinstellung />
       </section>
       <section id="e-stufen" aria-labelledby="h-stufen">
         <h2 id="h-stufen">
-          <Hilfe name="Stufen" text="Wie sicher du ein Thema auf dieser Stufe noch weißt, wenn es wiederkommt (Ziel-Behaltensrate). Höher heißt öfter. In den letzten drei Wochen vor der Prüfung gilt mindestens 0,92.">
-            Stufen
+          <Hilfe
+            name={t("Stufen", "Levels")}
+            text={t(
+              "Wie sicher du ein Thema auf dieser Stufe noch weißt, wenn es wiederkommt (Ziel-Behaltensrate). Höher heißt öfter. In den letzten drei Wochen vor der Prüfung gilt mindestens 0,92.",
+              "How reliably you should still recall a topic at this level when it returns (target retention). Higher means more frequent reviews. In the last three weeks before an exam, at least 0.92 applies.",
+            )}
+          >
+            {t("Stufen", "Levels")}
           </Hilfe>
         </h2>
         <StufenZahlen />
       </section>
       <section id="e-termine" aria-labelledby="h-termine">
         <h2 id="h-termine">
-          <Hilfe name="Prüfungstermine" text="Kommen aus dem Feld datum im Fach. Ändern geht im Fach selbst.">
-            Prüfungstermine
+          <Hilfe
+            name={t("Prüfungstermine", "Exam dates")}
+            text={t(
+              "Kommen aus dem Feld datum im Fach. Ändern geht im Fach selbst.",
+              "Taken from the subject's date field. You can edit them inside the subject itself.",
+            )}
+          >
+            {t("Prüfungstermine", "Exam dates")}
           </Hilfe>
         </h2>
         <Pruefungstermine />
@@ -696,7 +721,10 @@ function SeiteLernen() {
       <section id="e-heute" aria-labelledby="h-auf-heute">
         <details className="einst-alt">
           <summary id="h-auf-heute" className="klein gedaempft">
-            Wetter, Kalender & Nachrichten (derzeit auf Home ausgeblendet)
+            {t(
+              "Wetter, Kalender & Nachrichten (derzeit auf Home ausgeblendet)",
+              "Weather, calendar & news (currently hidden on Home)",
+            )}
           </summary>
           <WetterEinstellung />
           <KalenderEinstellung />
@@ -704,7 +732,7 @@ function SeiteLernen() {
         </details>
       </section>
       <section id="e-zuruecksetzen" aria-labelledby="h-zuruecksetzen">
-        <h2 id="h-zuruecksetzen">Lernstand zurücksetzen</h2>
+        <h2 id="h-zuruecksetzen">{t("Lernstand zurücksetzen", "Reset learning progress")}</h2>
         <LernstandZuruecksetzen />
       </section>
     </>
@@ -712,14 +740,22 @@ function SeiteLernen() {
 }
 
 function SeiteVerbindungen() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
     <>
       <VerbindungenEinstellung />
       <ChatGptAnmeldung />
       <section id="e-budget" aria-labelledby="h-budget">
         <h2 id="h-budget">
-          <Hilfe name="Budget" text="Gesamtgrenze für alle Verbindungen, die je Aufruf kosten. Jede davon kann unter Verbindungen zusätzlich eine eigene Obergrenze haben. Verbindungen ohne Kosten je Aufruf zählen hier nicht.">
-            Budget
+          <Hilfe
+            name={t("Budget", "Budget")}
+            text={t(
+              "Gesamtgrenze für alle Verbindungen, die je Aufruf kosten. Jede davon kann unter Verbindungen zusätzlich eine eigene Obergrenze haben. Verbindungen ohne Kosten je Aufruf zählen hier nicht.",
+              "Overall cap for all pay-per-call connections. Each connection can also have its own limit under Connections. Connections without per-call costs do not count here.",
+            )}
+          >
+            {t("Budget", "Budget")}
           </Hilfe>
         </h2>
         <BudgetEinstellung />
@@ -729,6 +765,8 @@ function SeiteVerbindungen() {
 }
 
 function SeiteTutor({ onSeite }: { onSeite: (s: SeiteId) => void }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
     <>
       <TutorModelle
@@ -738,12 +776,18 @@ function SeiteTutor({ onSeite }: { onSeite: (s: SeiteId) => void }) {
         }}
       />
       <section id="e-tutor" aria-labelledby="h-tutor">
-        <h2 id="h-tutor">Sitzungen</h2>
+        <h2 id="h-tutor">{t("Sitzungen", "Sessions")}</h2>
         <TutorStandard />
         <RedemengeEinstellung />
-        <Zeile name="Verbindung" hilfe="Schlüssel, Abos und welche Verbindung ein Tutor nutzt.">
+        <Zeile
+          name={t("Verbindung", "Connection")}
+          hilfe={t(
+            "Schlüssel, Abos und welche Verbindung ein Tutor nutzt.",
+            "Keys, subscriptions, and which connection a tutor uses.",
+          )}
+        >
           <button type="button" className="verweis" onClick={() => onSeite("verbindungen")}>
-            Unter Verbindungen & MCP
+            {t("Unter Verbindungen & MCP", "Under Connections & MCP")}
           </button>
         </Zeile>
       </section>
@@ -754,27 +798,32 @@ function SeiteTutor({ onSeite }: { onSeite: (s: SeiteId) => void }) {
 
 function SeiteUeber({ onSeite, onDatenUpdate }: { onSeite: (s: SeiteId) => void; onDatenUpdate: () => void }) {
   const { vault } = useVault();
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
     <>
       <section id="e-ueber" aria-labelledby="h-ueber">
-        <h2 id="h-ueber">Über die App</h2>
+        <h2 id="h-ueber">{t("Über die App", "About the app")}</h2>
         <VersionInfo />
         <WasIstNeu onSeite={onSeite} />
         <UpdateBereich mitStaenden={false} onSeiteDaten={onDatenUpdate} />
       </section>
       <section id="e-geraet" aria-labelledby="h-geraet">
-        <h2 id="h-geraet">Vault und Gerät</h2>
-        <Zeile name="Vault-Ordner" hilfe="Alles, was du lernst, liegt in diesem Ordner.">
+        <h2 id="h-geraet">{t("Vault und Gerät", "Vault and device")}</h2>
+        <Zeile
+          name={t("Vault-Ordner", "Vault folder")}
+          hilfe={t("Alles, was du lernst, liegt in diesem Ordner.", "Everything you study is stored in this folder.")}
+        >
           <button type="button" className="verweis" onClick={() => onSeite("dateien")}>
-            Wechseln unter Dateien & Daten
+            {t("Wechseln unter Dateien & Daten", "Switch under Files & Data")}
           </button>
         </Zeile>
         <p className="mono pfad" data-testid="vault-pfad">
           {vault.root}
         </p>
         <GeraetEinstellung />
-        <Zeile name="Format" hilfe="Version des Datenformats im Vault.">
-          <span className="gedaempft">Schema {vault.schema}</span>
+        <Zeile name={t("Format", "Format")} hilfe={t("Version des Datenformats im Vault.", "Version of the vault data format.")}>
+          <span className="gedaempft">{t(`Schema ${vault.schema}`, `Schema ${vault.schema}`)}</span>
         </Zeile>
       </section>
       {vault.test && <BrettProbe />}

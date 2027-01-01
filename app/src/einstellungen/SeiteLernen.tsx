@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
+import { uebersetze, useAppSprache } from "./appSprache";
 import {
   kartenGrenzenLesen,
   kartenGrenzenSetzen,
@@ -17,18 +18,24 @@ import { fehlerText, grenzeAusEingabe, lernzeitAnteil, lernzeitText } from "./me
 
 /** Today's learning time, quiet: a sentence and a thin bar, no alarm colors. */
 export function LernzeitAnzeige({ l }: { l: LernzeitHeute }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const anteil = lernzeitAnteil(l);
   return (
     <div className="lernzeit" data-testid="lernzeit-heute">
       <span className="lernzeit-text">
-        {lernzeitText(l)}
-        {l.erreicht && <span className="gedaempft"> · Obergrenze erreicht, Zeit für eine Pause</span>}
+        {lernzeitText(l, sprache)}
+        {l.erreicht && (
+          <span className="gedaempft">
+            {t(" · Obergrenze erreicht, Zeit für eine Pause", " · Daily limit reached, time for a break")}
+          </span>
+        )}
       </span>
       {anteil !== null && (
         <span
           className="lernzeit-balken"
           role="meter"
-          aria-label="Lernzeit heute"
+          aria-label={t("Lernzeit heute", "Study time today")}
           aria-valuemin={0}
           aria-valuemax={l.grenze_min ?? 0}
           aria-valuenow={Math.min(l.minuten, l.grenze_min ?? 0)}
@@ -42,6 +49,8 @@ export function LernzeitAnzeige({ l }: { l: LernzeitHeute }) {
 
 /** Daily limit in minutes (empty = none) and today's learning time beside it. */
 export function Tagesgrenze() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [gespeichert, setGespeichert] = useState<number | null | undefined>(undefined);
   const [eingabe, setEingabe] = useState("");
   const [heute, setHeute] = useState<LernzeitHeute | "laedt" | "fehlt">("laedt");
@@ -71,7 +80,7 @@ export function Tagesgrenze() {
     };
   }, []);
 
-  const geprueft = grenzeAusEingabe(eingabe);
+  const geprueft = grenzeAusEingabe(eingabe, sprache);
   const geaendert = "minuten" in geprueft && gespeichert !== undefined && geprueft.minuten !== gespeichert;
 
   async function speichere(e: FormEvent) {
@@ -87,11 +96,14 @@ export function Tagesgrenze() {
       await tagesgrenzeSetzen(geprueft.minuten);
       if (!lebtRef.current) return;
       setGespeichert(geprueft.minuten);
-      setMeldung({ text: geprueft.minuten === null ? "Keine Obergrenze mehr." : "Gespeichert.", fehler: false });
+      setMeldung({
+        text: geprueft.minuten === null ? t("Keine Obergrenze mehr.", "Daily limit removed.") : t("Gespeichert.", "Saved."),
+        fehler: false,
+      });
       const neuHeute = await lernzeitHeute().catch(() => "fehlt" as const);
       if (lebtRef.current) setHeute(neuHeute);
     } catch (err) {
-      if (lebtRef.current) setMeldung({ text: fehlerText(err), fehler: true });
+      if (lebtRef.current) setMeldung({ text: fehlerText(err, sprache), fehler: true });
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) setLaeuft(false);
@@ -102,9 +114,15 @@ export function Tagesgrenze() {
     <>
       <form className="einstellung" onSubmit={(e) => void speichere(e)}>
         <div className="einstellung-text">
-          <Hilfe name="Tagesobergrenze" text="Minuten Lernzeit pro Tag, für alle Geräte (steht im Vault). „Heute“ sagt erst etwas, wenn du sie erreichst. Leer lassen für keine Grenze.">
+          <Hilfe
+            name={t("Tagesobergrenze", "Daily limit")}
+            text={t(
+              "Minuten Lernzeit pro Tag, für alle Geräte (steht im Vault). „Heute“ sagt erst etwas, wenn du sie erreichst. Leer lassen für keine Grenze.",
+              "Minutes of study time per day, across all devices (stored in the vault). Today only speaks up when you reach it. Leave empty for no limit.",
+            )}
+          >
             <label className="einstellung-name" htmlFor="tagesgrenze">
-              Tagesobergrenze
+              {t("Tagesobergrenze", "Daily limit")}
             </label>
           </Hilfe>
         </div>
@@ -114,7 +132,7 @@ export function Tagesgrenze() {
               id="tagesgrenze"
               inputMode="numeric"
               autoComplete="off"
-              placeholder="keine"
+              placeholder={t("keine", "none")}
               value={eingabe}
               disabled={gespeichert === undefined || laeuft}
               aria-invalid={"fehler" in geprueft}
@@ -127,7 +145,7 @@ export function Tagesgrenze() {
             <span className="gedaempft">min</span>
           </span>
           <button type="submit" disabled={!geaendert || laeuft}>
-            Speichern
+            {t("Speichern", "Save")}
           </button>
         </div>
       </form>
@@ -140,9 +158,9 @@ export function Tagesgrenze() {
         {meldung?.text ?? ("fehler" in geprueft ? geprueft.fehler : "")}
       </p>
       {heute === "laedt" ? (
-        <p className="klein gedaempft">Lernzeit von heute wird gelesen …</p>
+        <p className="klein gedaempft">{t("Lernzeit von heute wird gelesen …", "Loading today's study time …")}</p>
       ) : heute === "fehlt" ? (
-        <p className="klein gedaempft">Die Lernzeit von heute ließ sich nicht lesen.</p>
+        <p className="klein gedaempft">{t("Die Lernzeit von heute ließ sich nicht lesen.", "Could not load today's study time.")}</p>
       ) : (
         <LernzeitAnzeige l={heute} />
       )}
@@ -152,6 +170,8 @@ export function Tagesgrenze() {
 
 /** Length of work and break; saved on leaving a field, for all devices. */
 export function PausenEinstellung() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [l, setL] = useState<PomodoroLaengen | null>(null);
   const [an, setAn] = useState(true);
   const [arbeit, setArbeit] = useState("");
@@ -209,7 +229,10 @@ export function PausenEinstellung() {
         p > 60
       ) {
         setMeldung({
-          text: "Bitte ganze Minuten eintragen: Arbeit 1 bis 240, Pause 1 bis 60.",
+          text: t(
+            "Bitte ganze Minuten eintragen: Arbeit 1 bis 240, Pause 1 bis 60.",
+            "Please enter whole minutes: work 1 to 240, break 1 to 60.",
+          ),
           fehler: true,
         });
         return;
@@ -230,9 +253,9 @@ export function PausenEinstellung() {
           text:
             neuAn !== undefined
               ? neuAn
-                ? "Pausen eingeschaltet."
-                : "Pausen ausgeschaltet."
-              : "Gespeichert.",
+                ? t("Pausen eingeschaltet.", "Breaks enabled.")
+                : t("Pausen ausgeschaltet.", "Breaks disabled.")
+              : t("Gespeichert.", "Saved."),
           fehler: false,
         });
       } catch (err) {
@@ -241,7 +264,7 @@ export function PausenEinstellung() {
           anRef.current = basis.an;
           setAn(basis.an);
         }
-        setMeldung({ text: fehlerText(err), fehler: true });
+        setMeldung({ text: fehlerText(err, sprache), fehler: true });
       }
     });
     kette.current = naechste;
@@ -253,26 +276,32 @@ export function PausenEinstellung() {
       <div className="einstellung">
         <div className="einstellung-text">
           <Hilfe
-            name="Pausen"
-            text="Erinnert regelmäßig an eine Pause. Die Uhr zählt nur echte Lernzeit in einer Lektion, einer Runde Karten oder beim Tutor, und nie in der Probeprüfung."
+            name={t("Pausen", "Breaks")}
+            text={t(
+              "Erinnert regelmäßig an eine Pause. Die Uhr zählt nur echte Lernzeit in einer Lektion, einer Runde Karten oder beim Tutor, und nie in der Probeprüfung.",
+              "Reminds you to take regular breaks. The timer only counts actual study time in a lesson, card review, or tutor session, and never during a mock exam.",
+            )}
           >
-            <span className="einstellung-name">Pausen</span>
+            <span className="einstellung-name">{t("Pausen", "Breaks")}</span>
           </Hilfe>
         </div>
         <div className="einstellung-wert">
           <Schalter an={an} disabled={!l} onWechsel={(w) => void speichere(w)}>
-            Pausen
+            {t("Pausen", "Breaks")}
           </Schalter>
         </div>
       </div>
       <div className="einstellung">
         <div className="einstellung-text">
           <Hilfe
-            name="Lernen bis zur Pause"
-            text="Minuten echter Lernzeit. Die Uhr läuft nur in einer Lektion, einer Runde Karten oder beim Tutor, und nie in der Probeprüfung."
+            name={t("Lernen bis zur Pause", "Study until break")}
+            text={t(
+              "Minuten echter Lernzeit. Die Uhr läuft nur in einer Lektion, einer Runde Karten oder beim Tutor, und nie in der Probeprüfung.",
+              "Minutes of actual study time. The timer only runs in a lesson, card review, or tutor session, and never during a mock exam.",
+            )}
           >
             <label className="einstellung-name" htmlFor="pomodoro-arbeit">
-              Lernen bis zur Pause
+              {t("Lernen bis zur Pause", "Study until break")}
             </label>
           </Hilfe>
         </div>
@@ -296,9 +325,12 @@ export function PausenEinstellung() {
       </div>
       <div className="einstellung">
         <div className="einstellung-text">
-          <Hilfe name="Länge der Pause" text="Überspringen geht jederzeit mit einem Klick oder Esc.">
+          <Hilfe
+            name={t("Länge der Pause", "Break length")}
+            text={t("Überspringen geht jederzeit mit einem Klick oder Esc.", "You can skip a break anytime with one click or Esc.")}
+          >
             <label className="einstellung-name" htmlFor="pomodoro-pause">
-              Länge der Pause
+              {t("Länge der Pause", "Break length")}
             </label>
           </Hilfe>
         </div>
@@ -331,6 +363,8 @@ export function PausenEinstellung() {
 
 /** Limits of the daily round of cards; saved on leaving a field, for all devices. */
 export function KartenGrenzenEinstellung() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [g, setG] = useState<KartenGrenzen | null>(null);
   const [minuten, setMinuten] = useState("");
   const [neue, setNeue] = useState("");
@@ -382,7 +416,10 @@ export function KartenGrenzenEinstellung() {
       const r = zahl(mcRichtigRef.current);
       if (!Number.isInteger(m) || !Number.isInteger(n) || !Number.isInteger(r) || m < 1 || n < 0 || r < 1) {
         setMeldung({
-          text: "Bitte ganze Zahlen eintragen: mindestens 1 Minute, neue Karten ab 0, mindestens 1 richtige Antwort.",
+          text: t(
+            "Bitte ganze Zahlen eintragen: mindestens 1 Minute, neue Karten ab 0, mindestens 1 richtige Antwort.",
+            "Please enter whole numbers: at least 1 minute, new cards from 0, at least 1 correct answer.",
+          ),
           fehler: true,
         });
         return;
@@ -394,9 +431,9 @@ export function KartenGrenzenEinstellung() {
         if (!lebtRef.current) return;
         gRef.current = neu;
         setG(neu);
-        setMeldung({ text: "Gespeichert.", fehler: false });
+        setMeldung({ text: t("Gespeichert.", "Saved."), fehler: false });
       } catch (err) {
-        if (lebtRef.current) setMeldung({ text: fehlerText(err), fehler: true });
+        if (lebtRef.current) setMeldung({ text: fehlerText(err, sprache), fehler: true });
       }
     });
     kette.current = naechste;
@@ -407,9 +444,15 @@ export function KartenGrenzenEinstellung() {
     <div className="stapel" data-testid="karten-grenzen">
       <div className="einstellung">
         <div className="einstellung-text">
-          <Hilfe name="Karten: Minuten pro Tag" text="So viel Zeit plant die Wiederholungs-Runde höchstens ein.">
+          <Hilfe
+            name={t("Karten: Minuten pro Tag", "Cards: minutes per day")}
+            text={t(
+              "So viel Zeit plant die Wiederholungs-Runde höchstens ein.",
+              "Maximum time planned for the daily review round.",
+            )}
+          >
             <label className="einstellung-name" htmlFor="karten-minuten">
-              Karten: Minuten pro Tag
+              {t("Karten: Minuten pro Tag", "Cards: minutes per day")}
             </label>
           </Hilfe>
         </div>
@@ -432,9 +475,12 @@ export function KartenGrenzenEinstellung() {
       </div>
       <div className="einstellung">
         <div className="einstellung-text">
-          <Hilfe name="Neue Karten pro Tag" text="0 pausiert neue Karten, fällige kommen weiter.">
+          <Hilfe
+            name={t("Neue Karten pro Tag", "New cards per day")}
+            text={t("0 pausiert neue Karten, fällige kommen weiter.", "0 pauses new cards; due cards still appear.")}
+          >
             <label className="einstellung-name" htmlFor="karten-neue">
-              Neue Karten pro Tag
+              {t("Neue Karten pro Tag", "New cards per day")}
             </label>
           </Hilfe>
         </div>
@@ -457,9 +503,15 @@ export function KartenGrenzenEinstellung() {
       </div>
       <div className="einstellung">
         <div className="einstellung-text">
-          <Hilfe name="Richtige Antworten bis zur freien Abfrage" text="Karten, die du selbst können sollst, kommen zuerst als Multiple Choice. Nach so vielen richtigen Antworten in Folge kommen sie ohne Optionen.">
+          <Hilfe
+            name={t("Richtige Antworten bis zur freien Abfrage", "Correct answers before free recall")}
+            text={t(
+              "Karten, die du selbst können sollst, kommen zuerst als Multiple Choice. Nach so vielen richtigen Antworten in Folge kommen sie ohne Optionen.",
+              "Cards you should recall freely start as multiple choice. After this many correct answers in a row, they appear without options.",
+            )}
+          >
             <label className="einstellung-name" htmlFor="karten-mc-richtig">
-              Richtige Antworten bis zur freien Abfrage
+              {t("Richtige Antworten bis zur freien Abfrage", "Correct answers before free recall")}
             </label>
           </Hilfe>
         </div>
