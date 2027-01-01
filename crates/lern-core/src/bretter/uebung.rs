@@ -1482,6 +1482,133 @@ pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
     Ok(a)
 }
 
+/// Write-free preview of the next „Weiter“ order in a running exercise (Karte 3358).
+/// Never mutates the board log or prepared solution sheet; returns `Ok(None)` when no exercise
+/// runs, `ansatz_offen` awaits learner input, a prepared theory `wb_abschnitt` covers the step,
+/// or the exercise ends on the next click.
+pub fn naechster_auftrag_vorschau(
+    vault: &Vault,
+    brett: &str,
+) -> Result<Option<(plan::PrefetchZiel, String)>> {
+    let Ok((l, seit)) = laufende(vault, brett) else {
+        return Ok(None);
+    };
+    if let Some((s, t)) = l.bei {
+        if lesen_offen(&l, t, &seit) {
+            if l.theorie_zuerst {
+                if hat_vorbereitete_theorie(vault, brett, &l, s)? {
+                    return Ok(None);
+                }
+                let a = theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?;
+                return Ok(Some((
+                    plan::PrefetchZiel::UebungTheorie {
+                        schritt: s,
+                        teil: t,
+                        nr: 1,
+                    },
+                    a,
+                )));
+            }
+            if !geloest(vault, brett, &l, &seit) {
+                let schritt_offen = vorab(vault, brett)?
+                    .is_some_and(|b| loesung::hat_offenen_schritt(&b, &l, s, t));
+                if ansatz_offen(&l, &seit) && !schritt_offen {
+                    return Ok(None);
+                }
+            }
+        }
+        if !geloest(vault, brett, &l, &seit) {
+            match theorie_stand(&seit) {
+                TheorieStand::Keine => {}
+                TheorieStand::Bei(n) if n < THEORIE_SCHRITTE => {
+                    let a = theorie_lektion_auftrag(vault, brett, &l, s, t, n + 1)?;
+                    return Ok(Some((
+                        plan::PrefetchZiel::UebungTheorie {
+                            schritt: s,
+                            teil: t,
+                            nr: n + 1,
+                        },
+                        a,
+                    )));
+                }
+                TheorieStand::Bei(_) => {
+                    // After the last theory step, `nach_theorie_auftrag` asks for the learner's
+                    // approach when `selbst` is active and no approach was logged yet.
+                    let schritt_offen = vorab(vault, brett)?
+                        .is_some_and(|b| loesung::hat_offenen_schritt(&b, &l, s, t));
+                    if ansatz_offen(&l, &seit) && !schritt_offen {
+                        return Ok(None);
+                    }
+                    let a = nach_theorie_auftrag(vault, brett, &l, &seit, s, t)?;
+                    return Ok(Some((
+                        plan::PrefetchZiel::UebungNachTheorie {
+                            schritt: s,
+                            teil: t,
+                        },
+                        a,
+                    )));
+                }
+            }
+            let erste = !seit.iter().any(|e| tat(e) == Some("weiter"));
+            let schritt_offen =
+                vorab(vault, brett)?.is_some_and(|b| loesung::hat_offenen_schritt(&b, &l, s, t));
+            if ansatz_offen(&l, &seit) && !schritt_offen {
+                return Ok(None);
+            }
+            let sein = ansatz(&seit, &l.plan, s, t);
+            let a = if let Some(b) = vorab(vault, brett)? {
+                let ids = kern::naechste_stufe(&loesung::teil_abschnitte(&b, &l, s, t, false));
+                vorab_auftrag(&l, s, t, &loesung::beschreibe(&b, &ids), sein)
+            } else {
+                zeile_auftrag(&l, s, t, erste, sein)
+            };
+            let zeile_nr = seit.iter().filter(|e| tat(e) == Some("weiter")).count() + 1;
+            return Ok(Some((
+                plan::PrefetchZiel::UebungZeile {
+                    schritt: s,
+                    teil: t,
+                    zeile_nr,
+                },
+                a,
+            )));
+        }
+    }
+    let Some((s, t)) = plan::naechster(&l) else {
+        return Ok(None);
+    };
+    if l.theorie_zuerst && l.bei.is_none() && hat_vorbereitete_theorie(vault, brett, &l, s)? {
+        return Ok(None);
+    }
+    let a = punkt_auftrag(vault, brett, &l, s, t)?;
+    Ok(Some((
+        plan::PrefetchZiel::UebungPunkt {
+            schritt: s,
+            teil: t,
+        },
+        a,
+    )))
+}
+
+fn hat_vorbereitete_theorie(vault: &Vault, brett: &str, l: &Lauf, schritt: usize) -> Result<bool> {
+    let log = protokoll::lesen_ref(vault, Some(brett))?;
+    let Some(abschnitte_id) = log
+        .iter()
+        .rev()
+        .find(|e| {
+            e.get("art").and_then(Value::as_str) == Some("wb_abspiel")
+                && e.get("plan").and_then(Value::as_str) == Some(l.plan.as_str())
+        })
+        .and_then(|e| e.get("abschnitte")?.as_str())
+    else {
+        return Ok(false);
+    };
+    let stand = crate::erklaer::stand(vault, abschnitte_id, l.schritte.len())?;
+    Ok(stand
+        .abschnitte
+        .iter()
+        .any(|st| st.punkt == schritt && st.spielbar))
+}
+
 /// `wb_teilaufgabe`: the part is done, with what it took since it began (`seit`).
 fn schreibe_teilaufgabe(
     vault: &Vault,
@@ -4459,3 +4586,78 @@ pub use vermerk::{hat_ansatz_abweichung, rechenfehler, skriptum_spaeter};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod prefetch_tests {
+    use super::*;
+    use crate::dateien;
+    use chrono::Local;
+
+    #[test]
+    fn uebung_vorschau_ist_schreibfrei_und_stoppt_bei_ansatz_offen() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::write(drive.path().join("Blatt 5.pdf"), "%PDF").unwrap();
+        let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+        dateien::einlesen(&v, vid).unwrap();
+        let blatt = dateien::dateien(&v, vid).unwrap()[0].kennung.to_string();
+        let wunsch: UebungWunsch = serde_json::from_value(json!({
+            "blatt": blatt,
+            "theorie_zuerst": false,
+            "selbst": true
+        }))
+        .unwrap();
+        let plan = plan_aus("Titel: Blatt 5\n1. Aufgabe 1: Berechne ΔS").unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let b = beginne(&v, &wunsch, &plan, jetzt).unwrap();
+
+        // Before first Weiter -> UebungPunkt(0, None), 0 board writes.
+        let log_vorher = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap().len();
+        let (ziel, auftrag) = plan::naechster_auftrag_vorschau(&v, &b.kopf.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            ziel,
+            plan::PrefetchZiel::UebungPunkt {
+                schritt: 0,
+                teil: None
+            }
+        );
+        assert!(!auftrag.is_empty());
+        assert_eq!(
+            protokoll::lesen(&v, Some(&b.kopf.id)).unwrap().len(),
+            log_vorher
+        );
+
+        // After first Weiter -> ansatz_offen is active -> None!
+        weiter(&v, &b.kopf.id, jetzt).unwrap();
+        assert!(
+            plan::naechster_auftrag_vorschau(&v, &b.kopf.id)
+                .unwrap()
+                .is_none(),
+            "ansatz_offen must suppress prefetch"
+        );
+
+        // After ansatz_ueberspringen -> UebungZeile without log mutation.
+        ansatz_ueberspringen(&v, &b.kopf.id, jetzt).unwrap();
+        let log_vor_zeile = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap().len();
+        let (ziel_z, auftrag_z) = plan::naechster_auftrag_vorschau(&v, &b.kopf.id)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            ziel_z,
+            plan::PrefetchZiel::UebungZeile {
+                schritt: 0,
+                teil: None,
+                ..
+            }
+        ));
+        assert!(!auftrag_z.is_empty());
+        assert_eq!(
+            protokoll::lesen(&v, Some(&b.kopf.id)).unwrap().len(),
+            log_vor_zeile
+        );
+    }
+}
