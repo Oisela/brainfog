@@ -1034,7 +1034,7 @@ fn geloest(vault: &Vault, brett: &str, l: &Lauf, seit: &[Event]) -> bool {
             .flat_map(|a| &a.zeilen)
             .all(|z| !z.verdeckt);
         let voroffen = loesung::voroffene_stufen(&abschnitte, l.ausblend_stufe);
-        return alle_offen && voroffen_durchgegangen(seit) >= voroffen.len();
+        return alle_offen && voroffen_durchgegangen(seit, &abschnitte) >= voroffen.len();
     }
     // 0.8.21 K2: on the solution sheet the part is solved by its final value (`schluss`).
     if seit.iter().any(|e| {
@@ -1164,20 +1164,38 @@ fn vorab(vault: &Vault, brett: &str) -> Result<Option<crate::loesungsblatt::Loes
 }
 
 /// Counts how many `weiter` turns since the part began walked through an already-open `Schritt`
-/// stage (no `wb_blatt_aufgedeckt` written for that `weiter`, ignoring formula-match `treffer`).
-fn voroffen_durchgegangen(seit: &[Event]) -> usize {
+/// stage (not immediately followed by a `wb_blatt_aufgedeckt` uncovering lines of this part).
+fn voroffen_durchgegangen(seit: &[Event], abschnitte: &[&Abschnitt]) -> usize {
+    let teil_ids: std::collections::HashSet<String> = abschnitte
+        .iter()
+        .flat_map(|a| &a.zeilen)
+        .map(|z| z.id.to_string())
+        .collect();
+    let deckt_teil_auf = |e: &Event| {
+        e.get("art").and_then(Value::as_str) == Some(kern::AUFGEDECKT)
+            && matches!(
+                e.get("wie").and_then(Value::as_str),
+                Some("weiter" | "ansatz" | "klick")
+            )
+            && e.get("zeilen").and_then(Value::as_array).is_some_and(|zs| {
+                zs.iter()
+                    .filter_map(Value::as_str)
+                    .any(|id| teil_ids.contains(id))
+            })
+    };
     let mut anzahl = 0usize;
     let mut offen = false;
     for e in seit {
-        if tat(e) == Some("weiter") {
-            if offen {
-                anzahl += 1;
+        if offen {
+            if deckt_teil_auf(e) {
+                offen = false;
+                continue;
             }
-            offen = true;
-        } else if e.get("art").and_then(Value::as_str) == Some(kern::AUFGEDECKT)
-            && e.get("wie").and_then(Value::as_str) != Some("treffer")
-        {
+            anzahl += 1;
             offen = false;
+        }
+        if tat(e) == Some("weiter") {
+            offen = true;
         }
     }
     if offen {
@@ -1208,7 +1226,7 @@ fn naechste_vorab_stufe(
         return (vor_ids, true);
     }
     let voroffen = loesung::voroffene_stufen(&abschnitte, l.ausblend_stufe);
-    let durch = voroffen_durchgegangen(seit);
+    let durch = voroffen_durchgegangen(seit, &abschnitte);
     if let Some(ids) = voroffen.into_iter().nth(durch) {
         return (ids, false);
     }

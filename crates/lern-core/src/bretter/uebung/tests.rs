@@ -6613,3 +6613,83 @@ fn letzter_schritt_fehlt_geht_voroffene_stufen_vor_verdecktem_schluss_durch() {
         Some((0, Some(1)))
     );
 }
+
+/// Karte 3444 (Nachbesserung): clicking „Aufdecken“ (on the running task or on another task)
+/// after walking through a pre-opened stage via Weiter must not swallow that completed Weiter
+/// or repeat the stage on the next Weiter.
+#[test]
+fn aufdecken_klick_nach_voroffenem_weiter_wiederholt_stufe_nicht() {
+    let (_d, _drive, v, blatt) = vault();
+    let fach = crate::objekte::create(&v, crate::objekte::Typ::Fach, "T3", None).unwrap();
+    let thema = crate::objekte::create(&v, crate::objekte::Typ::Thema, "Entropie", fach.id())
+        .unwrap()
+        .id()
+        .unwrap()
+        .to_string();
+
+    let mut w = wunsch(&blatt, true, false);
+    w.cortex = None;
+    let mit_thema = plan_fuer(
+        &v,
+        &w,
+        &format!("Thema: {thema}\n{}", loesung::tests::ANTWORT),
+    )
+    .unwrap();
+    // Finish one worked attempt so the next boards start at LetzterSchrittFehlt.
+    let b1 = beginne(&v, &w, &mit_thema, um()).unwrap();
+    for _ in 0..5 {
+        weiter(&v, &b1.kopf.id, um()).unwrap();
+    }
+
+    // Case 1: Aufdecken on the current task (`wb_uebung(hilfe)` + `wb_blatt_aufgedeckt(klick)`).
+    let b2 = beginne(&v, &w, &mit_thema, um()).unwrap();
+    let sheet2 = blatt::zum_brett(&v, &b2.kopf.id).unwrap().unwrap();
+    // Click 1: enter 1a. Click 2: walk through pre-opened stage 1 (`dF = -S`).
+    weiter(&v, &b2.kopf.id, um()).unwrap();
+    let a2 = weiter(&v, &b2.kopf.id, um()).unwrap();
+    assert!(a2.contains("dF = -S"), "{a2}");
+    // Learner clicks „Aufdecken“ on task 1 -> uncovers the covered final line of 1a.
+    aufdecken_aufgabe(&v, sheet2.id, Some("1"), um()).unwrap();
+    // Next Weiter must move to pre-opened stage 2 (`a = b`), NOT repeat stage 1 (`dF = -S`).
+    let (_, v3) = naechster_auftrag_vorschau(&v, &b2.kopf.id)
+        .unwrap()
+        .unwrap();
+    let a3 = weiter(&v, &b2.kopf.id, um()).unwrap();
+    assert_eq!(a3, v3);
+    assert!(a3.contains("a = b"), "must advance to stage 2, got: {a3}");
+    assert!(!a3.contains("dF = -S"), "must not repeat stage 1: {a3}");
+    // All lines open and both pre-opened stages walked through -> next Weiter advances to 1b.
+    let (z4, v4) = naechster_auftrag_vorschau(&v, &b2.kopf.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        z4,
+        plan::PrefetchZiel::UebungPunkt {
+            schritt: 0,
+            teil: Some(1)
+        }
+    );
+    let a4 = weiter(&v, &b2.kopf.id, um()).unwrap();
+    assert_eq!(a4, v4);
+    assert_eq!(
+        plan::lauf(&v, &b2.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(1)))
+    );
+
+    // Case 2: Aufdecken on a DIFFERENT task (`wb_blatt_aufgedeckt(klick)` without `wb_uebung`).
+    let b3 = beginne(&v, &w, &mit_thema, um()).unwrap();
+    let sheet3 = blatt::zum_brett(&v, &b3.kopf.id).unwrap().unwrap();
+    weiter(&v, &b3.kopf.id, um()).unwrap();
+    let a2 = weiter(&v, &b3.kopf.id, um()).unwrap();
+    assert!(a2.contains("dF = -S"), "{a2}");
+    // Learner clicks „Aufdecken“ on task 2 (foreign task -> no wb_uebung logged).
+    aufdecken_aufgabe(&v, sheet3.id, Some("2"), um()).unwrap();
+    // Next Weiter on 1a must still advance to stage 2 (`a = b`), NOT repeat stage 1.
+    let (_, v3) = naechster_auftrag_vorschau(&v, &b3.kopf.id)
+        .unwrap()
+        .unwrap();
+    let a3 = weiter(&v, &b3.kopf.id, um()).unwrap();
+    assert_eq!(a3, v3);
+    assert!(a3.contains("a = b"), "must advance to stage 2, got: {a3}");
+    assert!(!a3.contains("dF = -S"), "must not repeat stage 1: {a3}");
+}
