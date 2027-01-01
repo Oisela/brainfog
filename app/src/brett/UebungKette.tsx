@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Text } from "./karten";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { Markdown } from "../markdown/Markdown";
 import { KettenZeichen } from "./KettenZeichen";
 import { aenderungLabel, aktuellerSchritt, ketteStore, schrittId, useKette } from "./uebung-kette";
@@ -23,6 +24,7 @@ const SCHRITT_FARBE: Record<KettenSchritt["art"], [string, string]> = {
  * deletes a bad card.
  */
 export function UebungKette() {
+  const [sprache] = useAppSprache();
   const lauf = useKette();
   if (!lauf) return null;
 
@@ -38,27 +40,33 @@ export function UebungKette() {
       type="button"
       className="kette-schlecht"
       disabled={arbeitet}
-      title="Diese Karte ist schlecht und soll nicht wiederkommen"
+      title={uebersetze(sprache, "Diese Karte ist schlecht und soll nicht wiederkommen", "This card is poor and should not come back")}
       onClick={() => void ketteStore.daumenRunter(id)}
     >
-      Karte ist schlecht
+      {uebersetze(sprache, "Karte ist schlecht", "Bad card")}
     </button>
   );
   const verdeckt = (
     <article className="kette-kachel">
-      <span className="kette-etikett">Lösung</span>
-      <div className="kette-verdeckt">Verdeckt, bis du deinen Ansatz gesagt hast</div>
+      <span className="kette-etikett">{uebersetze(sprache, "Lösung", "Solution")}</span>
+      <div className="kette-verdeckt">
+        {uebersetze(sprache, "Verdeckt, bis du deinen Ansatz gesagt hast", "Hidden until you state your approach")}
+      </div>
     </article>
   );
 
   const inhalt = (
-    <section className="kette-ansicht" aria-label={`Karten-Kette: ${kette.titel}`} data-testid="uebung-kette">
+    <section
+      className="kette-ansicht"
+      aria-label={uebersetze(sprache, `Karten-Kette: ${kette.titel}`, `Card chain: ${kette.titel}`)}
+      data-testid="uebung-kette"
+    >
       <header className="kette-kopf">
         <span className="plan-ort">
-          <span className="plan-titel">Runde</span>
+          <span className="plan-titel">{uebersetze(sprache, "Runde", "Round")}</span>
           <span className="plan-cortex">{kette.titel}</span>
         </span>
-        <div className="plan-schritte" aria-label="Schritte">
+        <div className="plan-schritte" aria-label={uebersetze(sprache, "Schritte", "Steps")}>
           {kette.schritte.map((s, i) => {
             const [c, soft] = SCHRITT_FARBE[s.art];
             const stand = s === schritt ? "aktuell" : erledigt(s) || lauf.uebersprungen.includes(schrittId(s)) ? "besucht" : "kommend";
@@ -72,7 +80,7 @@ export function UebungKette() {
         <div className="kette-kopf-rechts">
           <KettenZeichen stand={kette.stand} />
           <button type="button" className="kette-schliessen" onClick={() => ketteStore.schliesse()}>
-            Beenden
+            {uebersetze(sprache, "Beenden", "Exit")}
           </button>
         </div>
       </header>
@@ -91,11 +99,11 @@ export function UebungKette() {
 
         <div className="kette-spalten">
           {(links.length > 0 || aufgabe) && (
-            <aside className="kette-links" aria-label="Bleibt stehen" data-testid="kette-links">
+            <aside className="kette-links" aria-label={uebersetze(sprache, "Bleibt stehen", "Pinned")} data-testid="kette-links">
               {links.map((s) =>
                 s.art === "formel" ? (
                   <article key={s.karte.id} className="kette-kachel kette-formel">
-                    <span className="kette-etikett">Σ · Formel ✓</span>
+                    <span className="kette-etikett">{uebersetze(sprache, "Σ · Formel ✓", "Σ · Formula ✓")}</span>
                     <div className="kette-text">
                       <Text text={s.karte.antwort} />
                     </div>
@@ -103,7 +111,7 @@ export function UebungKette() {
                   </article>
                 ) : s.art === "ansatz" ? (
                   <article key={s.aufgabe.aufgabe} className="kette-kachel kette-ansatz">
-                    <span className="kette-etikett">➤ · Ansatz ✓</span>
+                    <span className="kette-etikett">{uebersetze(sprache, "➤ · Ansatz ✓", "➤ · Approach ✓")}</span>
                     <p className="kette-aufgabe-titel">{s.aufgabe.titel}</p>
                     {beurteilt[s.aufgabe.aufgabe] && <p className="kette-text">{beurteilt[s.aufgabe.aufgabe]}</p>}
                   </article>
@@ -111,7 +119,7 @@ export function UebungKette() {
               )}
               {aufgabe && (
                 <article className="kette-kachel kette-ansatz" data-testid="kette-aufgabe">
-                  <span className="kette-etikett">➤ · Alte Aufgabe</span>
+                  <span className="kette-etikett">{uebersetze(sprache, "➤ · Alte Aufgabe", "➤ · Previous exercise")}</span>
                   <p className="kette-aufgabe-titel">{aufgabe.titel}</p>
                   {aufgabe.text ? (
                     // Markdown as in the mock exam: the task has paragraphs and bold part letters.
@@ -119,7 +127,7 @@ export function UebungKette() {
                       <Markdown text={aufgabe.text} />
                     </div>
                   ) : (
-                    <p className="kette-quelle">Der Text steht auf dem Blatt.</p>
+                    <p className="kette-quelle">{uebersetze(sprache, "Der Text steht auf dem Blatt.", "The prompt is on the sheet.")}</p>
                   )}
                 </article>
               )}
@@ -129,12 +137,12 @@ export function UebungKette() {
           <div className="kette-rechts">
             {schritt?.art === "formel" && (
               <article className="kette-kachel kette-formel">
-                <span className="kette-etikett">Σ · Formel-Karte</span>
+                <span className="kette-etikett">{uebersetze(sprache, "Σ · Formel-Karte", "Σ · Formula card")}</span>
                 <div className="kette-frage">
                   <Text text={schritt.karte.frage} />
                   {schritt.karte.luecke && <Text text={schritt.karte.luecke} />}
                 </div>
-                <div className="kette-verdeckt">verdeckt</div>
+                <div className="kette-verdeckt">{uebersetze(sprache, "verdeckt", "hidden")}</div>
               </article>
             )}
 
@@ -144,8 +152,12 @@ export function UebungKette() {
               <>
                 <article className="kette-kachel kette-variante">
                   <div className="kette-variante-kopf">
-                    <span className="kette-etikett">⟳ · Variante: {aenderungLabel(schritt.variante.aenderung)}</span>
-                    {schritt.leichter && <span className="kette-welle-chip">erst etwas Leichteres</span>}
+                    <span className="kette-etikett">
+                      {uebersetze(sprache, "⟳ · Variante:", "⟳ · Variant:")} {aenderungLabel(schritt.variante.aenderung, sprache)}
+                    </span>
+                    {schritt.leichter && (
+                      <span className="kette-welle-chip">{uebersetze(sprache, "erst etwas Leichteres", "easier first")}</span>
+                    )}
                   </div>
                   <div className="kette-frage">
                     <Text text={schritt.variante.frage} />
@@ -158,11 +170,11 @@ export function UebungKette() {
 
             {!schritt && (
               <article className="kette-kachel kette-fertig">
-                <span className="kette-etikett">Runde geschafft</span>
-                <p>Alle fälligen Schritte dieser Runde sind erledigt.</p>
+                <span className="kette-etikett">{uebersetze(sprache, "Runde geschafft", "Round complete")}</span>
+                <p>{uebersetze(sprache, "Alle fälligen Schritte dieser Runde sind erledigt.", "All due steps in this round are done.")}</p>
                 <div className="kette-aktionen">
                   <button type="button" className="primaer" onClick={() => ketteStore.schliesse()}>
-                    Fertig
+                    {uebersetze(sprache, "Fertig", "Done")}
                   </button>
                 </div>
               </article>
@@ -184,6 +196,7 @@ export function UebungKette() {
  * puts him in the one field of the tutor window, „Weiß nicht“, a quiet „Überspringen ›“.
  */
 export function UebungKetteKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
+  const [sprache] = useAppSprache();
   const lauf = useKette();
   const laeuft = useSyncExternalStore(freiSteuerung.abonniere, () => freiSteuerung.laeuft());
   const schritt = aktuellerSchritt(lauf);
@@ -198,17 +211,19 @@ export function UebungKetteKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
         onClick={(e) => {
           fokussiereTutorFeld({
             wurzel: e.currentTarget.closest(".hans-leiste"),
-            hinweis: "Sprich oder schreib deinen Ansatz …",
+            hinweis: uebersetze(sprache, "Sprich oder schreib deinen Ansatz …", "Speak or write your approach …"),
           });
         }}
       >
-        {schritt.art === "formel" ? "🎙 Sagen" : "🎙 Ansatz sagen"}
+        {schritt.art === "formel"
+          ? uebersetze(sprache, "🎙 Sagen", "🎙 Say it")
+          : uebersetze(sprache, "🎙 Ansatz sagen", "🎙 State approach")}
       </button>
       <button type="button" disabled={aus} onClick={() => void ketteStore.weissNicht()}>
-        Weiß nicht
+        {uebersetze(sprache, "Weiß nicht", "Don't know")}
       </button>
       <button type="button" className="hans-knopf-leise" disabled={aus} onClick={() => void ketteStore.ueberspringen()}>
-        Überspringen ›
+        {uebersetze(sprache, "Überspringen ›", "Skip ›")}
       </button>
     </>
   );

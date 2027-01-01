@@ -1,3 +1,4 @@
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { istOeffentlicheUrl } from "./flaeche";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
@@ -14,7 +15,12 @@ export type WebEingabeArt =
   | { art: "suche"; begriff: string }
   | { art: "fehler"; meldung: string };
 
-const FEHLER_URL = "Bitte eine gültige öffentliche http- oder https-Adresse eingeben.";
+const fehlerUrl = (sprache: AppSprache) =>
+  uebersetze(
+    sprache,
+    "Bitte eine gültige öffentliche http- oder https-Adresse eingeben.",
+    "Please enter a valid public http or https URL.",
+  );
 const SCHEMA_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 const UNSICHERES_SCHEMA_RE = /^(?:javascript|data|file|vbscript|blob|about|mailto|tel):(?!\s)/i;
 const DOMAIN_RE = /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#].*)?$/i;
@@ -34,23 +40,23 @@ function domainAus(url: string): string {
  * Classifies text typed into the whiteboard web-tile input:
  * empty, valid public URL (including bare `domain.tld`), blocked/invalid URL, or search query.
  */
-export function klassifiziereWebEingabe(roh: string): WebEingabeArt {
+export function klassifiziereWebEingabe(roh: string, sprache: AppSprache = leseAppSprache()): WebEingabeArt {
   const text = roh.trim();
   if (!text) return { art: "leer" };
 
   if (!/\s/.test(text)) {
-    if (LOKAL_HOST_RE.test(text)) return { art: "fehler", meldung: FEHLER_URL };
+    if (LOKAL_HOST_RE.test(text)) return { art: "fehler", meldung: fehlerUrl(sprache) };
     if (DOMAIN_RE.test(text)) {
       const kandidat = `https://${text}`;
-      return istOeffentlicheUrl(kandidat) ? { art: "url", url: kandidat } : { art: "fehler", meldung: FEHLER_URL };
+      return istOeffentlicheUrl(kandidat) ? { art: "url", url: kandidat } : { art: "fehler", meldung: fehlerUrl(sprache) };
     }
   }
 
   if (SCHEMA_RE.test(text)) {
-    return istOeffentlicheUrl(text) ? { art: "url", url: text } : { art: "fehler", meldung: FEHLER_URL };
+    return istOeffentlicheUrl(text) ? { art: "url", url: text } : { art: "fehler", meldung: fehlerUrl(sprache) };
   }
   if (UNSICHERES_SCHEMA_RE.test(text)) {
-    return { art: "fehler", meldung: FEHLER_URL };
+    return { art: "fehler", meldung: fehlerUrl(sprache) };
   }
 
   return { art: "suche", begriff: text };

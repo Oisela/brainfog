@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SymbolBild } from "../design/SymbolBild";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { istImeKomposition } from "../layout/tastatur";
 import { enthaelt as textEnthaelt, normalisiere } from "../lernen/liste";
 import { DateiBaum, type SuchDatei } from "../tutor/DateiBaum";
@@ -224,6 +225,7 @@ function DateiWahl({ cortex, laden, waehle, zu }: { cortex?: string; laden: () =
 }
 
 function Suche({ name, treffer, zu }: { name: string; treffer: () => Promise<Treffer[]>; zu: () => void }) {
+  const [sprache] = useAppSprache();
   const [alle, setAlle] = useState<Treffer[] | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -255,7 +257,7 @@ function Suche({ name, treffer, zu }: { name: string; treffer: () => Promise<Tre
       <input
         autoFocus
         aria-label={name}
-        placeholder="Suchen …"
+        placeholder={uebersetze(sprache, "Suchen …", "Search …")}
         value={text}
         onChange={(e) => setText(e.currentTarget.value)}
         onKeyDown={(e) => {
@@ -273,9 +275,9 @@ function Suche({ name, treffer, zu }: { name: string; treffer: () => Promise<Tre
       {fehler ? (
         <p role="alert">{fehler}</p>
       ) : !alle ? (
-        <p className="gedaempft">Lädt …</p>
+        <p className="gedaempft">{uebersetze(sprache, "Lädt …", "Loading …")}</p>
       ) : passend.length === 0 ? (
-        <p className="gedaempft">Nichts gefunden.</p>
+        <p className="gedaempft">{uebersetze(sprache, "Nichts gefunden.", "Nothing found.")}</p>
       ) : (
         <div role="listbox" aria-label={name}>
           {passend.map((t) => (

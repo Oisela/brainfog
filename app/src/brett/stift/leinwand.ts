@@ -1,4 +1,5 @@
 import { freigebenCanvas } from "../../bild/speicher";
+import { leseAppSprache, uebersetze } from "../../einstellungen/appSprache";
 import { AUSWAHL_PADDING, auswahlBounds, type StrichBox } from "./auswahl";
 import { pressureWidth } from "./eingabe";
 import { hasVariablePressure } from "./glaettung";
@@ -340,7 +341,13 @@ export function exportiereSeiteAlsCanvas(
     canvas.height = Math.round((box.maxY - box.minY) * sy);
     const ctx = canvas.getContext("2d");
     if (!ctx) {
-      throw new Error("Export fehlgeschlagen: Canvas-Kontext nicht verfügbar.");
+      throw new Error(
+        uebersetze(
+          leseAppSprache(),
+          "Export fehlgeschlagen: Canvas-Kontext nicht verfügbar.",
+          "Export failed: canvas context unavailable.",
+        ),
+      );
     }
     ctx.setTransform(sx, 0, 0, sy, 0 - box.minX * sx, 0 - box.minY * sy);
     zeichneSeitenRaster(ctx, SEITE_BREITE, SEITE_HOEHE, raster, {

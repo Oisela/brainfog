@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { SymbolBild } from "../design/SymbolBild";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { farbe } from "./karten";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { Farbe } from "../../../typen/Farbe";
@@ -30,6 +31,28 @@ export const FARBWAHL: [Farbe | null, string][] = [
   ["lila", "Lila"],
   ["lavendel", "Lavendel"],
 ];
+
+const FARBWAHL_EN: Record<string, string> = {
+  "Keine Farbe": "No color",
+  Akzent: "Accent",
+  Grün: "Green",
+  Orange: "Orange",
+  Pink: "Pink",
+  Rot: "Red",
+  Tinte: "Ink",
+  Grau: "Gray",
+  Gelb: "Yellow",
+  Blau: "Blue",
+  Himmelblau: "Sky blue",
+  Türkis: "Teal",
+  Hellgrün: "Light green",
+  Mint: "Mint",
+  Sand: "Sand",
+  Pfirsich: "Peach",
+  Rosa: "Rose",
+  Lila: "Purple",
+  Lavendel: "Lavender",
+};
 
 // Text and formulas show their color as the color of the writing (Zeichenregel 6), drawings and
 // boxes draw in it: only the other tiles get a frame and a tint.
@@ -186,52 +209,92 @@ export function KachelLeiste({
   gesperrt?: boolean;
   children?: ReactNode;
 }) {
+  const [sprache] = useAppSprache();
   const [offen, setOffen] = useState(false);
   // An unknown color word draws as none (bretter.md), so it is marked as none.
   const jetzt = farbe(el.farbe) ? el.farbe : null;
   const halt = (e: { stopPropagation: () => void }) => e.stopPropagation();
   const seiteKlasse = seite === "unten" ? " unterhalb" : seite === "rechts" ? " rechts" : seite === "links" ? " links" : "";
+  const artLabel =
+    art === "Verbindung"
+      ? uebersetze(sprache, "Verbindung", "Connection")
+      : uebersetze(sprache, "Kachel", "Tile");
+  const farbeGruppeLabel =
+    art === "Verbindung"
+      ? uebersetze(sprache, "Farbe der Verbindung", "Connection color")
+      : uebersetze(sprache, "Farbe der Kachel", "Tile color");
   return (
     <div className={`kachel-leiste${seiteKlasse}`} data-seite={seite} style={{ left: links, top: oben }} onPointerDown={halt} onDoubleClick={halt}>
-      <div role="toolbar" aria-label={art} className="kachel-leiste-knoepfe">
-        <button type="button" aria-label="Entfernen" title="Entfernen" onClick={entferne} disabled={gesperrt}>
+      <div role="toolbar" aria-label={artLabel} className="kachel-leiste-knoepfe">
+        <button
+          type="button"
+          aria-label={uebersetze(sprache, "Entfernen", "Remove")}
+          title={uebersetze(sprache, "Entfernen", "Remove")}
+          onClick={entferne}
+          disabled={gesperrt}
+        >
           <SymbolBild name="papierkorb" />
         </button>
-        <button type="button" aria-label="Farbe" title="Farbe" aria-expanded={offen} disabled={gesperrt} onClick={() => setOffen((o) => !o)}>
+        <button
+          type="button"
+          aria-label={uebersetze(sprache, "Farbe", "Color")}
+          title={uebersetze(sprache, "Farbe", "Color")}
+          aria-expanded={offen}
+          disabled={gesperrt}
+          onClick={() => setOffen((o) => !o)}
+        >
           <span className={`kachel-farbpunkt${jetzt ? "" : " keine"}`} style={{ color: farbe(jetzt) }} aria-hidden="true" />
         </button>
-        <button type="button" aria-label="Auf die Kachel zoomen" title="Auf die Kachel zoomen" onClick={zoome}>
+        <button
+          type="button"
+          aria-label={uebersetze(sprache, "Auf die Kachel zoomen", "Zoom to tile")}
+          title={uebersetze(sprache, "Auf die Kachel zoomen", "Zoom to tile")}
+          onClick={zoome}
+        >
           <SymbolBild name="vergroessern" />
         </button>
         {bearbeite && (
-          <button type="button" aria-label="Bearbeiten" title="Bearbeiten" onClick={bearbeite}>
+          <button
+            type="button"
+            aria-label={uebersetze(sprache, "Bearbeiten", "Edit")}
+            title={uebersetze(sprache, "Bearbeiten", "Edit")}
+            onClick={bearbeite}
+          >
             <SymbolBild name="stift" />
           </button>
         )}
         {oeffneDatei && (
-          <button type="button" aria-label="Datei öffnen" title="Datei öffnen" onClick={oeffneDatei}>
+          <button
+            type="button"
+            aria-label={uebersetze(sprache, "Datei öffnen", "Open file")}
+            title={uebersetze(sprache, "Datei öffnen", "Open file")}
+            onClick={oeffneDatei}
+          >
             <SymbolBild name="oeffnen" />
           </button>
         )}
         {children}
       </div>
       {offen && (
-        <div className="kachel-farben" role="group" aria-label={`Farbe der ${art}`}>
-          {FARBWAHL.map(([f, name]) => (
-            <button
-              key={name}
-              type="button"
-              aria-label={name}
-              title={name}
-              aria-pressed={f === jetzt}
-              className={`kachel-farbpunkt${f ? "" : " keine"}`}
-              style={{ color: farbe(f) }}
-              onClick={() => {
-                setOffen(false);
-                faerbe(f);
-              }}
-            />
-          ))}
+        <div className="kachel-farben" role="group" aria-label={farbeGruppeLabel}>
+          {FARBWAHL.map(([f, name]) => {
+            const label = uebersetze(sprache, name, FARBWAHL_EN[name] ?? name);
+            return (
+              <button
+                key={name}
+                type="button"
+                aria-label={label}
+                title={label}
+                aria-pressed={f === jetzt}
+                className={`kachel-farbpunkt${f ? "" : " keine"}`}
+                style={{ color: farbe(f) }}
+                onClick={() => {
+                  setOffen(false);
+                  faerbe(f);
+                }}
+              />
+            );
+          })}
         </div>
       )}
     </div>
