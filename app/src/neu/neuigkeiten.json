@@ -1,4 +1,90 @@
 {
+  "0.8.97": [
+    {
+      "id": "minibrowser-whiteboard-kachel-0897",
+      "titel": "Mini-Browser als Whiteboard-Kachel",
+      "titel_en": "Mini-Browser as a whiteboard tile",
+      "kurz": "Webseiten direkt als Kachel auf dem Whiteboard öffnen.",
+      "kurz_en": "Open web pages directly as a tile on your whiteboard.",
+      "satz": "Du kannst jetzt Webseiten direkt als eigene Mini-Browser-Kachel auf dein Whiteboard legen – inklusive Multi-Webview-Unterstützung unter Windows und Linux.",
+      "satz_en": "You can now place web pages directly onto your whiteboard as a dedicated mini-browser tile, with multi-webview support on Windows and Linux.",
+      "ziel": "lernen",
+      "probier": "Öffne ein Whiteboard und füge eine Mini-Browser-Kachel hinzu, um eine Webseite direkt neben deinen Notizen anzuzeigen.",
+      "probier_en": "Open a whiteboard and add a mini-browser tile to display a web page right alongside your notes.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "liveblick-stift-stack-0897",
+      "titel": "Flüssigerer Stift im Live-Blick-Schreibblatt",
+      "titel_en": "Smoother stylus input in the Live-View writing sheet",
+      "kurz": "Handballenerkennung, Druckempfindlichkeit & Stift-Radierer beim Mitschreiben.",
+      "kurz_en": "Palm rejection, pressure sensitivity & pen eraser while writing.",
+      "satz": "Das Schreibblatt im Live-Blick nutzt jetzt den vollständigen Stift-Stack mit Handballenerkennung, Druckempfindlichkeit, hochauflösenden Stiftpunkten und Windows-Ink-Radierer.",
+      "satz_en": "The Live-View writing sheet now uses the full stylus stack with palm rejection, pressure sensitivity, coalesced pointer events, and Windows Ink eraser support.",
+      "ziel": "tutor",
+      "probier": "Öffne das Schreibblatt im Live-Blick mit deinem Stift und teste Druckempfindlichkeit sowie den Stift-Radierer.",
+      "probier_en": "Open the writing sheet in Live View with your stylus to try pressure sensitivity and the pen eraser.",
+      "art": "feature",
+      "grafik": "stift"
+    },
+    {
+      "id": "ab-training-verstaendnis-check-0897",
+      "titel": "A/B-Training mit Verständnis-Check",
+      "titel_en": "A/B training with comprehension check",
+      "kurz": "Prüffrage, Lösungs-Check, Vorwissen-Häkchen & Lücken-Tags im Training.",
+      "kurz_en": "Check question, solution check, prior-knowledge ticks & gap tags in training.",
+      "satz": "Im A/B-Training gibt es jetzt einen gezielten Verständnis-Check mit Prüffrage, Lösungs-Check, Vorwissen-Häkchen und Lücken-Tags, deren Auswertung direkt in die Lektionsvorbereitung einfließt.",
+      "satz_en": "A/B training now includes a focused comprehension check with check questions, solution checks, prior-knowledge ticks, and gap tags that feed directly into lesson preparation.",
+      "ziel": "tutor",
+      "probier": "Starte das A/B-Training in der Tutor-Werkstatt und probiere Prüffrage, Vorwissen-Häkchen und Lücken-Tags aus.",
+      "probier_en": "Start A/B training in the Tutor Workshop and try the check question, prior-knowledge ticks, and gap tags.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "freier-tutor-vorwissen-check-0897",
+      "titel": "Vorwissen-Check im Freien Tutor",
+      "titel_en": "Prior-knowledge check in Free Tutor",
+      "kurz": "Stichprobe und zwei Grundvoraussetzungen direkt oben im Tutor.",
+      "kurz_en": "One quick probe plus two prerequisites pinned at the top of the tutor.",
+      "satz": "Der Freie Tutor bietet oben im Steckplatz jetzt einen kompakten Vorwissen-Check aus einer kurzen Stichprobe und zwei Grundvoraussetzungen, damit der Einstieg genau zu deinem Stand passt.",
+      "satz_en": "Free Tutor now displays a compact prior-knowledge check in the top slot with one quick probe and two prerequisites so explanations start right at your level.",
+      "ziel": "tutor",
+      "probier": "Öffne den Freien Tutor zu einem Thema und sieh dir oben den kompakten Vorwissen-Check an.",
+      "probier_en": "Open Free Tutor on any topic and look at the compact prior-knowledge check in the top slot.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "in-app-rundgang-lektion-tutorial-0897",
+      "titel": "In-App-Rundgang & interaktives Lektion-Tutorial",
+      "titel_en": "In-app tour & interactive lesson tutorial",
+      "kurz": "4-Schritte-Rundgang und 3-Schritte-Tutorial jederzeit über die ?-Hilfe.",
+      "kurz_en": "4-step app tour and 3-step lesson tutorial anytime via the ? help button.",
+      "satz": "Ein 4-schrittiger In-App-Rundgang und ein 3-schrittiges interaktives Lektion-Tutorial führen dich auf Deutsch und Englisch durch die wichtigsten Funktionen – jederzeit erneut über das ?-Symbol erreichbar.",
+      "satz_en": "A 4-step in-app tour and a 3-step interactive lesson tutorial walk you through the core workflows in German and English—reopenable anytime from the ? help button.",
+      "ziel": "heute",
+      "probier": "Klicke auf das ?-Hilfe-Symbol, um den Rundgang oder das interaktive Lektion-Tutorial zu starten.",
+      "probier_en": "Click the ? help button to launch the app tour or the interactive lesson tutorial.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "feedback-oeffentlicher-github-versand-0897",
+      "titel": "Feedback direkt als öffentliches GitHub-Issue senden (Opt-in)",
+      "titel_en": "Send feedback as a public GitHub issue (opt-in)",
+      "kurz": "Optionaler Versandweg nach außen mit klarem Hinweis vor dem Absenden.",
+      "kurz_en": "Optional public submission path with a clear notice before sending.",
+      "satz": "Unter Feedback kannst du Meldungen auf Wunsch per Opt-in direkt als öffentliches GitHub-Issue einreichen – klar getrennt von privaten Notizen und mit deutlichem Hinweis vor dem Versand.",
+      "satz_en": "In Feedback you can now opt in to submit reports directly as public GitHub issues, clearly separated from private notes and preceded by an explicit notice before sending.",
+      "ziel": "bau/feedback",
+      "probier": "Öffne Bau › Feedback und sieh dir den optionalen öffentlichen GitHub-Versandweg samt Hinweis an.",
+      "probier_en": "Open Build › Feedback to see the optional public GitHub submission path and its notice.",
+      "art": "feature",
+      "grafik": "allgemein"
+    }
+  ],
   "0.8.96": [
     {
       "id": "englische-oberflaeche-einstellungen-0896",
