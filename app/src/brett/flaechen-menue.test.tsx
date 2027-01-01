@@ -14,7 +14,7 @@ import type { BrettStand } from "../../../typen/BrettStand";
 // The right-click menu and groups (0.8.9, A6; docs/nachbau/obsidian-canvas.md, Teile 6 und 7).
 
 const befehl = vi.hoisted(() => vi.fn(async (_befehl: string, _a?: unknown): Promise<unknown> => null));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: befehl }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: befehl, isTauri: () => false }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ readText: async () => "Aus der Ablage", readImage: async () => null }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

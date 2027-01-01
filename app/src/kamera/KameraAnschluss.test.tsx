@@ -67,11 +67,11 @@ describe("KameraAnschluss", () => {
     vi.restoreAllMocks();
   });
 
-  it("allows the detached kamera window in capabilities/default.json", () => {
+  it("allows the detached kamera webview in capabilities/default.json", () => {
     const raw = readFileSync("src-tauri/capabilities/default.json", "utf-8");
-    const cap = JSON.parse(raw) as { windows: string[] };
-    expect(cap.windows).toContain("main");
-    expect(cap.windows).toContain("kamera");
+    const cap = JSON.parse(raw) as { webviews: string[] };
+    expect(cap.webviews).toContain("main");
+    expect(cap.webviews).toContain("kamera");
   });
 
   it("starts the camera, forwards rectified frames on Jetzt schauen, and skips tutor callback when Gemini Live already got it", async () => {
