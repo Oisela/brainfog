@@ -368,7 +368,6 @@ pub fn kategorie_fuer_befehl(cmd: &str) -> TraceKategorie {
             | "tutor_messen_fragen"
             | "tutor_messen_feynman_pruefen"
             | "tutor_uebung_vorbereiten"
-            | "tutor_uebung_weiter"
             | "tutor_uebung_hilfe"
             | "tutor_uebung_hilfe_waehlen"
             | "tutor_uebung_zeitdruck"
