@@ -148,6 +148,7 @@ pub mod verwaist;
 pub mod vorlesung;
 pub mod vorwissen_check;
 pub mod watch;
+pub mod web_clip;
 pub mod web_kachel;
 pub mod wobinich;
 pub mod zeitplan;
