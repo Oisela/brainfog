@@ -31,6 +31,17 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.98 (2027-01-01)
+
+Sammel-Release mit globaler Befehlspalette (`Strg+K`) für Ansichten und zentrale Aktionen, YouTube-Lernansicht in der isolierten Web-Kachel mit Zeitstempel-Notizen und Tutor-Kontext, Reinspringen mit Schnellsuche, Neugier-Sprung und Spur-Verlauf im Wissensgraph, Second-Brain-Filtern (Hubs, Isoliert, Können) samt 2-Hop-Verbindungen im Wissensgraph sowie dem Web-Clipper Kern-Ingest (`lern_core::web_clip`) samt Chrome-Erweiterung (Manifest V3) (Linux und Windows). Enthält alle 5 PRs seit `v0.8.97` (`#1416`–`#1420`).
+
+### Neu & Verbessert
+- **Globale Befehlspalette (`#1419`):** Über `Strg+K` (bzw. `Cmd+K`) lassen sich Ansichten und zentrale Shell-Aktionen überall in der App direkt per Tastatur ansteuern.
+- **YouTube-Lernansicht mit Zeitstempel-Notizen (`#1416`):** Isolierte YouTube-Kind-Webview (Linux WebKitGTK & Windows WebView2) mit Zeitstempel-Notizen, Direkt-Sprung zur Videostelle und strukturiertem Video-Kontext für den Tutor.
+- **Reinspringen, Schnellsuche & Neugier-Sprung im Wissensgraph (`#1417`):** Zweisprachige Neugier-Leiste im Gehirn mit Knoten-Schnellsuche, Überrasch-mich-Sprung, verwandten Nachbar-Chips und Spur-Verlauf.
+- **Second-Brain-Filter & 2-Hop-Verbindungen im Wissensgraph (`#1420`):** Filter für Hubs, isolierte Zettel und Können-Stand sowie Hervorhebung von 2-Hop-Verbindungen im Wissensgraph.
+- **Web-Clipper Kern-Ingest & Chrome-Erweiterung MV3 (`#1418`):** Sicherer Markdown-Ingest (`lern_core::web_clip`, YAML-Frontmatter, atomares Schreiben nach `eingang/web-clips/`) samt Manifest-V3-Chrome-Erweiterung mit Kontextmenü, Popup, lokalem Endpunkt und `.md`-Download-Fallback.
+
 ## v0.8.97 (2027-01-01)
 
 Sammel-Release mit Mini-Browser als Whiteboard-Kachel über Tauri Multi-Webview (Windows WebView2 & Linux WebKitGTK), vollständigem Stift-Stack im Live-Blick-Schreibblatt (Handballenerkennung, Druckempfindlichkeit, Coalesced Events & Windows-Ink-Radierer), A/B-Training mit Verständnis-Check und G2/G3-Auswertung in der Lektionsvorbereitung, kompaktem Vorwissen-Check im Freien Tutor, zweisprachigem In-App-Rundgang und interaktivem Lektion-Tutorial über die `?`-Hilfe sowie optionalem öffentlichem GitHub-Issue-Versandweg im Feedback (Linux und Windows). Enthält alle 6 PRs seit `v0.8.96` (`#1408`–`#1413`).
