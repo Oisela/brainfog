@@ -1335,7 +1335,7 @@ pub async fn podcast_exportieren(
         .set_file_name(format!("{slug}.wav"))
         .add_filter("WAV-Audio", &["wav"]);
     #[cfg(desktop)]
-    if let Some(fenster) = app.get_webview_window("main") {
+    if let Some(fenster) = app.get_window("main") {
         dialog = dialog.set_parent(&fenster);
     }
     dialog.save_file(move |auswahl| {

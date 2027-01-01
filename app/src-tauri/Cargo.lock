@@ -3186,6 +3186,7 @@ dependencies = [
  "bytes",
  "chrono",
  "cpal",
+ "gtk",
  "image",
  "keyring",
  "lern-agent",

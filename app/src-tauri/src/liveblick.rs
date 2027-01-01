@@ -440,7 +440,7 @@ pub fn kuerzel_einrichten(app: &tauri::AppHandle) {
             };
             let haupt_zeigen = aktion == "start" && sitzung().is_none();
             if haupt_zeigen {
-                if let Some(fenster) = app.get_webview_window("main") {
+                if let Some(fenster) = app.get_window("main") {
                     let _ = fenster.show();
                     let _ = fenster.unminimize();
                     let _ = fenster.set_focus();

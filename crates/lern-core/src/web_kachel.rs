@@ -150,6 +150,33 @@ pub fn pruefe_url(roh: &str) -> Result<String, WebKachelFehler> {
     Ok(format!("{schema}{rest}"))
 }
 
+/// Whether the live view of a web tile may navigate to this address (#3123). Only scheme, user info
+/// and host count: a parsed link may carry characters and lengths that typed input may not.
+pub fn navigation_erlaubt(url: &str) -> bool {
+    // The browser's own empty frames; both inherit the page that opened them.
+    if matches!(url, "about:blank" | "about:srcdoc") {
+        return true;
+    }
+    let Some((schema, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    pruefe_url(&format!("{schema}://{host}/")).is_ok()
+}
+
+/// Longest text taken from the live view as a cut-out.
+pub const MAX_AUSWAHL_ZEICHEN: usize = 4000;
+
+/// Text a foreign page handed over (title, selection): one line, no control characters, bounded.
+pub fn fremder_text(roh: &str, max: usize) -> String {
+    let sauber: String = roh
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let zeile = sauber.split_whitespace().collect::<Vec<_>>().join(" ");
+    zeile.chars().take(max).collect()
+}
+
 /// Validated public URL together with its DNS-pinned target socket addresses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AufgeloesteUrl {
@@ -1123,6 +1150,58 @@ fn kuerze(text: &str, max_zeichen: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_view_navigates_only_to_public_web_addresses() {
+        let lang = format!("https://example.org/?q=a|b^{{c}}&l={}", "x".repeat(5000));
+        for gut in [
+            "https://example.org/a?b#c",
+            "http://example.org:8080/",
+            "https://[2606:4700::1111]/",
+            "about:blank",
+            "about:srcdoc",
+            &lang,
+        ] {
+            assert!(navigation_erlaubt(gut), "{gut}");
+        }
+        for schlecht in [
+            "file:///etc/passwd",
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/",
+            "asset://localhost/x",
+            "http://asset.localhost/x",
+            "ipc://localhost/vault_open",
+            "data:text/html,x",
+            "javascript:alert(1)",
+            "blob:https://example.org/1",
+            "http://localhost:1420/",
+            "http://127.0.0.1/",
+            "http://2130706433/",
+            "http://192.168.0.1/",
+            "http://10.0.0.1/",
+            "http://169.254.169.254/latest",
+            "http://[::1]/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://drucker.local/",
+            "https://example.org@127.0.0.1/",
+            "https://nutzer@example.org/",
+            "about:config",
+            "",
+        ] {
+            assert!(!navigation_erlaubt(schlecht), "{schlecht}");
+        }
+    }
+
+    #[test]
+    fn foreign_text_is_one_bounded_line() {
+        assert_eq!(fremder_text("  a\n\tb\u{0}c  ", 10), "a b c");
+        assert_eq!(
+            fremder_text(&"ä".repeat(9000), MAX_AUSWAHL_ZEICHEN)
+                .chars()
+                .count(),
+            4000
+        );
+    }
 
     #[test]
     fn ssrf_blocks_private_loopback_link_local_and_non_http_urls() {

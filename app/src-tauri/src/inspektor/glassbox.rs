@@ -358,7 +358,7 @@ fn feedback_auszug(
 
 /// Opens the window or brings the open one to the front; there is never a second one.
 fn oeffnen<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
-    if let Some(fenster) = app.get_webview_window(LABEL) {
+    if let Some(fenster) = app.get_window(LABEL) {
         nach_vorn(&fenster);
         return Ok(());
     }
@@ -376,7 +376,7 @@ fn oeffnen<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-fn nach_vorn<R: tauri::Runtime>(fenster: &tauri::WebviewWindow<R>) {
+fn nach_vorn<R: tauri::Runtime>(fenster: &tauri::Window<R>) {
     let _ = fenster.show();
     let _ = fenster.unminimize();
     let _ = fenster.set_focus();
@@ -435,7 +435,7 @@ pub async fn inspektor_glassbox_feedback(
         let verloren = dienst.kanal.dropped_total();
         feedback_auszug(&zug, &schritt, verloren, Some(vault.root()))
     });
-    let (Some(auszug), Some(haupt)) = (auszug, app.get_webview_window("main")) else {
+    let (Some(auszug), Some(haupt)) = (auszug, app.get_window("main")) else {
         return Err(crate::ipc_fehler(
             sprache,
             "Dieser Zug ist nicht mehr im Puffer.",
@@ -1062,8 +1062,13 @@ mod tests {
             include_str!("../../capabilities/liveblick.json"),
         ] {
             let c: serde_json::Value = serde_json::from_str(andere).unwrap();
-            let fenster = c["windows"].as_array().unwrap();
-            assert!(fenster.iter().all(|f| f != LABEL && f != "*"));
+            let ziele: Vec<_> = ["windows", "webviews"]
+                .iter()
+                .filter_map(|feld| c[feld].as_array())
+                .flatten()
+                .collect();
+            assert!(!ziele.is_empty());
+            assert!(ziele.iter().all(|f| *f != LABEL && *f != "*"));
         }
     }
 
