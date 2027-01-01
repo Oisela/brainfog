@@ -43,6 +43,8 @@ import { useRandkommentare } from "./Randkommentare";
 import { Vorschlaege } from "./Vorschlaege";
 import { CoachZeile } from "../schreiben/CoachZeile";
 import { useSchreibRand } from "../schreiben/useSchreibRand";
+import { LiveSyncBanner } from "./LiveSyncBanner";
+import { fuehreTextDreiWegeZusammen, verbindeBeideFassungen } from "./liveSync";
 import "../schreiben/schreiben.css";
 
 // CodeMirror is large and only needed once a page opens: it must not slow the start of the app.
@@ -153,7 +155,8 @@ export function Seite({
   const [zustand, setZustand] = useState<SpeicherZustand>("ruhe");
   const [fehler, setFehler] = useState<string | null>(null);
   // Another text stands in the file: the writer decides, nothing is overwritten by itself.
-  const [konflikt, setKonflikt] = useState<{ text: string; stand: string } | null>(null);
+  const [konflikt, setKonflikt] = useState<{ basis: string; lokal: string; remote: string; stand: string } | null>(null);
+  const [autoMergeHinweis, setAutoMergeHinweis] = useState(false);
   const [neuGeladen, setNeuGeladen] = useState(false);
   const [ziele, setZiele] = useState<VerweisZiel[]>([]);
   const [quelltext, setQuelltext] = useState(() => lies(ANSICHT_KEY) === "quelltext");
@@ -184,6 +187,8 @@ export function Seite({
   );
 
   const stand = useRef("");
+  const basisText = useRef("");
+  const aktuellerText = useRef("");
   const ladeNr = useRef(0);
   const aktivId = useRef<string | null>(id);
   aktivId.current = id;
@@ -207,17 +212,21 @@ export function Seite({
     const schliessen: (() => void)[] = [];
     let schaut = false;
     let eigenerTitel = "";
-    // Per-note stand so an autosave flush after switching notes cannot read or overwrite the new note's stand.
+    // Per-note stand and baseline so an autosave flush after switching notes cannot touch the next note.
     let eigenerStand = "";
+    let eigeneBasis = "";
 
     // Reset page state immediately on id change so an old draft never lingers into the next note.
     stand.current = "";
+    basisText.current = "";
+    aktuellerText.current = "";
     setSeite(null);
     setLadeFehler(null);
     setText("");
     setZustand("ruhe");
     setFehler(null);
     setKonflikt(null);
+    setAutoMergeHinweis(false);
     setNeuGeladen(false);
     setGespeichertUm(null);
     setMeldung(null);
@@ -253,12 +262,17 @@ export function Seite({
     };
 
     async function schreibeText(t: string) {
-      if (gilt()) eigenerStand = stand.current;
+      if (gilt()) {
+        eigenerStand = stand.current;
+        eigeneBasis = basisText.current;
+      }
       const r = await notizSeiteSpeichern(id, t, eigenerStand);
       if (r.art === "ok") {
         eigenerStand = r.stand;
+        eigeneBasis = t;
         if (gilt()) {
           stand.current = r.stand;
+          basisText.current = t;
           setSeite((s) => s && { ...s, knoten: r.knoten });
           setKonflikt(null);
           const ueb = titelQuelle(t);
@@ -278,8 +292,67 @@ export function Seite({
         }
         return;
       }
+
+      // External update arrived while editing: merge disjoint paragraphs before asking the user.
+      const erg = fuehreTextDreiWegeZusammen(eigeneBasis, t, r.text);
+      if (erg.art === "unveraendert" || erg.art === "remote-uebernommen") {
+        eigenerStand = r.stand;
+        eigeneBasis = r.text;
+        if (gilt()) {
+          stand.current = r.stand;
+          basisText.current = r.text;
+          if (erg.art === "remote-uebernommen" && aktuellerText.current === t) {
+            aktuellerText.current = erg.text;
+            griff.current?.neuLaden(erg.text);
+            setSeite((s) => s && { ...s, text: erg.text });
+            setText(erg.text);
+            letzteTitelQuelle = titelQuelle(erg.text);
+            setNeuGeladen(true);
+            queueMicrotask(() => {
+              if (gilt() && aktuellerText.current === erg.text) textSpeicher.current?.uebernehmen(erg.text, true);
+            });
+          }
+          setKonflikt(null);
+        }
+        return;
+      }
+      if (erg.art === "zusammengefuehrt") {
+        const r2 = await notizSeiteSpeichern(id, erg.text, r.stand);
+        if (r2.art === "ok") {
+          eigenerStand = r2.stand;
+          eigeneBasis = erg.text;
+          if (gilt()) {
+            stand.current = r2.stand;
+            basisText.current = erg.text;
+            setSeite((s) => s && { ...s, text: erg.text, knoten: r2.knoten });
+            if (aktuellerText.current === t) {
+              aktuellerText.current = erg.text;
+              griff.current?.neuLaden(erg.text);
+              setText(erg.text);
+              // Sync notizSpeicher after its current write finishes so it does not re-save the merged text.
+              queueMicrotask(() => {
+                if (gilt() && aktuellerText.current === erg.text) textSpeicher.current?.uebernehmen(erg.text, true);
+              });
+            }
+            letzteTitelQuelle = titelQuelle(erg.text);
+            setKonflikt(null);
+            setAutoMergeHinweis(true);
+          }
+          return;
+        }
+        if (gilt() && !fensterSchliesst()) {
+          setKonflikt({ basis: eigeneBasis, lokal: t, remote: r2.text, stand: r2.stand });
+          setAutoMergeHinweis(false);
+          throw uebersetze(
+            leseAppSprache(),
+            "Die Datei wurde außerhalb der App geändert.",
+            "The file was modified outside the app.",
+          );
+        }
+      }
       if (gilt() && !fensterSchliesst()) {
-        setKonflikt({ text: r.text, stand: r.stand });
+        setKonflikt({ basis: eigeneBasis, lokal: t, remote: r.text, stand: r.stand });
+        setAutoMergeHinweis(false);
         throw uebersetze(
           leseAppSprache(),
           "Die Datei wurde außerhalb der App geändert.",
@@ -301,8 +374,8 @@ export function Seite({
 
     /**
      * The file changed outside the app (Obsidian, a sync, the bridge): without own unsaved
-     * changes the page simply shows the new text. With them, saving stops at the other text
-     * and asks, as before.
+     * changes the page simply shows the new text. With them, saving runs the three-way merge
+     * and asks only on a true paragraph conflict.
      */
     async function schaueNachAussen() {
       const speicher = textSpeicher.current;
@@ -313,16 +386,27 @@ export function Seite({
         const n = await notizSeiteLesen(id);
         // Typed, saved or asked in the meantime: what was read may be old already.
         if (!gilt() || stand.current !== vorher || speicher.offen() || konfliktRef.current) return;
-        if (n.stand !== vorher && speicher.uebernehmen(n.text)) {
-          eigenerStand = n.stand;
-          stand.current = n.stand;
-          griff.current?.neuLaden(n.text);
-          // The lazy editor may not stand yet (no `griff`): it starts from `seite.text`, so that
-          // must be the new text too, or the next keystroke would write the old one back.
-          setSeite((s) => s && { ...s, text: n.text });
-          setText(n.text);
-          letzteTitelQuelle = titelQuelle(n.text);
-          setNeuGeladen(true);
+        if (n.stand !== vorher) {
+          const erg = fuehreTextDreiWegeZusammen(basisText.current, aktuellerText.current, n.text);
+          if (erg.art === "remote-uebernommen" && speicher.uebernehmen(erg.text)) {
+            eigenerStand = n.stand;
+            eigeneBasis = erg.text;
+            stand.current = n.stand;
+            basisText.current = erg.text;
+            aktuellerText.current = erg.text;
+            griff.current?.neuLaden(erg.text);
+            // The lazy editor may not stand yet (no `griff`): it starts from `seite.text`, so that
+            // must be the new text too, or the next keystroke would write the old one back.
+            setSeite((s) => s && { ...s, text: erg.text });
+            setText(erg.text);
+            letzteTitelQuelle = titelQuelle(erg.text);
+            setNeuGeladen(true);
+          } else if (erg.art === "unveraendert" && speicher.uebernehmen(n.text)) {
+            eigenerStand = n.stand;
+            eigeneBasis = n.text;
+            stand.current = n.stand;
+            basisText.current = n.text;
+          }
         }
         eigenerTitel = n.titel;
         setSeite((s) =>
@@ -345,8 +429,11 @@ export function Seite({
           if (!gilt()) return;
           eigenerTitel = n.titel;
           eigenerStand = n.stand;
+          eigeneBasis = n.text;
           letzteTitelQuelle = titelQuelle(n.text);
           stand.current = n.stand;
+          basisText.current = n.text;
+          aktuellerText.current = n.text;
           setSeite(n);
           setText(n.text);
           const melde = (z: SpeicherZustand, f?: string) => {
@@ -382,7 +469,10 @@ export function Seite({
       () => {},
     );
     return () => {
-      if (gilt()) eigenerStand = stand.current;
+      if (gilt()) {
+        eigenerStand = stand.current;
+        eigeneBasis = basisText.current;
+      }
       lebt = false;
       if (aktivId.current === id) aktivId.current = null;
       // Leaving the note or the view: write what is still open.
@@ -482,6 +572,7 @@ export function Seite({
   }
 
   function aendern(neu: string) {
+    aktuellerText.current = neu;
     setText(neu);
     textSpeicher.current?.aendern(neu);
   }
@@ -554,6 +645,7 @@ export function Seite({
   function eigeneFassung() {
     if (!konflikt) return;
     stand.current = konflikt.stand;
+    basisText.current = konflikt.remote;
     setKonflikt(null);
     void textSpeicher.current?.sofort();
   }
@@ -561,9 +653,30 @@ export function Seite({
   /** Through the editor, so that Ctrl+Z brings the own text back. */
   function andereFassung() {
     if (!konflikt) return;
+    const zielText = konflikt.remote;
     stand.current = konflikt.stand;
-    griff.current?.setzeText(konflikt.text);
+    basisText.current = zielText;
+    aktuellerText.current = zielText;
     setKonflikt(null);
+    setSeite((s) => (s ? { ...s, text: zielText } : s));
+    setText(zielText);
+    griff.current?.setzeText(zielText);
+    textSpeicher.current?.uebernehmen(zielText, true);
+  }
+
+  /** Keeps both versions stacked in the editor (with Ctrl+Z) and saves immediately. */
+  function beideFassungen() {
+    if (!konflikt) return;
+    const kombiniert = verbindeBeideFassungen(konflikt.lokal, konflikt.remote);
+    stand.current = konflikt.stand;
+    basisText.current = konflikt.remote;
+    aktuellerText.current = kombiniert;
+    setKonflikt(null);
+    setSeite((s) => (s ? { ...s, text: kombiniert } : s));
+    setText(kombiniert);
+    griff.current?.setzeText(kombiniert);
+    textSpeicher.current?.aendern(kombiniert);
+    void textSpeicher.current?.sofort();
   }
 
   async function loeschen() {
@@ -698,18 +811,16 @@ export function Seite({
             />
           )}
           <Zuordnung seite={seite} faecher={faecher} ziele={ziele} text={verzText} onAendern={(f) => void zuordnen(f)} />
-          {konflikt && (
-            <div className="notiz-konflikt" role="alert" data-testid="notiz-konflikt">
-              <p className="klein">
-                {tr(
-                  "Die Datei hat sich außerhalb der App geändert, etwa in Obsidian oder durch einen Sync. Es wurde nichts überschrieben.",
-                  "The file was modified outside the app, e.g. in Obsidian or via sync. Nothing was overwritten.",
-                )}
-              </p>
-              <button onClick={eigeneFassung}>{tr("Meine Fassung behalten", "Keep my version")}</button>
-              <button onClick={andereFassung}>{tr("Andere Fassung laden", "Load other version")}</button>
-            </div>
-          )}
+          {konflikt ? (
+            <LiveSyncBanner
+              art="konflikt"
+              onEigene={eigeneFassung}
+              onAndere={andereFassung}
+              onBeide={beideFassungen}
+            />
+          ) : autoMergeHinweis ? (
+            <LiveSyncBanner art="hinweis" onSchliessen={() => setAutoMergeHinweis(false)} />
+          ) : null}
           {wohin && (
             <NotizVerschieben id={id} onVerschieben={(a, w) => void verschieben(a, w)} onAbbrechen={() => setWohin(false)} />
           )}

@@ -761,4 +761,66 @@ describe("Seite", () => {
     expect(per("coach-einstellungen-knopf")).not.toBeNull();
     expect(per("coach-stufe-woerter")?.getAttribute("aria-pressed")).toBe("true");
   });
+
+  it("auto-merges disjoint paragraph updates from another device and shows dismissible notice (#1887)", async () => {
+    api.notizSeiteLesen.mockResolvedValue({ ...SEITE, text: "Absatz 1\n\nAbsatz 2", stand: "s1" });
+    await zeige();
+
+    api.notizSeiteSpeichern
+      .mockResolvedValueOnce({ art: "geaendert", text: "Absatz 1\n\nAbsatz 2 remote", stand: "s9" })
+      .mockResolvedValueOnce({ art: "ok", stand: "s10", knoten: [] });
+
+    tippe("Absatz 1 lokal\n\nAbsatz 2");
+    await zeit(800);
+
+    expect(api.notizSeiteSpeichern).toHaveBeenNthCalledWith(1, "N1", "Absatz 1 lokal\n\nAbsatz 2", "s1");
+    expect(api.notizSeiteSpeichern).toHaveBeenNthCalledWith(2, "N1", "Absatz 1 lokal\n\nAbsatz 2 remote", "s9");
+    expect(editor.neuLaden).toHaveBeenCalledWith("Absatz 1 lokal\n\nAbsatz 2 remote");
+    expect(per("notiz-konflikt")).toBeNull();
+    expect(per("notiz-live-sync-hinweis")).not.toBeNull();
+
+    await act(async () => per<HTMLButtonElement>("notiz-live-sync-schliessen")!.click());
+    expect(per("notiz-live-sync-hinweis")).toBeNull();
+  });
+
+  it("resolves same-paragraph conflict with keep-mine, use-other, and keep-both (#1887)", async () => {
+    api.notizSeiteLesen.mockResolvedValue({ ...SEITE, text: "Absatz 1", stand: "s1" });
+    await zeige();
+
+    api.notizSeiteSpeichern.mockResolvedValueOnce({ art: "geaendert", text: "Absatz 1 remote", stand: "s9" });
+    tippe("Absatz 1 lokal");
+    await zeit(800);
+    expect(per("notiz-konflikt")).not.toBeNull();
+
+    // Option 3: keep both stacked
+    api.notizSeiteSpeichern.mockResolvedValueOnce({ art: "ok", stand: "s10", knoten: [] });
+    await act(async () => per<HTMLButtonElement>("notiz-konflikt-beide")!.click());
+    await zeit(0);
+    expect(per("notiz-konflikt")).toBeNull();
+    expect(api.notizSeiteSpeichern).toHaveBeenLastCalledWith("N1", "Absatz 1 lokal\n\n---\n\nAbsatz 1 remote", "s9");
+
+    // Trigger another conflict and resolve via use-other
+    api.notizSeiteSpeichern.mockResolvedValueOnce({ art: "geaendert", text: "Remote 2", stand: "s11" });
+    tippe("Lokal 2");
+    await zeit(800);
+    expect(per("notiz-konflikt")).not.toBeNull();
+
+    const savesBefore = api.notizSeiteSpeichern.mock.calls.length;
+    await act(async () => per<HTMLButtonElement>("notiz-konflikt-andere")!.click());
+    await zeit(800);
+    expect(per("notiz-konflikt")).toBeNull();
+    expect(api.notizSeiteSpeichern.mock.calls.length).toBe(savesBefore);
+
+    // Trigger another conflict and resolve via keep-mine
+    api.notizSeiteSpeichern.mockResolvedValueOnce({ art: "geaendert", text: "Remote 3", stand: "s12" });
+    tippe("Lokal 3");
+    await zeit(800);
+    expect(per("notiz-konflikt")).not.toBeNull();
+
+    api.notizSeiteSpeichern.mockResolvedValueOnce({ art: "ok", stand: "s13", knoten: [] });
+    await act(async () => per<HTMLButtonElement>("notiz-konflikt-eigene")!.click());
+    await zeit(0);
+    expect(per("notiz-konflikt")).toBeNull();
+    expect(api.notizSeiteSpeichern).toHaveBeenLastCalledWith("N1", "Lokal 3", "s12");
+  });
 });
