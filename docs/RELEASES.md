@@ -31,6 +31,22 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.94 (2027-01-01)
+
+Sammel-Release mit der Neugestaltung von Whiteboard und Übungen (einheitliche Top-Leiste, ein Kachel-Menü, schlanker Tutor-Chat, 2-Spalten-Split mit anpinnbarer Theorie & Schreib-/Lösungsblatt, Unter-Whiteboards pro Aufgabe und semantische Kachel-Farben über alle 8 Themen), spürbar schnellerem Tutor und stabiler Kontextsuche (Fastpath ohne passives Bild-Upgrade, gecachtes Skript-TOC, <10-ms-Pre-Retrieval und cache-stabiles Such-/Lese-Tool-Budget), gestapelten Mehrfach-Zwischenfragen mit Seitenast-Rücksprung-UI, durchgängigen Erklär-Befehlen bei Zwischenfragen, neuem In-App-System-Prüfstand in der Werkstatt sowie Didaktik-Guardrails im Streaming mit gedeckelter Nachbesserung (Linux und Windows). Enthält alle 10 PRs seit `v0.8.93` (`#1367`, `#1370`–`#1378`).
+
+### Neu & Verbessert
+- **Whiteboard- & Übungs-Neugestaltung (`#1373`, `#1375`, `#1378`):** Einheitliche Top-Leiste, ein Kachel-Menü und schlanker Tutor-Chat (`#1373`), 2-Spalten-Split mit anpinnbarer Theorie sowie Schreib- und Lösungsblatt (`#1375`), dazu Unter-Whiteboards pro Aufgabe und semantische Kachel-Farben über alle 8 Themen (`#1378`).
+- **Zwischenfragen & Erklär-Befehle (`#1370`, `#1377`):** `restStack` für Mehrfach-Zwischenfragen samt Seitenast-Rücksprung-UI (`#1370`) und durchgängige Verdrahtung von `erklaer_befehl` bei Zwischenfragen über alle Schichten (`#1377`).
+- **In-App-System-Prüfstand (`#1371`):** Echter In-App-System-Prüfstand in der Werkstatt über `didaktik_pruefstand_laufen`.
+
+### Performance
+- **Tutor-Fastpath & Skript-TOC (`#1367`):** Fastpath ohne passives Bild-Upgrade, gecachtes Skript-TOC und schlankerer Seitenast-Ablauf.
+- **Pre-Retrieval & Such-/Lese-Budget (`#1374`, `#1376`):** <10-ms-Pre-Retrieval samt Such-Budget im freien Tutor (`#1374`) sowie cache-stabiles Such-/Lese-Tool-Budget in `TutorKasten` und `lern-mcp` (`#1376`).
+
+### Behoben
+- **Didaktik-Guardrails im Streaming (`#1372`):** Didaktik-Guardrails greifen direkt im Streaming und deckeln Nachbesserungen sauber.
+
 ## v0.8.93 (2026-12-31)
 
 Sammel-Release mit Whiteboard-Hover-Tooltips, Applet-Theme-Sync und semantischen Farbakzenten, 1-Klick-Versand samt dedupliziertem Auto-Technik-Feedback in der Live-Glasbox, schlankerem PA3-Skill-Zuschnitt mit Board-Token-Budget unter 16,5k und getrennter Cache-Hit-Anzeige, schnellerem Sprach- und Datei-Start (Warm-WebSocket-Cache, paralleles `stimme_vorbereiten`, Backlink-Cache und Single-Pass-`baum_von`), entwirrtem Vorwissen-Zwischenschritt, Feinschliff am Plan-Assistenten v2 sowie gezielten Didaktik-, Inspektor- und Watcher-Korrekturen (Linux und Windows). Enthält alle 12 PRs seit `v0.8.92` (`#1356`–`#1366`, `#1368`).

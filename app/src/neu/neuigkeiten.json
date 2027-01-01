@@ -1,4 +1,57 @@
 {
+  "0.8.94": [
+    {
+      "id": "brett-split-unterboards-farben-0894",
+      "titel": "Whiteboard & Übungen: 2-Spalten-Split, Unter-Whiteboards & Kachel-Farben",
+      "titel_en": "Whiteboard & exercises: 2-column split, sub-whiteboards & tile colors",
+      "kurz": "Einheitliche Top-Leiste, anpinnbare Theorie, Schreibblatt & Unter-Boards je Aufgabe.",
+      "kurz_en": "Unified top bar, pinnable theory, scratchpad & per-task sub-whiteboards.",
+      "satz": "Whiteboard und Übungen teilen sich jetzt eine einheitliche Top-Leiste, ein Kachel-Menü und einen schlanken Tutor-Chat; im 2-Spalten-Split pinnst du Theorie neben dein Schreib- oder Lösungsblatt, wechselst je Aufgabe auf eigene Unter-Whiteboards und erkennst Kachel-Typen über alle 8 Themen an semantischen Farben.",
+      "satz_en": "Whiteboard and exercises now share a unified top bar, one tile menu, and a leaner tutor chat; in the 2-column split you can pin theory beside your scratchpad or solution sheet, use dedicated sub-whiteboards per task, and distinguish tiles with semantic colors across all 8 themes.",
+      "ziel": "tutor",
+      "probier": "Öffne eine Übung im Whiteboard, pinne die Theorie im 2-Spalten-Split an und springe zwischen den Unter-Whiteboards einzelner Aufgaben.",
+      "probier_en": "Open an exercise on the whiteboard, pin the theory in the 2-column split, and switch between per-task sub-whiteboards.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "tutor-fastpath-preretr-budget-0894",
+      "titel": "Schnellerer Tutor: Fastpath, <10-ms-Pre-Retrieval & stabiles Such-Budget",
+      "titel_en": "Faster tutor: fastpath, <10ms pre-retrieval & stable search budget",
+      "kurz": "Kein passives Bild-Upgrade, gecachtes Skript-TOC & cache-stabile Kontextsuche.",
+      "kurz_en": "No passive image upgrade, cached script TOC & cache-stable context search.",
+      "satz": "Der Tutor antwortet über den neuen Fastpath ohne unnötiges passives Bild-Upgrade und mit gecachtem Skript-Inhaltsverzeichnis deutlich flotter; im freien Tutor liefert Pre-Retrieval unter 10 ms passende Stellen, und ein cache-stabiles Such- und Lese-Budget hält Werkzeugläufe kompakt.",
+      "satz_en": "The tutor responds noticeably faster via the new fastpath without passive image upgrades and with a cached script table of contents; free tutor mode adds sub-10ms pre-retrieval, and a cache-stable search and read budget keeps tool loops compact.",
+      "ziel": "tutor",
+      "probier": "Stelle dem freien Tutor eine Rückfrage zu einem Skript-Thema und achte auf die verkürzte Antwortzeit.",
+      "probier_en": "Ask the free tutor a question about a script topic and notice the quicker response time.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "zwischenfragen-erklaer-pruefstand-0894",
+      "titel": "Zwischenfragen-Stapel, Erklär-Befehle & In-App-System-Prüfstand",
+      "titel_en": "Nested side questions, explain commands & in-app system testbench",
+      "kurz": "Mehrere Zwischenfragen stapeln, sauber rückspringen & Didaktik in der Werkstatt prüfen.",
+      "kurz_en": "Stack multiple side questions, jump back cleanly & run didactics checks in-app.",
+      "satz": "Du kannst jetzt mehrere Zwischenfragen hintereinander stellen und über die neue Seitenast-Rücksprung-UI sauber an deine ursprüngliche Stelle zurückkehren, während Erklär-Befehle auch in Zwischenfragen durchgängig greifen; in der Werkstatt startet zudem der neue In-App-System-Prüfstand.",
+      "satz_en": "You can now stack multiple side questions and return cleanly to your previous spot with the new side-branch return UI while explain commands work across all layers; the workshop also adds a built-in system testbench.",
+      "ziel": "tutor",
+      "probier": "Stelle mitten in einer Erklärung zwei Zwischenfragen nacheinander und nutze anschließend den Rücksprung in den Hauptfaden.",
+      "probier_en": "Ask two side questions in a row during an explanation and then use the return control to jump back to the main thread.",
+      "art": "feature",
+      "grafik": "stift"
+    },
+    {
+      "id": "didaktik-streaming-guardrails-0894",
+      "titel": "Behoben: Didaktik-Guardrails im Streaming & gedeckelte Nachbesserung",
+      "titel_en": "Fixed: Streaming didactics guardrails & capped follow-up repair",
+      "satz": "Didaktik-Guardrails greifen jetzt schon während des Streamings, und Nachbesserungen sind sauber gedeckelt, damit Tutor-Antworten nicht in unnötige Korrekturschleifen laufen.",
+      "satz_en": "Didactics guardrails now apply during streaming and follow-up repairs are strictly capped so tutor replies do not enter unnecessary retry loops.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.93": [
     {
       "id": "brett-tooltips-theme-akzente-0893",
