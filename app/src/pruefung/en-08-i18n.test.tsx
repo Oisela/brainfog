@@ -87,7 +87,7 @@ describe("EN-08 i18n (Karte 3237)", () => {
     expect(dom.textContent).toContain("Break down task 1");
   });
 
-  it("renders ProbeStartDialog in English", async () => {
+  it("renders ProbeStartDialog in English with .auswahl segmented controls", async () => {
     const dom = await zeige(
       <ProbeStartDialog
         initialOffen
@@ -95,11 +95,54 @@ describe("EN-08 i18n (Karte 3237)", () => {
       />,
     );
 
+    const dialog = dom.querySelector('[data-testid="probe-start-dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelectorAll(".pruef-umschalter")).toHaveLength(0);
+    expect(dialog.querySelectorAll(".pruef-kopf-knopf")).toHaveLength(0);
+    const segmente = dialog.querySelectorAll(".auswahl");
+    expect(segmente).toHaveLength(2);
+    expect(segmente[0].getAttribute("aria-label")).toBe("Exam type");
+    expect(segmente[1].getAttribute("aria-label")).toBe("Select writing mode");
+
     expect(dom.textContent).toContain("Prepare mock exam");
+    expect(dom.textContent).toContain("Subject / Cortex:");
     expect(dom.textContent).toContain("Written");
     expect(dom.textContent).toContain("Oral");
+    expect(dom.textContent).toContain("Time limit (countdown)");
+    expect(dom.textContent).toContain("Duration (minutes)");
+    expect(dom.textContent).toContain("Writing mode");
+    expect(dom.textContent).toContain("In the app");
+    expect(dom.textContent).toContain("On paper");
+    expect(dom.textContent).toContain("Intermediate check (optional, no spoilers)");
+    expect(dom.textContent).toContain("Aids (from Cortex rules, fixed)");
     expect(dom.textContent).toContain("No aids allowed");
+    expect(dom.textContent).toContain("Cancel");
     expect(dom.textContent).toContain("Start mock exam");
+    expect(dom.textContent).not.toMatch(/Probeprüfung|Schriftlich|Mündlich|Schreibmodus|Zeitlimit|Hilfsmittel|Abbrechen/);
+
+    // Switch writing mode to "On paper" and verify aria-pressed state.
+    const papierBtn = segmente[1].querySelectorAll("button")[1] as HTMLButtonElement;
+    expect(papierBtn.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => {
+      papierBtn.click();
+    });
+    expect(papierBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Switch exam type to "Oral" and verify all oral fields are translated.
+    const muendlichBtn = segmente[0].querySelectorAll("button")[1] as HTMLButtonElement;
+    await act(async () => {
+      muendlichBtn.click();
+    });
+    expect(muendlichBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(dom.textContent).toContain("Examiner style");
+    expect(dom.textContent).toContain("Supportive");
+    expect(dom.textContent).toContain("Probing");
+    expect(dom.textContent).toContain("Strict");
+    expect(dom.textContent).toContain("Duration (minutes, empty = open)");
+    expect(dom.textContent).toContain("Topic focus (optional, comma-separated)");
+    const themenInput = dialog.querySelector('input[type="text"]') as HTMLInputElement;
+    expect(themenInput.placeholder).toContain("Gauss's law");
+    expect(dom.textContent).not.toMatch(/Prüfer-Stil|Wohlwollend|Nachbohrend|Streng|Themen-Fokus/);
   });
 
   it("renders Lernen helpers and StartWahl in English with EN locale formatting", async () => {
