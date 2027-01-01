@@ -1,8 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNachVerlauf } from "../ansichten/nachVerlauf";
 import { hilfsmittelSetzen, type FachZeile } from "../api";
+import { lektionFenster } from "../brett/lektion";
 import { Schalter } from "../design/Schalter";
+import { Balken } from "../design/Tinte";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { cortexThemen, wichtigkeitSetzen, type CortexThema, type CortexThemen as Daten } from "./befehle";
+import {
+  berechneCortexFortschritt,
+  ordneMaterialZuThema,
+  type CortexLektionRef,
+  type CortexThemaPunkt,
+  type CortexWhiteboardRef,
+} from "./cortexZentrale";
 import {
   bereitAnteil,
   bereitText,
@@ -61,8 +71,9 @@ function Kette({ t }: { t: CortexThema }) {
 }
 
 /**
- * The list "Cortex: Themen" of one subject: ring "bereit", formula sheet, and per topic its
- * importance (a click changes it), the state of the chain and how often it came up in past exams.
+ * The list "Cortex: Themen" of one subject: ring "bereit", calm overall progress bar,
+ * formula sheet, and per topic its importance (a click changes it), the state of the chain,
+ * how often it came up in past exams, and directly attached whiteboards/lessons + pre-generate/update.
  */
 export function CortexThemen({
   fach,
@@ -70,13 +81,23 @@ export function CortexThemen({
   zeigeThemen = true,
   onThema,
   version = 0,
+  whiteboards = [],
+  lektionen = [],
+  onVorabGenerieren,
+  onWhiteboardOeffnen,
 }: {
   fach: FachZeile;
   onGeaendert: () => void;
   zeigeThemen?: boolean;
   onThema?: (id: string, titel: string) => void;
   version?: number;
+  whiteboards?: readonly CortexWhiteboardRef[];
+  lektionen?: readonly CortexLektionRef[];
+  onVorabGenerieren?: (aktion: { id: string; titel: string; istUpdate: boolean; lektionId?: string }) => void;
+  onWhiteboardOeffnen?: (id: string) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [daten, setDaten] = useState<Daten | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState<string | null>(null);
@@ -97,6 +118,40 @@ export function CortexThemen({
   }, [lade, version]);
   // The ring and the stages follow an exercise beside the list at once (PF1).
   useNachVerlauf(() => void lade());
+
+  const fortschritt = useMemo(
+    () => berechneCortexFortschritt(daten?.themen ?? [], [], lektionen),
+    [daten, lektionen],
+  );
+
+  const materialNachThema = useMemo(() => {
+    const punkte: CortexThemaPunkt[] = (daten?.themen ?? []).map((t) => ({
+      id: t.thema,
+      titel: t.titel,
+      anfang: t.anfang,
+      wichtigkeit: t.wichtigkeit,
+      pruefungen: t.pruefungen,
+      hakte: t.hakte,
+    }));
+    return ordneMaterialZuThema(punkte, whiteboards, lektionen, tr("Weitere", "More"));
+  }, [daten, whiteboards, lektionen, sprache]);
+
+  const materialMap = useMemo(
+    () => new Map(materialNachThema.filter((g) => !g.istFallback).map((g) => [g.id, g])),
+    [materialNachThema],
+  );
+  const fallbackGruppe = materialNachThema.find((g) => g.istFallback) ?? null;
+
+  function starteVorab(id: string, titel: string, istUpdate: boolean, lektionId?: string) {
+    if (onVorabGenerieren) {
+      onVorabGenerieren({ id, titel, istUpdate, lektionId });
+      return;
+    }
+    lektionFenster.oeffne({
+      cortex: fach.titel,
+      was: istUpdate ? tr(`Lektion aktualisieren: ${titel}`, `Update lesson: ${titel}`) : titel,
+    });
+  }
 
   async function klick(t: CortexThema) {
     setLaeuft(t.thema);
@@ -144,6 +199,20 @@ export function CortexThemen({
         <div className="cortex-kopf-text">
           <span data-testid="cortex-bereit">{bereitText(b)}</span>
           {tage && <span className="gedaempft">{tage}</span>}
+          {fortschritt.gesamt > 0 && (
+            <div className="cortex-themen-fortschritt">
+              <Balken
+                anteil={fortschritt.anteil}
+                name={tr(
+                  `Gesamtfortschritt ${fach.titel}: ${fortschritt.prozent} Prozent`,
+                  `Overall progress ${fach.titel}: ${fortschritt.prozent} percent`,
+                )}
+              />
+              <span className="klein gedaempft cortex-zentrale-zahl" data-testid="cortex-themen-fortschritt">
+                {fortschritt.prozent} % ({fortschritt.erledigt}/{fortschritt.gesamt})
+              </span>
+            </div>
+          )}
         </div>
         {zeigeThemen && (
           <Schalter an={blatt} onWechsel={(an) => void setzeBlatt(an)}>
@@ -166,48 +235,109 @@ export function CortexThemen({
       {zeigeThemen && (daten.themen.length === 0 ? (
         <p className="gedaempft">Dieses Fach hat noch keine Themen.</p>
       ) : (
-        <table className="cortex-tabelle">
-          <thead>
-            <tr className="klein gedaempft">
-              <th>Thema</th>
-              <th>Stufe (Klick ändert)</th>
-              <th>Kette</th>
-              <th>In Altprüfungen</th>
-            </tr>
-          </thead>
-          <tbody>
-            {daten.themen.map((t) => (
-              <tr key={t.thema} data-thema={t.thema}>
-                <td>
-                  {onThema ? (
-                    <button className="verweis" onClick={() => onThema(t.thema, t.titel)}>{t.titel}</button>
-                  ) : t.titel}
-                  {t.hakte && (
-                    <div className="klein gedaempft cortex-hakte" data-testid={`hakte-${t.thema}`}>
-                      Hakte: {t.hakte}
-                    </div>
-                  )}
-                </td>
-                <td>
-                  <button
-                    className={`cortex-stufe s-${t.wichtigkeit}`}
-                    disabled={laeuft !== null}
-                    aria-label={`Stufe von ${t.titel}: ${stufeName(t.wichtigkeit)}. Klick ändert auf ${stufeName(naechsteStufe(t.wichtigkeit))}.`}
-                    onClick={() => void klick(t)}
-                  >
-                    {stufeName(t.wichtigkeit)}
-                  </button>
-                  {t.gewaehlt === null && <span className="klein gedaempft"> Vorschlag</span>}
-                  {t.gewaehlt === "tutor" && <span className="klein gedaempft"> vom Tutor</span>}
-                </td>
-                <td>
-                  <Kette t={t} />
-                </td>
-                <td className="zahl">{t.pruefungen > 0 ? `${t.pruefungen}×` : "–"}</td>
+        <>
+          <table className="cortex-tabelle">
+            <thead>
+              <tr className="klein gedaempft">
+                <th>{tr("Thema", "Topic")}</th>
+                <th>{tr("Stufe (Klick ändert)", "Level (click changes)")}</th>
+                <th>{tr("Kette", "Chain")}</th>
+                <th>{tr("In Altprüfungen", "In past exams")}</th>
+                <th>{tr("Whiteboards & Lektion", "Whiteboards & lesson")}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {daten.themen.map((t) => {
+                const mat = materialMap.get(t.thema);
+                const vorhandene = mat?.lektionen[0] ?? null;
+                return (
+                  <tr key={t.thema} data-thema={t.thema}>
+                    <td>
+                      {onThema ? (
+                        <button className="verweis" onClick={() => onThema(t.thema, t.titel)}>{t.titel}</button>
+                      ) : t.titel}
+                      {t.hakte && (
+                        <div className="klein gedaempft cortex-hakte" data-testid={`hakte-${t.thema}`}>
+                          Hakte: {t.hakte}
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <button
+                        className={`cortex-stufe s-${t.wichtigkeit}`}
+                        disabled={laeuft !== null}
+                        aria-label={`Stufe von ${t.titel}: ${stufeName(t.wichtigkeit)}. Klick ändert auf ${stufeName(naechsteStufe(t.wichtigkeit))}.`}
+                        onClick={() => void klick(t)}
+                      >
+                        {stufeName(t.wichtigkeit)}
+                      </button>
+                      {t.gewaehlt === null && <span className="klein gedaempft"> Vorschlag</span>}
+                      {t.gewaehlt === "tutor" && <span className="klein gedaempft"> vom Tutor</span>}
+                    </td>
+                    <td>
+                      <Kette t={t} />
+                    </td>
+                    <td className="zahl">{t.pruefungen > 0 ? `${t.pruefungen}×` : "–"}</td>
+                    <td>
+                      <div className="cortex-thema-material-zelle">
+                        {mat?.whiteboards.map((wb) => (
+                          <button
+                            key={wb.id}
+                            type="button"
+                            className="verweis klein"
+                            aria-label={tr(`Whiteboard öffnen: ${wb.titel}`, `Open whiteboard: ${wb.titel}`)}
+                            onClick={() => onWhiteboardOeffnen?.(wb.id)}
+                          >
+                            {wb.titel}
+                          </button>
+                        ))}
+                        {vorhandene ? (
+                          <button
+                            type="button"
+                            className="verweis klein"
+                            data-testid={`thema-update-${t.thema}`}
+                            aria-label={tr(`Lektion updaten für ${t.titel}`, `Update lesson for ${t.titel}`)}
+                            onClick={() => starteVorab(t.thema, t.titel, true, vorhandene.id)}
+                          >
+                            {tr("Lektion updaten", "Update lesson")}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="verweis klein"
+                            data-testid={`thema-vorab-${t.thema}`}
+                            aria-label={tr(`Vorab generieren für ${t.titel}`, `Pre-generate for ${t.titel}`)}
+                            onClick={() => starteVorab(t.thema, t.titel, false)}
+                          >
+                            {tr("Vorab generieren", "Pre-generate")}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {fallbackGruppe && (
+            <div className="cortex-fallback-leiste klein" data-testid="cortex-themen-weitere">
+              <span className="gedaempft">{fallbackGruppe.titel}:</span>
+              {fallbackGruppe.whiteboards.map((wb) => (
+                <button
+                  key={wb.id}
+                  type="button"
+                  className="verweis klein"
+                  onClick={() => onWhiteboardOeffnen?.(wb.id)}
+                >
+                  {wb.titel}
+                </button>
+              ))}
+              {fallbackGruppe.lektionen.map((l) => (
+                <span key={l.id} className="chip">{l.titel}</span>
+              ))}
+            </div>
+          )}
+        </>
       ))}
     </section>
   );

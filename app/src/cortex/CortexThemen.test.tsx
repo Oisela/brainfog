@@ -174,4 +174,35 @@ describe("Cortex: Themen", () => {
     expect(wurzel.textContent).toContain("0 ist ein freier Tag");
     await weg();
   });
+
+  it("shows progress bar, attached whiteboards/lessons and pre-generate/update actions per topic", async () => {
+    const onVorab = vi.fn();
+    const onWb = vi.fn();
+    const { wurzel, weg } = await zeige(
+      <CortexThemen
+        fach={fach}
+        onGeaendert={() => {}}
+        whiteboards={[
+          { id: "wb-l", titel: "Tafel Linsen", themaId: "linsen" },
+          { id: "wb-x", titel: "Freie Tafel" },
+        ]}
+        lektionen={[{ id: "lek-l", titel: "Lektion Linsen", themaId: "linsen", status: "bereit" }]}
+        onVorabGenerieren={onVorab}
+        onWhiteboardOeffnen={onWb}
+      />,
+    );
+
+    expect(wurzel.querySelector('[data-testid="cortex-themen-fortschritt"]')?.textContent).toContain("33 %");
+    expect(wurzel.querySelector('[data-testid="thema-update-linsen"]')?.textContent).toBe("Lektion updaten");
+    expect(wurzel.querySelector('[data-testid="thema-vorab-prismen"]')?.textContent).toBe("Vorab generieren");
+    expect(wurzel.querySelector('[data-testid="cortex-themen-weitere"]')?.textContent).toContain("Freie Tafel");
+
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="thema-update-linsen"]')!.click());
+    expect(onVorab).toHaveBeenCalledWith({ id: "linsen", titel: "Linsen", istUpdate: true, lektionId: "lek-l" });
+
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="thema-vorab-prismen"]')!.click());
+    expect(onVorab).toHaveBeenCalledWith({ id: "prismen", titel: "Prismen", istUpdate: false, lektionId: undefined });
+
+    await weg();
+  });
 });
