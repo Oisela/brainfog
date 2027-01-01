@@ -5,9 +5,16 @@ import { Hilfe } from "../design/Hilfe";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { appletGruppen, appletThemen } from "./applets-darstellung";
 import { kapitelVon, themaNummer } from "./faecher-darstellung";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "./applets.css";
 
 type Filter = "Alle" | "Bereit" | "Defekt";
+
+function filterLabel(sprache: AppSprache, f: Filter): string {
+  if (f === "Alle") return uebersetze(sprache, "Alle", "All");
+  if (f === "Bereit") return uebersetze(sprache, "Bereit", "Ready");
+  return uebersetze(sprache, "Defekt", "Broken");
+}
 
 function passt(a: AppletZeile, filter: Filter): boolean {
   return filter === "Alle" || (filter === "Defekt") === Boolean(a.kaputt);
@@ -22,6 +29,8 @@ interface Props {
 
 /** Tab "Applets" of a subject: every applet of the subject, grouped by chapter. */
 export function Applets({ fach, applets, onOeffne }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [suche, setSuche] = useState("");
   const [wahl, setWahl] = useState<Filter>("Alle");
   const sucheRef = useRef<HTMLInputElement>(null);
@@ -55,14 +64,14 @@ export function Applets({ fach, applets, onOeffne }: Props) {
       {applets.length > 0 && (
         <FilterLeiste
           name="applets"
-          optionen={filterListe.map((f) => ({ wert: f, label: f, anzahl: gefunden.filter((a) => passt(a, f)).length }))}
+          optionen={filterListe.map((f) => ({ wert: f, label: filterLabel(sprache, f), anzahl: gefunden.filter((a) => passt(a, f)).length }))}
           wahl={filter}
           onWahl={setWahl}
-          wahlLabel="Applets nach Zustand filtern"
+          wahlLabel={tr("Applets nach Zustand filtern", "Filter applets by status")}
           suche={suche}
           onSuche={setSuche}
-          sucheLabel="Applets durchsuchen"
-          platzhalter="Suchen …"
+          sucheLabel={tr("Applets durchsuchen", "Search applets")}
+          platzhalter={tr("Suchen …", "Search …")}
           sucheRef={sucheRef}
         />
       )}
@@ -73,7 +82,7 @@ export function Applets({ fach, applets, onOeffne }: Props) {
             name="applets"
             was="Applets"
             suche={suche}
-            filter={filter === "Alle" ? undefined : filter}
+            filter={filter === "Alle" ? undefined : filterLabel(sprache, filter)}
             onZuruecksetzen={setzeZurueck}
           />
         </div>
@@ -97,12 +106,12 @@ export function Applets({ fach, applets, onOeffne }: Props) {
                   {a.kaputt ? (
                     <span className="applet-titel">{a.titel}</span>
                   ) : (
-                    <button className="applet-titel" title="Das Applet ohne Lektion öffnen" onClick={() => onOeffne(a)}>
+                    <button className="applet-titel" title={tr("Das Applet ohne Lektion öffnen", "Open applet without lesson")} onClick={() => onOeffne(a)}>
                       {a.titel}
                     </button>
                   )}
-                  <span className="klein gedaempft">{a.themen.length > 0 ? appletThemen(a) : "Keinem Thema zugeordnet"}</span>
-                  {a.kaputt && <span className="klein applet-grund">Lässt sich nicht öffnen: {a.kaputt}</span>}
+                  <span className="klein gedaempft">{a.themen.length > 0 ? appletThemen(a) : tr("Keinem Thema zugeordnet", "Not assigned to a topic")}</span>
+                  {a.kaputt && <span className="klein applet-grund">{tr(`Lässt sich nicht öffnen: ${a.kaputt}`, `Cannot open: ${a.kaputt}`)}</span>}
                 </span>
                 <span className="klein gedaempft applet-version">
                   {a.version !== null ? `Version ${a.version}` : ""}
@@ -113,7 +122,13 @@ export function Applets({ fach, applets, onOeffne }: Props) {
         </section>
       ))}
       <p className="thema-hinweis">
-        <Hilfe name="Applets" text="Ein Klick öffnet das Applet ohne Lektion: zum Ausprobieren, ohne Wette und ohne Wertung." />
+        <Hilfe
+          name="Applets"
+          text={tr(
+            "Ein Klick öffnet das Applet ohne Lektion: zum Ausprobieren, ohne Wette und ohne Wertung.",
+            "Click to open the applet without a lesson: for exploring, without bets or scoring.",
+          )}
+        />
       </p>
     </div>
   );

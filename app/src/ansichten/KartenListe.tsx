@@ -4,16 +4,19 @@ import { Markdown } from "../markdown/Markdown";
 import { tauriWiederholenApi, type KartenZeile, type WiederholenApi } from "../wiederholen/api";
 import { KartenEditor, karteZuruecknehmen, type Gespeichert } from "../wiederholen/KartenEditor";
 import { ALLE_THEMEN, artText, filtere, nachStatus, standText, themenVon, type KartenStatus } from "./karten-liste";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "../wiederholen/wiederholen.css";
 
 /** Rows drawn at once: formulas are not free, and nobody reads 240 lines. */
 const STUECK = 60;
 
-const STATUS: { wert: KartenStatus; text: string }[] = [
-  { wert: "alle", text: "Alle" },
-  { wert: "faellig", text: "Fällig" },
-  { wert: "gesperrt", text: "Gesperrt" },
-];
+function statusOptionen(sprache: AppSprache): { wert: KartenStatus; text: string }[] {
+  return [
+    { wert: "alle", text: uebersetze(sprache, "Alle", "All") },
+    { wert: "faellig", text: uebersetze(sprache, "Fällig", "Due") },
+    { wert: "gesperrt", text: uebersetze(sprache, "Gesperrt", "Locked") },
+  ];
+}
 
 /**
  * The cards of a subject: find one, open it, change it. Locked cards are here too, because
@@ -35,6 +38,8 @@ export function KartenListe({
   /** `YYYY-MM-DD`: with it each row says when it is due, and "Fällig" can be chosen. */
   heute?: string | null;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [suche, setSuche] = useState("");
   const [themaWahl, setThemaWahl] = useState(ALLE_THEMEN);
   const [status, setStatus] = useState<KartenStatus>("alle");
@@ -88,6 +93,7 @@ export function KartenListe({
     leereSuche();
   }
 
+  const statusListe = statusOptionen(sprache);
   const themen = themenVon(zeilen);
   // A reload can take the chosen topic away; the select then shows "Alle Themen", and so does the list.
   const gewaehlt = themen.find((t) => t.id === themaWahl);
@@ -96,14 +102,14 @@ export function KartenListe({
   const treffer = nachStatus(gefunden, status, heute);
   const filterTeile = [
     gewaehlt?.titel,
-    status !== "alle" && STATUS.find((s) => s.wert === status)?.text,
+    status !== "alle" && statusListe.find((s) => s.wert === status)?.text,
   ].filter(Boolean) as string[];
   const hatFilter = suche.trim() !== "" || filterTeile.length > 0;
   return (
     <div className="karten-liste">
       <FilterLeiste
         name="karten"
-        optionen={STATUS.filter((s) => s.wert !== "faellig" || heute).map((s) => ({
+        optionen={statusListe.filter((s) => s.wert !== "faellig" || heute).map((s) => ({
           wert: s.wert,
           label: s.text,
           anzahl: nachStatus(gefunden, s.wert, heute).length,
@@ -113,22 +119,22 @@ export function KartenListe({
           setStatus(wert);
           setGrenze(stueck);
         }}
-        wahlLabel="Karten nach Status filtern"
+        wahlLabel={tr("Karten nach Status filtern", "Filter cards by status")}
         suche={suche}
         onSuche={sucheNach}
-        sucheLabel="Karten suchen"
-        platzhalter="Suchen"
+        sucheLabel={tr("Karten suchen", "Search cards")}
+        platzhalter={tr("Suchen", "Search")}
         sucheRef={sucheRef}
       >
         <select
-          aria-label="Thema"
+          aria-label={tr("Thema", "Topic")}
           value={thema}
           onChange={(e) => {
             setThemaWahl(e.target.value);
             setGrenze(stueck);
           }}
         >
-          <option value={ALLE_THEMEN}>Alle Themen</option>
+          <option value={ALLE_THEMEN}>{tr("Alle Themen", "All topics")}</option>
           {themen.map((t) => (
             <option key={t.id} value={t.id}>
               {t.titel}
@@ -136,7 +142,7 @@ export function KartenListe({
           ))}
         </select>
         <span className="klein gedaempft" role="status" data-testid="karten-anzahl">
-          {treffer.length === 1 ? "1 Karte" : `${treffer.length} Karten`}
+          {treffer.length === 1 ? tr("1 Karte", "1 card") : tr(`${treffer.length} Karten`, `${treffer.length} cards`)}
         </span>
         {hatFilter && treffer.length > 0 && (
           <button
@@ -144,16 +150,16 @@ export function KartenListe({
             data-testid="karten-filter-reset"
             onClick={filterZuruecksetzen}
           >
-            Filter zurücksetzen
+            {tr("Filter zurücksetzen", "Reset filters")}
           </button>
         )}
       </FilterLeiste>
 
       {gespeichert && (
         <p className="karte-gespeichert klein" role="status" data-testid="karte-gespeichert">
-          <span>Gespeichert. Der Lernstand bleibt.</span>
+          <span>{tr("Gespeichert. Der Lernstand bleibt.", "Saved. Progress is preserved.")}</span>
           <button className="verweis" onClick={() => void nimmZurueck()}>
-            Rückgängig
+            {tr("Rückgängig", "Undo")}
           </button>
         </p>
       )}
@@ -167,13 +173,13 @@ export function KartenListe({
         hatFilter ? (
           <FilterLeerZustand
             name="karten"
-            was="Karten"
+            was={tr("Karten", "cards")}
             suche={suche}
             filter={filterTeile.length > 0 ? filterTeile.join(" · ") : undefined}
             onZuruecksetzen={filterZuruecksetzen}
           />
         ) : (
-          <p className="gedaempft karten-filter-leer">Hier gibt es noch keine Karten.</p>
+          <p className="gedaempft karten-filter-leer">{tr("Hier gibt es noch keine Karten.", "There are no cards here yet.")}</p>
         )
       ) : (
         <ul className="karten-zeilen">
@@ -186,8 +192,8 @@ export function KartenListe({
                     artText(z.art),
                     z.thema_titel,
                     heute ? standText(z, heute) : null,
-                    z.gesperrt ? "ohne bekanntes Thema, kommt nicht dran" : null,
-                    z.bearbeitet ? "bearbeitet" : null,
+                    z.gesperrt ? tr("ohne bekanntes Thema, kommt nicht dran", "no known topic, skipped") : null,
+                    z.bearbeitet ? tr("bearbeitet", "edited") : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -198,7 +204,7 @@ export function KartenListe({
         </ul>
       )}
       {treffer.length > grenze && (
-        <button onClick={() => setGrenze((g) => g + stueck)}>Mehr zeigen</button>
+        <button onClick={() => setGrenze((g) => g + stueck)}>{tr("Mehr zeigen", "Show more")}</button>
       )}
     </div>
   );

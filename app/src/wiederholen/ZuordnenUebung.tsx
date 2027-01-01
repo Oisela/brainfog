@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { Markdown } from "../markdown/Markdown";
 import {
   behalteNurRichtige,
@@ -36,12 +37,6 @@ type Seite = "links" | "rechts";
 type Auswahl = { seite: Seite; id: string };
 type Status = "richtig" | "falsch" | "offen";
 
-const STATUS_ZEICHEN: Record<Status, { symbol: string; wort: string }> = {
-  richtig: { symbol: "✓", wort: "Richtig" },
-  falsch: { symbol: "✕", wort: "Falsch" },
-  offen: { symbol: "○", wort: "Offen" },
-};
-
 /**
  * Interactive 1:1 matching exercise ("Zuordnen", #2644): links items from a left and a shuffled
  * right column via click or keyboard, evaluates immediately with accessible status markers,
@@ -50,13 +45,22 @@ const STATUS_ZEICHEN: Record<Status, { symbol: string; wort: string }> = {
 export function ZuordnenUebung({
   paare,
   titel,
-  linksTitel = "Begriff",
-  rechtsTitel = "Zuordnung",
+  linksTitel,
+  rechtsTitel,
   seed,
   rechtsReihenfolge,
   markdown = true,
   onErgebnis,
 }: ZuordnenUebungProps) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const linksSpalteTitel = linksTitel ?? t("Begriff", "Term");
+  const rechtsSpalteTitel = rechtsTitel ?? t("Zuordnung", "Match");
+  const statusZeichen: Record<Status, { symbol: string; wort: string }> = {
+    richtig: { symbol: "✓", wort: t("Richtig", "Correct") },
+    falsch: { symbol: "✕", wort: t("Falsch", "Wrong") },
+    offen: { symbol: "○", wort: t("Offen", "Open") },
+  };
   const rechtsSpalte = useMemo(
     () => mischeRechts(paare, { seed, rechtsReihenfolge }),
     [paare, seed, rechtsReihenfolge],
@@ -119,8 +123,8 @@ export function ZuordnenUebung({
 
   if (paare.length === 0) {
     return (
-      <section className="zuordnen-uebung" aria-label={titel ?? "Zuordnen-Übung"}>
-        <p className="gedaempft">Keine Paare zum Zuordnen vorhanden.</p>
+      <section className="zuordnen-uebung" aria-label={titel ?? t("Zuordnen-Übung", "Matching exercise")}>
+        <p className="gedaempft">{t("Keine Paare zum Zuordnen vorhanden.", "No pairs available to match.")}</p>
       </section>
     );
   }
@@ -223,38 +227,40 @@ export function ZuordnenUebung({
   return (
     <section
       className="zuordnen-uebung"
-      aria-label={titel ?? "Zuordnen-Übung"}
+      aria-label={titel ?? t("Zuordnen-Übung", "Matching exercise")}
       data-testid="zuordnen-uebung"
       onKeyDown={tasteImBereich}
     >
       <div className="zuordnen-kopf">
         {titel && <h2 className="zuordnen-titel">{titel}</h2>}
         <p className="gedaempft klein">
-          Wähle links und rechts passende Paare per Klick oder Tastatur (Pfeiltasten, Enter/Leertaste, Esc zum
-          Abwählen).
+          {t(
+            "Wähle links und rechts passende Paare per Klick oder Tastatur (Pfeiltasten, Enter/Leertaste, Esc zum Abwählen).",
+            "Match pairs on the left and right by click or keyboard (arrow keys, Enter/Space, Esc to deselect).",
+          )}
         </p>
       </div>
 
       <div className="zuordnen-spalten">
         <div className="zuordnen-spalte">
-          <span className="etikett">{linksTitel}</span>
-          <ul className="zuordnen-liste" aria-label={linksTitel}>
+          <span className="etikett">{linksSpalteTitel}</span>
+          <ul className="zuordnen-liste" aria-label={linksSpalteTitel}>
             {paare.map((p, i) => {
               const gewaehlt = auswahl?.seite === "links" && auswahl.id === p.id;
               const nr = paarNummer.linksNr.get(p.id);
               const verbunden = nr !== undefined;
               const status = statusLinks.get(p.id);
-              const statusInfo = status ? STATUS_ZEICHEN[status] : null;
+              const statusInfo = status ? statusZeichen[status] : null;
               const labelTeile = [
-                `${linksTitel}: ${p.links}`,
-                verbunden ? `Paar ${nr}` : "nicht zugeordnet",
+                `${linksSpalteTitel}: ${p.links}`,
+                verbunden ? t(`Paar ${nr}`, `Pair ${nr}`) : t("nicht zugeordnet", "unmatched"),
                 statusInfo ? statusInfo.wort : null,
               ].filter(Boolean);
               const tipp = gewaehlt
-                ? "Ausgewählt – Ziel rechts wählen oder erneut klicken zum Abwählen"
+                ? t("Ausgewählt – Ziel rechts wählen oder erneut klicken zum Abwählen", "Selected — pick target on the right or click again to deselect")
                 : verbunden
-                  ? `Mit Paar ${nr} verknüpft – klicken zum Umhängen oder Lösen`
-                  : "Auswählen zum Zuordnen";
+                  ? t(`Mit Paar ${nr} verknüpft – klicken zum Umhängen oder Lösen`, `Linked as pair ${nr} — click to reassign or unlink`)
+                  : t("Auswählen zum Zuordnen", "Select to match");
 
               return (
                 <li key={p.id} className="zuordnen-zeile">
@@ -293,8 +299,8 @@ export function ZuordnenUebung({
                       type="button"
                       className="zuordnen-loesen"
                       data-testid={`zuordnen-loesen-${p.id}`}
-                      aria-label={`Zuordnung für ${p.links} lösen`}
-                      title="Zuordnung lösen (Backspace/Entf)"
+                      aria-label={t(`Zuordnung für ${p.links} lösen`, `Unlink match for ${p.links}`)}
+                      title={t("Zuordnung lösen (Backspace/Entf)", "Unlink match (Backspace/Delete)")}
                       onClick={() => loese("links", p.id)}
                     >
                       ×
@@ -307,24 +313,24 @@ export function ZuordnenUebung({
         </div>
 
         <div className="zuordnen-spalte">
-          <span className="etikett">{rechtsTitel}</span>
-          <ul className="zuordnen-liste" aria-label={rechtsTitel}>
+          <span className="etikett">{rechtsSpalteTitel}</span>
+          <ul className="zuordnen-liste" aria-label={rechtsSpalteTitel}>
             {rechtsSpalte.map((p, i) => {
               const gewaehlt = auswahl?.seite === "rechts" && auswahl.id === p.id;
               const nr = paarNummer.rechtsNr.get(p.id);
               const verbunden = nr !== undefined;
               const status = statusRechts.get(p.id);
-              const statusInfo = status ? STATUS_ZEICHEN[status] : null;
+              const statusInfo = status ? statusZeichen[status] : null;
               const labelTeile = [
-                `${rechtsTitel}: ${p.rechts}`,
-                verbunden ? `Paar ${nr}` : "nicht zugeordnet",
+                `${rechtsSpalteTitel}: ${p.rechts}`,
+                verbunden ? t(`Paar ${nr}`, `Pair ${nr}`) : t("nicht zugeordnet", "unmatched"),
                 statusInfo ? statusInfo.wort : null,
               ].filter(Boolean);
               const tipp = gewaehlt
-                ? "Ausgewählt – Partner links wählen oder erneut klicken zum Abwählen"
+                ? t("Ausgewählt – Partner links wählen oder erneut klicken zum Abwählen", "Selected — pick partner on the left or click again to deselect")
                 : verbunden
-                  ? `Mit Paar ${nr} verknüpft – klicken zum Umhängen oder Lösen`
-                  : "Auswählen zum Zuordnen";
+                  ? t(`Mit Paar ${nr} verknüpft – klicken zum Umhängen oder Lösen`, `Linked as pair ${nr} — click to reassign or unlink`)
+                  : t("Auswählen zum Zuordnen", "Select to match");
 
               return (
                 <li key={p.id} className="zuordnen-zeile">
@@ -373,10 +379,15 @@ export function ZuordnenUebung({
           data-testid="zuordnen-ergebnis"
         >
           {geprueft.alleRichtig
-            ? `✓ Alle ${geprueft.gesamt} Paare richtig zugeordnet.`
-            : `${geprueft.richtig} von ${geprueft.gesamt} richtig${
-                geprueft.falsch > 0 ? ` · ${geprueft.falsch} falsch` : ""
-              }${geprueft.offen > 0 ? ` · ${geprueft.offen} offen` : ""}. Falsche Paare direkt umhängen oder lösen.`}
+            ? t(`✓ Alle ${geprueft.gesamt} Paare richtig zugeordnet.`, `✓ All ${geprueft.gesamt} pairs matched correctly.`)
+            : t(
+                `${geprueft.richtig} von ${geprueft.gesamt} richtig${
+                  geprueft.falsch > 0 ? ` · ${geprueft.falsch} falsch` : ""
+                }${geprueft.offen > 0 ? ` · ${geprueft.offen} offen` : ""}. Falsche Paare direkt umhängen oder lösen.`,
+                `${geprueft.richtig} of ${geprueft.gesamt} correct${
+                  geprueft.falsch > 0 ? ` · ${geprueft.falsch} wrong` : ""
+                }${geprueft.offen > 0 ? ` · ${geprueft.offen} open` : ""}. Reassign or unlink wrong pairs directly.`,
+              )}
         </p>
       )}
 
@@ -385,35 +396,35 @@ export function ZuordnenUebung({
           type="button"
           className="primaer"
           data-testid="zuordnen-pruefen"
-          aria-label="Zuordnungen prüfen"
-          title="Aktuelle Zuordnungen auswerten"
+          aria-label={t("Zuordnungen prüfen", "Check matches")}
+          title={t("Aktuelle Zuordnungen auswerten", "Evaluate current matches")}
           disabled={verknuepftAnzahl === 0 || geprueft !== null}
           onClick={pruefen}
         >
-          Prüfen
+          {t("Prüfen", "Check")}
         </button>
 
         {geprueft && geprueft.falsch > 0 && (
           <button
             type="button"
             data-testid="zuordnen-falsche-loesen"
-            aria-label="Falsche Paare lösen"
-            title="Nur falsche Zuordnungen lösen und richtige behalten"
+            aria-label={t("Falsche Paare lösen", "Unlink wrong pairs")}
+            title={t("Nur falsche Zuordnungen lösen und richtige behalten", "Unlink only wrong matches and keep correct ones")}
             onClick={falscheLoesen}
           >
-            Falsche lösen
+            {t("Falsche lösen", "Clear wrong")}
           </button>
         )}
 
         <button
           type="button"
           data-testid="zuordnen-reset"
-          aria-label="Alle Zuordnungen zurücksetzen"
-          title="Alle Zuordnungen und Ergebnisse zurücksetzen"
+          aria-label={t("Alle Zuordnungen zurücksetzen", "Reset all matches")}
+          title={t("Alle Zuordnungen und Ergebnisse zurücksetzen", "Reset all matches and results")}
           disabled={!kannZuruecksetzen}
           onClick={zuruecksetzen}
         >
-          Zurücksetzen
+          {t("Zurücksetzen", "Reset")}
         </button>
       </div>
     </section>

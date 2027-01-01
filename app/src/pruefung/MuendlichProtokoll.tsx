@@ -8,20 +8,19 @@ import {
   type NachuebungZiel,
   type ThemaBewertung,
 } from "./api";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "./pruefung.css";
 
-const STAENDE: { wert: MuendlichStand; text: string }[] = [
-  { wert: "sitzt", text: "Sitzt" },
-  { wert: "wacklig", text: "Wacklig" },
-  { wert: "nicht", text: "Lücke" },
-];
+function staendeOptionen(sprache: AppSprache): { wert: MuendlichStand; text: string }[] {
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  return [
+    { wert: "sitzt", text: tr("Sitzt", "Solid") },
+    { wert: "wacklig", text: tr("Wacklig", "Shaky") },
+    { wert: "nicht", text: tr("Lücke", "Gap") },
+  ];
+}
 
 type StandFilter = "alle" | MuendlichStand;
-
-const FILTER_OPTIONEN: { wert: StandFilter; text: string }[] = [
-  { wert: "alle", text: "Alle" },
-  ...STAENDE,
-];
 
 /**
  * Closing protocol for an oral exam: displays ratings, unlocked sample answers,
@@ -57,6 +56,13 @@ export function MuendlichProtokollAnsicht({
   onNachuebungGestartet?: () => void;
   aufnahme?: Aufnahme;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const staende = staendeOptionen(sprache);
+  const filterOptionen: { wert: StandFilter; text: string }[] = [
+    { wert: "alle", text: tr("Alle", "All") },
+    ...staende,
+  ];
   const fazitId = useId();
   const fazitFeldRef = useRef<HTMLTextAreaElement>(null);
   const nachuebungLaeuftRef = useRef(false);
@@ -144,37 +150,40 @@ export function MuendlichProtokollAnsicht({
   }
 
   return (
-    <div className="stapel" aria-label="Abschluss-Protokoll">
+    <div className="stapel" aria-label={tr("Abschluss-Protokoll", "Final protocol")}>
       <div className="pruefung-zeile-abstand">
-        <strong>Protokoll</strong>
-        <span className="klein gedaempft mono">Dauer: {minuten}:{sekunden}</span>
+        <strong>{tr("Protokoll", "Protocol")}</strong>
+        <span className="klein gedaempft mono">{tr("Dauer:", "Duration:")} {minuten}:{sekunden}</span>
       </div>
 
       {haenger.length > 0 && (
         <div className="pruefung-hinweis">
-          <span className="klein">Offene Themen / Hänger: {haenger.join(", ")}</span>
+          <span className="klein">{tr("Offene Themen / Hänger:", "Open topics / skipped:")} {haenger.join(", ")}</span>
         </div>
       )}
 
       {unbewertet && !nurLesen && bewertungen.length > 0 && (
         <div className="pruefung-hinweis" role="status">
           <span className="klein">
-            Noch nicht automatisch bewertet: Prüfe jeden Stand selbst, bevor du das Ergebnis ins Gehirn übernimmst.
+            {tr(
+              "Noch nicht automatisch bewertet: Prüfe jeden Stand selbst, bevor du das Ergebnis ins Gehirn übernimmst.",
+              "Not automatically rated yet: review each rating yourself before saving the result to Brain.",
+            )}
           </span>
         </div>
       )}
 
       {bewertungen.length === 0 ? (
-        <p className="gedaempft klein">Keine Bewertungen vorhanden.</p>
+        <p className="gedaempft klein">{tr("Keine Bewertungen vorhanden.", "No ratings yet.")}</p>
       ) : (
         <div className="stapel">
           <div
             className="pruefung-zeile muendlich-filter-leiste"
             role="group"
-            aria-label="Nach Stand filtern"
+            aria-label={tr("Nach Stand filtern", "Filter by status")}
             data-testid="protokoll-filter"
           >
-            {FILTER_OPTIONEN.map((opt) => (
+            {filterOptionen.map((opt) => (
               <button
                 key={opt.wert}
                 type="button"
@@ -191,14 +200,14 @@ export function MuendlichProtokollAnsicht({
 
           {sichtbareBewertungen.length === 0 ? (
             <div className="pruefung-hinweis pruefung-zeile-abstand" data-testid="protokoll-filter-leer">
-              <span className="klein">Keine Themen mit diesem Stand.</span>
+              <span className="klein">{tr("Keine Themen mit diesem Stand.", "No topics with this status.")}</span>
               <button
                 type="button"
                 className="pruef-kopf-knopf"
                 data-testid="protokoll-filter-reset"
                 onClick={() => setStandFilter("alle")}
               >
-                Alle zeigen
+                {tr("Alle zeigen", "Show all")}
               </button>
             </div>
           ) : (
@@ -208,16 +217,16 @@ export function MuendlichProtokollAnsicht({
                   <strong>{b.thema}</strong>
                   {nurLesen ? (
                     <span className={`pruefung-chip-stand ${b.stand}`}>
-                      {STAENDE.find((s) => s.wert === b.stand)?.text ?? b.stand}
+                      {staende.find((s) => s.wert === b.stand)?.text ?? b.stand}
                     </span>
                   ) : (
                     <select
                       data-testid={`protokoll-stand-${idx}`}
-                      aria-label={`Einschätzung für ${b.thema}`}
+                      aria-label={tr(`Einschätzung für ${b.thema}`, `Rating for ${b.thema}`)}
                       value={b.stand}
                       onChange={(e) => setzeStand(idx, e.target.value as MuendlichStand)}
                     >
-                      {STAENDE.map((s) => (
+                      {staende.map((s) => (
                         <option key={s.wert} value={s.wert}>
                           {s.text}
                         </option>
@@ -228,7 +237,7 @@ export function MuendlichProtokollAnsicht({
                 <p className="klein gedaempft">{b.grund}</p>
                 {b.muster_antwort && (
                   <p className="klein">
-                    <strong>Muster-Antwort:</strong> {b.muster_antwort}
+                    <strong>{tr("Muster-Antwort:", "Sample answer:")}</strong> {b.muster_antwort}
                   </p>
                 )}
                 {b.stand !== "sitzt" && (
@@ -237,11 +246,11 @@ export function MuendlichProtokollAnsicht({
                       type="button"
                       className="pruef-kopf-knopf aktiv"
                       data-testid={`protokoll-nachueben-${idx}`}
-                      aria-label={`Gezielt nachüben: ${b.thema}`}
+                      aria-label={tr(`Gezielt nachüben: ${b.thema}`, `Targeted practice: ${b.thema}`)}
                       disabled={nachuebungAktiv !== null}
                       onClick={() => void gezieltNachueben(b.thema)}
                     >
-                      {nachuebungAktiv === b.thema ? "Startet …" : "Gezielt nachüben"}
+                      {nachuebungAktiv === b.thema ? tr("Startet …", "Starting …") : tr("Gezielt nachüben", "Targeted practice")}
                     </button>
                   </div>
                 )}
@@ -254,7 +263,7 @@ export function MuendlichProtokollAnsicht({
       {!nurLesen && (
         <div className="pruefung-feld">
           <div className="pruefung-zeile-abstand">
-            <label htmlFor={fazitId}>Fazit (optional)</label>
+            <label htmlFor={fazitId}>{tr("Fazit (optional)", "Summary (optional)")}</label>
             <FeldDiktat
               feld={fazitFeldRef}
               wert={fazit}
@@ -267,7 +276,7 @@ export function MuendlichProtokollAnsicht({
             id={fazitId}
             ref={fazitFeldRef}
             rows={2}
-            placeholder="Kurze Notiz für die nächste Wiederholung …"
+            placeholder={tr("Kurze Notiz für die nächste Wiederholung …", "Brief note for your next review …")}
             value={fazit}
             disabled={speichert}
             onChange={(e) => setFazit(e.target.value)}
@@ -289,13 +298,16 @@ export function MuendlichProtokollAnsicht({
 
       {erfolg && (
         <div className="pruefung-hinweis" role="status">
-          Ergebnis wurde im Protokoll gespeichert und ins Gehirn übernommen.
+          {tr(
+            "Ergebnis wurde im Protokoll gespeichert und ins Gehirn übernommen.",
+            "Result saved to protocol and added to Brain.",
+          )}
         </div>
       )}
 
       <div className="pruefung-zeile-abstand">
         <button type="button" onClick={onZurueck}>
-          Zurück
+          {tr("Zurück", "Back")}
         </button>
         {!nurLesen && (
           <button
@@ -305,7 +317,7 @@ export function MuendlichProtokollAnsicht({
             disabled={speichert || bewertungen.length === 0}
             onClick={() => void speichern()}
           >
-            {speichert ? "Wird gespeichert …" : "Ins Gehirn übernehmen"}
+            {speichert ? tr("Wird gespeichert …", "Saving …") : tr("Ins Gehirn übernehmen", "Save to Brain")}
           </button>
         )}
       </div>

@@ -5,6 +5,7 @@ import { laufText } from "./spieler-darstellung";
 import type { Uebung } from "../steuerung/api";
 import type { LektionKurz, Stand } from "./typen";
 import { lies, schreib } from "../einstellungen/speicher";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "../steuerung/steuerung.css";
 
 interface Props {
@@ -25,18 +26,27 @@ interface Props {
 /** So many tasks stand above the list; the rest comes in its turn. */
 const MAX_ZUERST = 3;
 
-const ARTEN: readonly [Art, string][] = [
-  ["alle", "Alle"],
-  ["pfade", "Lernpfade"],
-  ["aufgaben", "Aufgaben"],
-  ["altaufgaben", "Altaufgaben"],
-];
+const ART_WERTE: readonly Art[] = ["alle", "pfade", "aufgaben", "altaufgaben"];
+const SORT_WERTE: readonly Sortierung[] = ["kapitel", "offen", "titel"];
 
-const SORTIERUNGEN: readonly [Sortierung, string][] = [
-  ["kapitel", "Kapitel"],
-  ["offen", "Offene zuerst"],
-  ["titel", "Titel A–Z"],
-];
+function artenOptionen(sprache: AppSprache): readonly [Art, string][] {
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  return [
+    ["alle", tr("Alle", "All")],
+    ["pfade", tr("Lernpfade", "Learning paths")],
+    ["aufgaben", tr("Aufgaben", "Tasks")],
+    ["altaufgaben", tr("Altaufgaben", "Past exams")],
+  ];
+}
+
+function sortierOptionen(sprache: AppSprache): readonly [Sortierung, string][] {
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  return [
+    ["kapitel", tr("Kapitel", "Chapters")],
+    ["offen", tr("Offene zuerst", "Open first")],
+    ["titel", tr("Titel A–Z", "Title A–Z")],
+  ];
+}
 
 interface Gemerkt {
   art: Art;
@@ -50,9 +60,9 @@ export const FILTER_KEY = "lernen.liste.filter";
 function gespeichert(): Gemerkt {
   try {
     const f = JSON.parse(lies(FILTER_KEY) ?? "{}");
-    const art = ARTEN.some(([a]) => a === f.art) ? (f.art as Art) : "alle";
+    const art = ART_WERTE.includes(f.art as Art) ? (f.art as Art) : "alle";
     // Missing in values stored before the order existed.
-    const sortierung = SORTIERUNGEN.find(([s]) => s === f.sortierung)?.[0] ?? "kapitel";
+    const sortierung = SORT_WERTE.includes(f.sortierung as Sortierung) ? (f.sortierung as Sortierung) : "kapitel";
     return { art, nurOffen: f.nurOffen === true, sortierung };
   } catch {
     return { art: "alle", nurOffen: false, sortierung: "kapitel" };
@@ -61,6 +71,10 @@ function gespeichert(): Gemerkt {
 
 /** "Lernen" without a lesson open: where to continue, then every lesson by chapter. */
 export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onUmbenennen, zuerst = [] }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const arten = artenOptionen(sprache);
+  const sortierungen = sortierOptionen(sprache);
   const [suche, setSuche] = useState("");
   const [gemerkt, setGemerkt] = useState(gespeichert);
   const { art, nurOffen, sortierung } = gemerkt;
@@ -72,8 +86,8 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
   const sucheRef = useRef<HTMLInputElement>(null);
   const gruppen = useMemo(() => gliedere(liste ?? [], faecher ?? []), [liste, faecher]);
   const gezeigt = useMemo(
-    () => sortiere(filtere(gruppen, { suche, art, nurOffen }), sortierung),
-    [gruppen, suche, art, nurOffen, sortierung],
+    () => sortiere(filtere(gruppen, { suche, art, nurOffen }), sortierung, sprache),
+    [gruppen, suche, art, nurOffen, sortierung, sprache],
   );
   const mitAufgaben = useMemo(() => (liste ?? []).some(istAufgabe), [liste]);
   const zahl = anzahl(gezeigt);
@@ -109,11 +123,11 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
     sucheRef.current?.focus();
   }
 
-  if (liste === null) return <p className="gedaempft">Lektionen werden gelesen …</p>;
+  if (liste === null) return <p className="gedaempft">{tr("Lektionen werden gelesen …", "Loading lessons …")}</p>;
   if (liste.length === 0) {
     return (
       <p className="gedaempft">
-        In diesem Vault gibt es noch keine Lektion. Lektionen liegen als Markdown unter{" "}
+        {tr("In diesem Vault gibt es noch keine Lektion. Lektionen liegen als Markdown unter ", "There are no lessons in this vault yet. Lessons live as Markdown under ")}
         <span className="mono">faecher/&lt;fach&gt;/lektionen/</span>.
       </p>
     );
@@ -124,19 +138,19 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
       {laufend && (
         <div className="weiterlernen">
           <div className="weiterlernen-text">
-            <span className="status status-laeuft">Läuft gerade</span>
+            <span className="status status-laeuft">{tr("Läuft gerade", "In progress")}</span>
             <span className="weiterlernen-titel">{laufend.titel}</span>
-            <span className="klein gedaempft">{laufText(laufend)}</span>
+            <span className="klein gedaempft">{laufText(laufend, sprache)}</span>
           </div>
           <button className="primaer" onClick={onWeiter}>
-            Weiterlernen
+            {tr("Weiterlernen", "Continue")}
           </button>
         </div>
       )}
 
       {vorn.length > 0 && !suche.trim() && art !== "pfade" && (
-        <section className="zuerst-dran" aria-label="Zuerst dran" data-testid="zuerst-dran">
-          <h2>Zuerst dran</h2>
+        <section className="zuerst-dran" aria-label={tr("Zuerst dran", "Up next")} data-testid="zuerst-dran">
+          <h2>{tr("Zuerst dran", "Up next")}</h2>
           <ul>
             {vorn.map(({ u, e }) => (
               <li key={u.lektion}>
@@ -156,8 +170,8 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
             ref={sucheRef}
             type="search"
             data-testid="lektion-suche"
-            aria-label="Lektion suchen"
-            placeholder="Suchen nach Titel, Thema oder Nummer"
+            aria-label={tr("Lektion suchen", "Search lesson")}
+            placeholder={tr("Suchen nach Titel, Thema oder Nummer", "Search by title, topic, or number")}
             value={suche}
             onChange={(e) => setSuche(e.target.value)}
             onKeyDown={onSucheTaste}
@@ -165,7 +179,7 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
           {suche && (
             <button
               className="lernen-suche-leeren"
-              aria-label="Suche leeren"
+              aria-label={tr("Suche leeren", "Clear search")}
               onClick={() => {
                 setSuche("");
                 sucheRef.current?.focus();
@@ -176,8 +190,8 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
           )}
         </div>
         {mitAufgaben && (
-          <span className="auswahl" role="group" aria-label="Art">
-            {ARTEN.map(([a, wort]) => (
+          <span className="auswahl" role="group" aria-label={tr("Art", "Type")}>
+            {arten.map(([a, wort]) => (
               <button key={a} aria-pressed={a === art} onClick={() => merke({ art: a })}>
                 {wort}
               </button>
@@ -185,10 +199,10 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
           </span>
         )}
         <button aria-pressed={nurOffen} onClick={() => merke({ nurOffen: !nurOffen })}>
-          Nur offen
+          {tr("Nur offen", "Open only")}
         </button>
-        <span className="auswahl" role="group" aria-label="Sortierung">
-          {SORTIERUNGEN.map(([s, wort]) => (
+        <span className="auswahl" role="group" aria-label={tr("Sortierung", "Sort order")}>
+          {sortierungen.map(([s, wort]) => (
             <button key={s} aria-pressed={s === sortierung} onClick={() => merke({ sortierung: s })}>
               {wort}
             </button>
@@ -196,21 +210,25 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
         </span>
         {gefiltert && (
           <button className="verweis" onClick={zuruecksetzen}>
-            Filter zurücksetzen
+            {tr("Filter zurücksetzen", "Reset filters")}
           </button>
         )}
         <span className="klein gedaempft lernen-zahl" aria-live="polite">
-          {gefiltert ? `${zahl} von ${liste.length}` : liste.length === 1 ? "1 Lektion" : `${liste.length} Lektionen`}
+          {gefiltert
+            ? tr(`${zahl} von ${liste.length}`, `${zahl} of ${liste.length}`)
+            : liste.length === 1
+              ? tr("1 Lektion", "1 lesson")
+              : tr(`${liste.length} Lektionen`, `${liste.length} lessons`)}
         </span>
       </div>
 
       {gezeigt.length === 0 ? (
         <p className="gedaempft">
           {suche.trim()
-            ? `Keine Lektion passt zu „${suche.trim()}“.`
+            ? tr(`Keine Lektion passt zu „${suche.trim()}“.`, `No lesson matches “${suche.trim()}”.`)
             : nurOffen
-              ? "Alles in dieser Auswahl ist erledigt."
-              : "In dieser Auswahl gibt es keine Lektion."}
+              ? tr("Alles in dieser Auswahl ist erledigt.", "Everything in this selection is done.")
+              : tr("In dieser Auswahl gibt es keine Lektion.", "There is no lesson in this selection.")}
         </p>
       ) : (
         gezeigt.map((f) => (
@@ -224,7 +242,9 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
                     {k.nr !== null && <span className="nr">{k.nr}</span>}
                     <span className="lernen-kapitel-name">{k.titel}</span>
                     <span className="klein gedaempft lernen-kapitel-zahl">
-                      {k.eintraege.length === 1 ? "1 Lektion" : `${k.eintraege.length} Lektionen`}
+                      {k.eintraege.length === 1
+                        ? tr("1 Lektion", "1 lesson")
+                        : tr(`${k.eintraege.length} Lektionen`, `${k.eintraege.length} lessons`)}
                     </span>
                   </Kopf>
                   {sortierung !== "kapitel" ? (
@@ -292,6 +312,8 @@ interface ThemaTeilProps extends Omit<ZeilenProps, "eintraege"> {
  * folds; below it the learning paths, then the exercises and old tasks as a folded group.
  */
 function ThemaTeil({ b, offenErzwungen, aufgabenErzwungen, ...zeilen }: ThemaTeilProps) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [zu, setZu] = useState(false);
   const [aufgabenOffen, setAufgabenOffen] = useState(false);
   const alle = [...b.pfade, ...b.aufgaben];
@@ -305,7 +327,7 @@ function ThemaTeil({ b, offenErzwungen, aufgabenErzwungen, ...zeilen }: ThemaTei
         <div className="lernen-aufgaben">
           <button className="lernen-gruppe-kopf klein" aria-expanded={offen} onClick={() => setAufgabenOffen(!offen)}>
             <span aria-hidden="true">{offen ? "▾" : "▸"}</span>
-            Übungen und Altaufgaben
+            {tr("Übungen und Altaufgaben", "Exercises and past exams")}
             <span className="gedaempft">{b.aufgaben.length}</span>
           </button>
           {offen && liste(b.aufgaben)}
@@ -328,8 +350,8 @@ function ThemaTeil({ b, offenErzwungen, aufgabenErzwungen, ...zeilen }: ThemaTei
         <span className="nr">{b.nummer}</span>
         <span className="lernen-thema-name">{b.thema.titel}</span>
         <span className="klein gedaempft lernen-kapitel-zahl">
-          {alle.length === 1 ? "1 Lektion" : `${alle.length} Lektionen`}
-          {fertig > 0 && `, ${fertig} erledigt`}
+          {alle.length === 1 ? tr("1 Lektion", "1 lesson") : tr(`${alle.length} Lektionen`, `${alle.length} lessons`)}
+          {fertig > 0 && tr(`, ${fertig} erledigt`, `, ${fertig} done`)}
         </span>
       </button>
       {offen && (
@@ -365,6 +387,8 @@ function Stift() {
 }
 
 function Zeile({ e, laeuft, onWaehle, onUmbenennen }: ZeileProps) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [aendern, setAendern] = useState(false);
   const stiftRef = useRef<HTMLButtonElement>(null);
   const fokusRafRef = useRef<number | null>(null);
@@ -385,7 +409,7 @@ function Zeile({ e, laeuft, onWaehle, onUmbenennen }: ZeileProps) {
       <span className="lektion-zeile-text">
         {aendern && umbenennbar ? (
           <Bearbeitfeld
-            name={`Titel von ${l.titel}`}
+            name={tr(`Titel von ${l.titel}`, `Title of ${l.titel}`)}
             wert={l.titel}
             className="lektion-zeile-feld"
             autoFokus
@@ -411,14 +435,14 @@ function Zeile({ e, laeuft, onWaehle, onUmbenennen }: ZeileProps) {
         )}
         {(rolle || ort || laeuft) && (
           <span className="klein gedaempft lektion-zeile-info">
-            {laeuft && <span className="status status-laeuft">läuft gerade</span>}
+            {laeuft && <span className="status status-laeuft">{tr("läuft gerade", "in progress")}</span>}
             {[rolle, ort].filter(Boolean).join(", ")}
           </span>
         )}
       </span>
       <span className="lektion-zeile-ende">
         {l.abgeschlossen && (
-          <span className="lektion-zeile-erledigt" aria-label="Erledigt" title="Erledigt">
+          <span className="lektion-zeile-erledigt" aria-label={tr("Erledigt", "Done")} title={tr("Erledigt", "Done")}>
             ✓
           </span>
         )}
@@ -426,8 +450,8 @@ function Zeile({ e, laeuft, onWaehle, onUmbenennen }: ZeileProps) {
           <button
             ref={stiftRef}
             className="lektion-stift"
-            aria-label={`Titel von „${l.titel}“ ändern`}
-            title="Titel ändern"
+            aria-label={tr(`Titel von „${l.titel}“ ändern`, `Rename “${l.titel}”`)}
+            title={tr("Titel ändern", "Rename")}
             onClick={() => setAendern(true)}
           >
             <Stift />

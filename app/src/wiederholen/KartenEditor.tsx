@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { istAltGr } from "../layout/tastatur";
 import { Markdown } from "../markdown/Markdown";
 import type { EditorGriff } from "../notizen/SeitenEditor";
@@ -26,12 +27,14 @@ function Feld({
   onWert: (text: string) => void;
   onSpeichern: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const griff = useRef<EditorGriff | null>(null);
   return (
     <div className="karte-feld">
       <span className="etikett">{feld.titel}</span>
       <div className="karte-feld-editor">
-        <Suspense fallback={<p className="klein gedaempft">Editor wird geladen …</p>}>
+        <Suspense fallback={<p className="klein gedaempft">{t("Editor wird geladen …", "Loading editor …")}</p>}>
           <SeitenEditor
             anfang={feld.wert}
             eigeneId={karte}
@@ -46,7 +49,7 @@ function Feld({
       </div>
       {/* As in the thinking field: plain text needs no second copy of itself. */}
       {wert.includes("$") && (
-        <div className="karte-feld-vorschau" aria-label={`Vorschau: ${feld.titel}`}>
+        <div className="karte-feld-vorschau" aria-label={t(`Vorschau: ${feld.titel}`, `Preview: ${feld.titel}`)}>
           <Markdown text={wert} />
         </div>
       )}
@@ -92,6 +95,8 @@ interface Props {
 
 /** What the core offers for a card: its fields, each with a preview. Strg+S saves, Esc leaves. */
 export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [entwurf, setEntwurf] = useState<KartenEntwurf | null>(null);
   const [werte, setWerte] = useState<Record<string, string>>({});
   const [bildVerdeckung, setBildVerdeckung] = useState<BildVerdeckung | null>(null);
@@ -137,7 +142,7 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
       ? { ...bildVerdeckung, bild_pfad: bildVerdeckung.bild_pfad.trim() }
       : null;
     if (bildGeaendert && zuSpeichern) {
-      const problem = pruefeVerdeckungEntwurf(zuSpeichern);
+      const problem = pruefeVerdeckungEntwurf(zuSpeichern, sprache);
       if (problem) {
         setFehler(problem);
         return;
@@ -199,7 +204,7 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
 
   return (
     <div className="karte-editor" data-testid="karten-editor">
-      {!entwurf && !fehler && <p className="gedaempft klein">Die Karte wird gelesen …</p>}
+      {!entwurf && !fehler && <p className="gedaempft klein">{t("Die Karte wird gelesen …", "Loading card …")}</p>}
       {entwurf?.gesperrt && <p className="gedaempft" data-testid="karte-gesperrt">{entwurf.gesperrt}</p>}
       {entwurf?.felder.map((f) => (
         <Feld
@@ -227,17 +232,19 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
       {fehler && <p className="fehler klein">{fehler}</p>}
       {nachfrage && (
         <p className="klein" role="status">
-          Nicht gespeichert. Noch einmal <kbd>Esc</kbd> verwirft die Änderung.
+          {t("Nicht gespeichert. Noch einmal ", "Unsaved. Press ")}
+          <kbd>Esc</kbd>
+          {t(" verwirft die Änderung.", " again to discard changes.")}
         </p>
       )}
       <div className="wiederholen-knoepfe wiederholen-haftend">
         {entwurf && entwurf.felder.length > 0 && (
           <button className="primaer" disabled={!veraendert} onClick={() => void speichere()}>
-            Speichern <kbd>Strg+S</kbd>
+            {t("Speichern", "Save")} <kbd>{t("Strg+S", "Ctrl+S")}</kbd>
           </button>
         )}
         <button onClick={onSchliessen}>
-          {entwurf && entwurf.felder.length > 0 ? "Abbrechen" : "Zurück"} <kbd>Esc</kbd>
+          {entwurf && entwurf.felder.length > 0 ? t("Abbrechen", "Cancel") : t("Zurück", "Back")} <kbd>Esc</kbd>
         </button>
       </div>
     </div>

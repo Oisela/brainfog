@@ -27,13 +27,14 @@ import {
   markiereText,
   zaehleVorlesungTreffer,
 } from "../vorlesung/VorlesungSuche";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "./vorlesungen.css";
 
 /** What the button asks the tutor: the skill brings the flow, the code the stand and the limits. */
 export const AUFARBEITEN_FRAGE = (titel: string) =>
   `Arbeite die Vorlesung „${titel}“ mit mir auf. Hol dir die Fähigkeit vorlesung-aufarbeiten und fang mit der Startkachel an.`;
 
-const MARKER_NAMEN: Record<string, string> = {
+const MARKER_NAMEN_DE: Record<string, string> = {
   nicht_verstanden: "nicht verstanden",
   nachdenken: "mehr nachdenken",
   spaeter_pruefen: "später prüfen",
@@ -42,6 +43,20 @@ const MARKER_NAMEN: Record<string, string> = {
   todo: "Todo",
   idee: "Idee",
 };
+
+const MARKER_NAMEN_EN: Record<string, string> = {
+  nicht_verstanden: "not understood",
+  nachdenken: "think more",
+  spaeter_pruefen: "check later",
+  merken: "remember",
+  notiz: "Note",
+  todo: "To-do",
+  idee: "Idea",
+};
+
+function markerNamen(sprache: AppSprache): Record<string, string> {
+  return sprache === "en" ? MARKER_NAMEN_EN : MARKER_NAMEN_DE;
+}
 
 const kontext = (fach: string) => ({
   ansicht: "faecher" as const,
@@ -55,9 +70,9 @@ const kontext = (fach: string) => ({
 const echterSpieler: SpielerBauer = (url) => new Audio(url);
 
 const FILTER = {
-  alle: { label: "Alle", passt: () => true },
-  marker: { label: "Offene Marker", passt: (z: VorlesungZeile) => z.marker_offen > 0 },
-  text: { label: "Mit Text", passt: (z: VorlesungZeile) => z.text },
+  alle: { label: "Alle", en: "All", passt: () => true },
+  marker: { label: "Offene Marker", en: "Open markers", passt: (z: VorlesungZeile) => z.marker_offen > 0 },
+  text: { label: "Mit Text", en: "With transcript", passt: (z: VorlesungZeile) => z.text },
 };
 type Filter = keyof typeof FILTER;
 
@@ -73,6 +88,8 @@ export function Vorlesungen({
   fachId: string;
   spieler?: SpielerBauer;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [liste, setListe] = useState<VorlesungZeile[]>([]);
   const [offen, setOffen] = useState<string | null>(null);
   // Kept here, not in the bar: they outlive a visit to one lecture.
@@ -111,6 +128,7 @@ export function Vorlesungen({
     return woerter.every((w) => enthaelt(titel, w));
   });
   const treffer = gefunden.filter(FILTER[filter].passt);
+  const filterLabel = (f: Filter) => tr(FILTER[f].label, FILTER[f].en);
 
   function setzeZurueck() {
     setFilter("alle");
@@ -120,39 +138,39 @@ export function Vorlesungen({
   }
 
   return (
-    <div role="tabpanel" aria-label="Vorlesungen" className="vorlesungen">
+    <div role="tabpanel" aria-label={tr("Vorlesungen", "Lectures")} className="vorlesungen">
       {fehler && (
         <p className="klein fehler" role="alert">
-          Die Vorlesungen konnten nicht gelesen werden: {fehler}
+          {tr(`Die Vorlesungen konnten nicht gelesen werden: ${fehler}`, `Could not load lectures: ${fehler}`)}
         </p>
       )}
       {liste.length === 0 && !fehler && (
-        <p className="klein">Noch keine Vorlesung aufgenommen.</p>
+        <p className="klein">{tr("Noch keine Vorlesung aufgenommen.", "No lecture recorded yet.")}</p>
       )}
       {liste.length > 0 && (
         <FilterLeiste
           name="vorlesungen"
           optionen={(Object.keys(FILTER) as Filter[]).map((f) => ({
             wert: f,
-            label: FILTER[f].label,
+            label: filterLabel(f),
             anzahl: gefunden.filter(FILTER[f].passt).length,
           }))}
           wahl={filter}
           onWahl={setFilter}
-          wahlLabel="Vorlesungen filtern"
+          wahlLabel={tr("Vorlesungen filtern", "Filter lectures")}
           suche={suche}
           onSuche={setSuche}
-          sucheLabel="Vorlesungen durchsuchen"
-          platzhalter="Suchen …"
+          sucheLabel={tr("Vorlesungen durchsuchen", "Search lectures")}
+          platzhalter={tr("Suchen …", "Search …")}
           sucheRef={sucheRef}
         />
       )}
       {liste.length > 0 && treffer.length === 0 && (
         <FilterLeerZustand
           name="vorlesungen"
-          was="Vorlesungen"
+          was={tr("Vorlesungen", "lectures")}
           suche={suche}
-          filter={filter === "alle" ? undefined : FILTER[filter].label}
+          filter={filter === "alle" ? undefined : filterLabel(filter)}
           onZuruecksetzen={setzeZurueck}
         />
       )}
@@ -166,10 +184,15 @@ export function Vorlesungen({
             >
               <strong>{z.titel}</strong>
               <span>{minute(z.dauer)}</span>
-              <span>{z.text ? "mit Text" : "ohne Text"}</span>
-              <span>{z.ton ? "Ton da" : "Ton gelöscht"}</span>
+              <span>{z.text ? tr("mit Text", "with transcript") : tr("ohne Text", "no transcript")}</span>
+              <span>{z.ton ? tr("Ton da", "audio available") : tr("Ton gelöscht", "audio deleted")}</span>
               {z.marker_offen > 0 && (
-                <span>{z.marker_offen} offene Marker</span>
+                <span>
+                  {tr(
+                    `${z.marker_offen} offene Marker`,
+                    `${z.marker_offen} open ${z.marker_offen === 1 ? "marker" : "markers"}`,
+                  )}
+                </span>
               )}
             </button>
           </li>
@@ -192,6 +215,9 @@ function Eine({
   spieler: SpielerBauer;
   onZurueck: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const markerMap = markerNamen(sprache);
   const [a, setA] = useState<VorlesungAnsicht | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [meldung, setMeldung] = useState<string | null>(null);
@@ -253,7 +279,7 @@ function Eine({
     const s = await vorlesungStelle(id, sekunde).catch(() => null);
     if (!aktivRef.current || tonNrRef.current !== nr) return;
     if (!s) {
-      setMeldung("Der Ton dieser Vorlesung ist gelöscht.");
+      setMeldung(tr("Der Ton dieser Vorlesung ist gelöscht.", "The audio for this lecture has been deleted."));
       return;
     }
     setMeldung(null);
@@ -264,8 +290,9 @@ function Eine({
     if (markerBei === null) return;
     try {
       await vorlesungMarkerSetzen(id, markerArt, markerBei, markerText);
+      const artName = markerMap[markerArt] ?? markerArt;
       setMeldung(
-        `${MARKER_NAMEN[markerArt] ?? markerArt} bei ${minute(markerBei)} gesetzt.`,
+        tr(`${artName} bei ${minute(markerBei)} gesetzt.`, `${artName} set at ${minute(markerBei)}.`),
       );
       setMarkerBei(null);
       setMarkerText("");
@@ -308,7 +335,9 @@ function Eine({
     try {
       const g = await vorlesungGliedern(id);
       setMeldung(
-        g.ausweichen ? `Abschnitte alle zehn Minuten: ${g.ausweichen}` : null,
+        g.ausweichen
+          ? tr(`Abschnitte alle zehn Minuten: ${g.ausweichen}`, `Sections every ten minutes: ${g.ausweichen}`)
+          : null,
       );
       laden();
     } catch (e) {
@@ -320,10 +349,10 @@ function Eine({
 
   if (fehler && !a) {
     return (
-      <div role="tabpanel" aria-label="Vorlesung" className="vorlesungen">
+      <div role="tabpanel" aria-label={tr("Vorlesung", "Lecture")} className="vorlesungen">
         <div className="vorlesungen-kopf">
           <button type="button" onClick={onZurueck}>
-            Zurück
+            {tr("Zurück", "Back")}
           </button>
         </div>
         <p className="klein fehler" role="alert">
@@ -337,10 +366,10 @@ function Eine({
   const geschnitten =
     a.abschnitte.length > 1 || a.abschnitte[0]?.titel !== "Die ganze Vorlesung";
   return (
-    <div ref={wurzelRef} role="tabpanel" aria-label="Vorlesung" className="vorlesungen">
+    <div ref={wurzelRef} role="tabpanel" aria-label={tr("Vorlesung", "Lecture")} className="vorlesungen">
       <div className="vorlesungen-kopf">
         <button type="button" onClick={onZurueck}>
-          Zurück
+          {tr("Zurück", "Back")}
         </button>
         <h3>{zeile.titel}</h3>
         <span>
@@ -358,7 +387,7 @@ function Eine({
             )
           }
         >
-          Mit dem Tutor aufarbeiten
+          {tr("Mit dem Tutor aufarbeiten", "Review with tutor")}
         </button>
         {zeile.text && !geschnitten && (
           <button
@@ -366,7 +395,7 @@ function Eine({
             disabled={laeuft}
             onClick={() => void gliedern()}
           >
-            {laeuft ? "Teile …" : "In Abschnitte teilen"}
+            {laeuft ? tr("Teile …", "Splitting …") : tr("In Abschnitte teilen", "Split into sections")}
           </button>
         )}
         {zeile.ton && (
@@ -382,7 +411,7 @@ function Eine({
               )
             }
           >
-            Ton jetzt löschen
+            {tr("Ton jetzt löschen", "Delete audio now")}
           </button>
         )}
         {sicher ? (
@@ -394,11 +423,11 @@ function Eine({
               )
             }
           >
-            Wirklich löschen? Text und Ton gehen
+            {tr("Wirklich löschen? Text und Ton gehen", "Really delete? Transcript and audio will be lost")}
           </button>
         ) : (
           <button type="button" onClick={() => setSicher(true)}>
-            Vorlesung löschen
+            {tr("Vorlesung löschen", "Delete lecture")}
           </button>
         )}
       </div>
@@ -423,7 +452,7 @@ function Eine({
         />
       )}
       {treffer.length > 0 && (
-        <ul className="vorlesungen-treffer" aria-label="Treffer">
+        <ul className="vorlesungen-treffer" aria-label={tr("Treffer", "Matches")}>
           {treffer.map((t) => (
             <li key={t.sekunde}>
               <button
@@ -433,13 +462,13 @@ function Eine({
               >
                 {minute(t.sekunde)}
               </button>{" "}
-              Abschnitt {t.abschnitt}: {t.auszug}
+              {tr(`Abschnitt ${t.abschnitt}`, `Section ${t.abschnitt}`)}: {t.auszug}
             </li>
           ))}
         </ul>
       )}
       {!zeile.text && (
-        <p className="klein">Zu dieser Vorlesung gibt es noch keinen Text.</p>
+        <p className="klein">{tr("Zu dieser Vorlesung gibt es noch keinen Text.", "There is no transcript for this lecture yet.")}</p>
       )}
       {(() => {
         let fundOffset = 0;
@@ -455,20 +484,20 @@ function Eine({
             aria-label={ab.titel}
           >
             <h4>
-              {ab.nr}. {markiere(ab.titel)} <small>ab {minute(ab.sekunde)}</small>
+              {ab.nr}. {markiere(ab.titel)} <small>{tr("ab", "from")} {minute(ab.sekunde)}</small>
             </h4>
             {ab.marker.map((m) => (
               <p key={m.id} className="vorlesungen-marker">
-                <strong>{MARKER_NAMEN[m.was] ?? m.was}</strong> bei{" "}
+                <strong>{markerMap[m.was] ?? m.was}</strong> {tr("bei", "at")}{" "}
                 {minute(m.sekunde)}
                 {m.text ? <>: {markiere(m.text)}</> : ""}
-                {m.erledigt ? " (erledigt)" : ""}{" "}
+                {m.erledigt ? tr(" (erledigt)", " (done)") : ""}{" "}
                 <button
                   type="button"
                   onClick={() => void anhoeren(m.sekunde)}
                   disabled={!zeile.ton}
                 >
-                  Stelle anhören
+                  {tr("Stelle anhören", "Play clip")}
                 </button>
               </p>
             ))}
@@ -479,7 +508,7 @@ function Eine({
                   className="vorlesungen-zeit"
                   onClick={() => void anhoeren(s.sekunde)}
                   disabled={!zeile.ton}
-                  aria-label={`Stelle ab ${minute(s.sekunde)} anhören`}
+                  aria-label={tr(`Stelle ab ${minute(s.sekunde)} anhören`, `Play clip from ${minute(s.sekunde)}`)}
                 >
                   {minute(s.sekunde)}
                 </button>{" "}
@@ -492,24 +521,24 @@ function Eine({
                   setMarkerBei((b) => (b === s.sekunde ? null : s.sekunde))
                 }
               >
-                Marker hier
+                {tr("Marker hier", "Add marker")}
               </button>
               {markerBei === s.sekunde && (
-                <span className="vorlesungen-marker-neu" role="group" aria-label="Marker setzen">
+                <span className="vorlesungen-marker-neu" role="group" aria-label={tr("Marker setzen", "Set marker")}>
                   <select
-                    aria-label="Art des Markers"
+                    aria-label={tr("Art des Markers", "Marker type")}
                     value={markerArt}
                     onChange={(e) => setMarkerArt(e.target.value)}
                   >
-                    {Object.entries(MARKER_NAMEN).map(([w, n]) => (
+                    {Object.entries(markerMap).map(([w, n]) => (
                       <option key={w} value={w}>
                         {n}
                       </option>
                     ))}
                   </select>
                   <input
-                    aria-label="Text des Markers"
-                    placeholder="Kurz, was war hier?"
+                    aria-label={tr("Text des Markers", "Marker note")}
+                    placeholder={tr("Kurz, was war hier?", "Brief note: what happened here?")}
                     value={markerText}
                     onChange={(e) => setMarkerText(e.target.value)}
                     onKeyDown={(e) => {
@@ -517,7 +546,7 @@ function Eine({
                     }}
                   />
                   <button type="button" onClick={() => void markerSetzen()}>
-                    Marker setzen
+                    {tr("Marker setzen", "Set marker")}
                   </button>
                 </span>
               )}
@@ -527,7 +556,7 @@ function Eine({
         ));
       })()}
       {!zeile.ton && zeile.text && (
-        <p className="klein">Der Ton ist gelöscht, der Text bleibt.</p>
+        <p className="klein">{tr("Der Ton ist gelöscht, der Text bleibt.", "Audio is deleted; the transcript remains.")}</p>
       )}
     </div>
   );

@@ -1,3 +1,4 @@
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 import { istAltGr, type Taste } from "../layout/tastatur";
 import type { KalibrierungsSpiegel, Karte, Rueckseitenpunkt, SitzungsWirkung } from "./api";
 
@@ -71,10 +72,26 @@ export function naechsterRhythmus(_stand: RhythmusStand, ereignis: RhythmusEreig
   return ereignis.note >= 3 ? { stufe: "auswahl", hinweis: null } : { stufe: "auswahl", hinweis: "auswahl_hilfe" };
 }
 
-/** Calm German status sentence for rhythm transitions; null when no hint is needed. */
-export function rhythmusHinweisText(hinweis: RhythmusStand["hinweis"], stufe: RhythmusStand["stufe"]): string | null {
-  if (hinweis === "gesteigert" && stufe === "frei") return "Auf & Ab: Sicher gelöst – jetzt frei aus dem Kopf.";
-  if (hinweis === "auswahl_hilfe") return "Auf & Ab: Sanfte Auswahl-Hilfe aktiv.";
+/** Calm status sentence for rhythm transitions; null when no hint is needed. */
+export function rhythmusHinweisText(
+  hinweis: RhythmusStand["hinweis"],
+  stufe: RhythmusStand["stufe"],
+  sprache: AppSprache = leseAppSprache(),
+): string | null {
+  if (hinweis === "gesteigert" && stufe === "frei") {
+    return uebersetze(
+      sprache,
+      "Auf & Ab: Sicher gelöst – jetzt frei aus dem Kopf.",
+      "Up & Down: Solved confidently — now free recall.",
+    );
+  }
+  if (hinweis === "auswahl_hilfe") {
+    return uebersetze(
+      sprache,
+      "Auf & Ab: Sanfte Auswahl-Hilfe aktiv.",
+      "Up & Down: Gentle choice help active.",
+    );
+  }
   return null;
 }
 
@@ -190,49 +207,77 @@ export function waehle(gewaehlt: number[], index: number, mehrfach: boolean): nu
   return mehrfach ? [...gewaehlt, index] : [index];
 }
 
-function dauer(tage: number): string {
-  if (tage < 7) return `${tage} Tage`;
-  if (tage < 11) return "eine Woche";
-  if (tage < 26) return `${Math.round(tage / 7)} Wochen`;
-  if (tage < 45) return "einen Monat";
-  return `${Math.round(tage / 30)} Monate`;
+function dauer(tage: number, sprache: AppSprache): string {
+  if (tage < 7) return uebersetze(sprache, `${tage} Tage`, `${tage} days`);
+  if (tage < 11) return uebersetze(sprache, "eine Woche", "a week");
+  if (tage < 26) {
+    const wochen = Math.round(tage / 7);
+    return uebersetze(sprache, `${wochen} Wochen`, `${wochen} weeks`);
+  }
+  if (tage < 45) return uebersetze(sprache, "einen Monat", "a month");
+  const monate = Math.round(tage / 30);
+  return uebersetze(sprache, `${monate} Monate`, `${monate} months`);
 }
 
 /**
  * UI6: how the round went in words, three counts and no points: „5 gewusst · 2 mit Mühe · 1 nicht
  * gewusst“, and what caught („Hakte bei: Drude, Hall“) or `null` when nothing did.
  */
-export function rundeZahlen(w: SitzungsWirkung): { zahlen: string; hakte: string | null } {
+export function rundeZahlen(
+  w: SitzungsWirkung,
+  sprache: AppSprache = leseAppSprache(),
+): { zahlen: string; hakte: string | null } {
   const teile = [
-    w.gewusst > 0 ? `${w.gewusst} gewusst` : null,
-    w.muehe > 0 ? `${w.muehe} mit Mühe` : null,
-    w.nicht_gewusst > 0 ? `${w.nicht_gewusst} nicht gewusst` : null,
+    w.gewusst > 0 ? uebersetze(sprache, `${w.gewusst} gewusst`, `${w.gewusst} known`) : null,
+    w.muehe > 0 ? uebersetze(sprache, `${w.muehe} mit Mühe`, `${w.muehe} with effort`) : null,
+    w.nicht_gewusst > 0 ? uebersetze(sprache, `${w.nicht_gewusst} nicht gewusst`, `${w.nicht_gewusst} missed`) : null,
   ].filter((t): t is string => t !== null);
   return {
     zahlen: teile.join(" · "),
-    hakte: w.hakte.length > 0 ? `Hakte bei: ${w.hakte.join(", ")}` : null,
+    hakte: w.hakte.length > 0 ? uebersetze(sprache, `Hakte bei: ${w.hakte.join(", ")}`, `Stuck on: ${w.hakte.join(", ")}`) : null,
   };
 }
 
 /** The one sentence after a round: an effect, never „gelernt“, no score. */
-export function wirkungSatz(w: SitzungsWirkung): string {
-  return w.haelt_tage <= 1 ? "Das hält bis morgen." : `Das hält jetzt rund ${dauer(w.haelt_tage)}.`;
+export function wirkungSatz(w: SitzungsWirkung, sprache: AppSprache = leseAppSprache()): string {
+  return w.haelt_tage <= 1
+    ? uebersetze(sprache, "Das hält bis morgen.", "That holds until tomorrow.")
+    : uebersetze(sprache, `Das hält jetzt rund ${dauer(w.haelt_tage, sprache)}.`, `That should hold for about ${dauer(w.haelt_tage, sprache)}.`);
 }
 
 /** Calibration mirror sentence comparing self-graded cards against completed mock exams; `null` while data is insufficient. */
-export function kalibrierungSatz(s: KalibrierungsSpiegel): string | null {
+export function kalibrierungSatz(s: KalibrierungsSpiegel, sprache: AppSprache = leseAppSprache()): string | null {
   if (s.einordnung === "zu_wenig_daten") return null;
   const selbst = Math.round(s.selbst_quote * 100);
   const pruefung = Math.round(s.pruefung_quote * 100);
-  const proben = s.pruefungen === 1 ? "1 Probeprüfung" : `${s.pruefungen} Probeprüfungen`;
-  const daten = `(${selbst} % vs. ${pruefung} %, ${s.reviews} Bewertungen · ${proben})`;
+  const proben =
+    s.pruefungen === 1
+      ? uebersetze(sprache, "1 Probeprüfung", "1 mock exam")
+      : uebersetze(sprache, `${s.pruefungen} Probeprüfungen`, `${s.pruefungen} mock exams`);
+  const daten = uebersetze(
+    sprache,
+    `(${selbst} % vs. ${pruefung} %, ${s.reviews} Bewertungen · ${proben})`,
+    `(${selbst}% vs. ${pruefung}%, ${s.reviews} ratings · ${proben})`,
+  );
   if (s.einordnung === "ueberschaetzt") {
-    return `Kalibrierung: Du schätzt dich bei Karten höher ein als in Probeprüfungen ${daten}.`;
+    return uebersetze(
+      sprache,
+      `Kalibrierung: Du schätzt dich bei Karten höher ein als in Probeprüfungen ${daten}.`,
+      `Calibration: You rate yourself higher on cards than in mock exams ${daten}.`,
+    );
   }
   if (s.einordnung === "unterschaetzt") {
-    return `Kalibrierung: In Probeprüfungen warst du stärker als bei deinen Karten ${daten}.`;
+    return uebersetze(
+      sprache,
+      `Kalibrierung: In Probeprüfungen warst du stärker als bei deinen Karten ${daten}.`,
+      `Calibration: You performed stronger in mock exams than on your cards ${daten}.`,
+    );
   }
-  return `Kalibrierung: Deine Selbstbewertung passt zu den Probeprüfungen ${daten}.`;
+  return uebersetze(
+    sprache,
+    `Kalibrierung: Deine Selbstbewertung passt zu den Probeprüfungen ${daten}.`,
+    `Calibration: Your self-rating matches your mock exams ${daten}.`,
+  );
 }
 
 /** Back-side checkpoints are only shown when at least two exist; fewer leave the view unchanged. */

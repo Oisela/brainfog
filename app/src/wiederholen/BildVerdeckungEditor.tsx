@@ -4,6 +4,7 @@ import type { VerdeckFeld } from "../../../typen/VerdeckFeld";
 import { useBildUrl } from "../bild/Abbildung";
 import { dateiname, istAnhangPfad } from "../bild/bild";
 import { bildKlasse } from "../bild/BildDialog";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { naechsteFeldId, normiereRechteck } from "./bildVerdeckung";
 
 interface Props {
@@ -24,19 +25,21 @@ interface Zug {
  * `loesung` and optional `hinweis`.
  */
 export function BildVerdeckungEditor({ wert, onAendern }: Props) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const flaeche = useRef<HTMLDivElement>(null);
   const [zug, setZug] = useState<Zug | null>(null);
 
   if (wert === null) {
     return (
       <div className="karte-feld">
-        <span className="etikett">Bild verdecken</span>
+        <span className="etikett">{t("Bild verdecken", "Image occlusion")}</span>
         <div>
           <button
             type="button"
             onClick={() => onAendern({ bild_pfad: "anhang/", felder: [] })}
           >
-            Bild verdecken hinzufügen
+            {t("Bild verdecken hinzufügen", "Add image occlusion")}
           </button>
         </div>
       </div>
@@ -59,6 +62,8 @@ function AktiverEditor({
   zug: Zug | null;
   setZug: (z: Zug | null) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const pfad = wert.bild_pfad.trim();
   const gueltig = istAnhangPfad(pfad);
   const lage = useBildUrl(gueltig ? pfad : "");
@@ -146,25 +151,32 @@ function AktiverEditor({
   return (
     <div className="karte-feld bild-verdeckung-editor" data-testid="bild-verdeckung-editor">
       <div className="bild-verdeckung-editor-kopf">
-        <span className="etikett">Bild verdecken</span>
+        <span className="etikett">{t("Bild verdecken", "Image occlusion")}</span>
         <button type="button" className="verweis klein" onClick={() => onAendern(null)}>
-          Entfernen
+          {t("Entfernen", "Remove")}
         </button>
       </div>
 
       <input
         type="text"
-        aria-label="Bildpfad im Vault"
+        aria-label={t("Bildpfad im Vault", "Image path in vault")}
         placeholder="anhang/optik/linse.png"
         value={wert.bild_pfad}
         onChange={(e) => onAendern({ ...wert, bild_pfad: e.target.value })}
       />
 
       {!gueltig ? (
-        <p className="gedaempft klein">Pfad unter anhang/ mit Bildendung (png, jpg, webp, svg) angeben.</p>
+        <p className="gedaempft klein">
+          {t(
+            "Pfad unter anhang/ mit Bildendung (png, jpg, webp, svg) angeben.",
+            "Enter a path under anhang/ with an image extension (png, jpg, webp, svg).",
+          )}
+        </p>
       ) : lage.art === "da" ? (
         <>
-          <p className="gedaempft klein">Auf dem Bild ziehen, um eine neue Maske aufzuziehen.</p>
+          <p className="gedaempft klein">
+            {t("Auf dem Bild ziehen, um eine neue Maske aufzuziehen.", "Drag on the image to draw a new mask.")}
+          </p>
           <div
             ref={flaeche}
             className="bild-verdeckung-flaeche ist-editor"
@@ -177,7 +189,7 @@ function AktiverEditor({
             <img
               className={`bild-verdeckung-bild ${bildKlasse(pfad)}`}
               src={lage.url}
-              alt={`Vorschau: ${dateiname(pfad)}`}
+              alt={t(`Vorschau: ${dateiname(pfad)}`, `Preview: ${dateiname(pfad)}`)}
               draggable={false}
             />
             {wert.felder.map((f, i) => (
@@ -198,7 +210,7 @@ function AktiverEditor({
                 <button
                   type="button"
                   className="bild-verdeckung-loeschen"
-                  aria-label={`Maske ${f.id} löschen`}
+                  aria-label={t(`Maske ${f.id} löschen`, `Delete mask ${f.id}`)}
                   onClick={() => feldLoeschen(f.id)}
                 >
                   ×
@@ -220,10 +232,10 @@ function AktiverEditor({
           </div>
         </>
       ) : lage.art === "laedt" ? (
-        <div className="abbildung-platz gedaempft">Bild lädt …</div>
+        <div className="abbildung-platz gedaempft">{t("Bild lädt …", "Loading image …")}</div>
       ) : (
         <div className="abbildung-platz abbildung-fehlt gedaempft">
-          Bild fehlt: <code>{dateiname(pfad)}</code>
+          {t("Bild fehlt:", "Missing image:")} <code>{dateiname(pfad)}</code>
         </div>
       )}
 
@@ -234,15 +246,15 @@ function AktiverEditor({
               <span className="bild-verdeckung-nr">{i + 1}</span>
               <input
                 type="text"
-                aria-label={`Lösung für Feld ${i + 1}`}
-                placeholder="Lösung"
+                aria-label={t(`Lösung für Feld ${i + 1}`, `Solution for field ${i + 1}`)}
+                placeholder={t("Lösung", "Solution")}
                 value={f.loesung}
                 onChange={(e) => feldAendern(f.id, { loesung: e.target.value })}
               />
               <input
                 type="text"
-                aria-label={`Hinweis für Feld ${i + 1}`}
-                placeholder="Hinweis (optional)"
+                aria-label={t(`Hinweis für Feld ${i + 1}`, `Hint for field ${i + 1}`)}
+                placeholder={t("Hinweis (optional)", "Hint (optional)")}
                 value={f.hinweis ?? ""}
                 onChange={(e) => {
                   const text = e.target.value;
@@ -252,10 +264,10 @@ function AktiverEditor({
               <button
                 type="button"
                 className="verweis klein"
-                aria-label={`Feld ${i + 1} löschen`}
+                aria-label={t(`Feld ${i + 1} löschen`, `Delete field ${i + 1}`)}
                 onClick={() => feldLoeschen(f.id)}
               >
-                Löschen
+                {t("Löschen", "Delete")}
               </button>
             </li>
           ))}

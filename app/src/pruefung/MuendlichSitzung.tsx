@@ -12,6 +12,7 @@ import {
   type MuendlichNachricht,
   type ThemaBewertung,
 } from "./api";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import "./pruefung.css";
 
 export interface MuendlichAbschluss {
@@ -42,6 +43,8 @@ export function MuendlichSitzung({
   onVerbindungenOeffnen?: () => void;
   aufnahme?: Aufnahme;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const antwortId = useId();
   const antwortFeldRef = useRef<HTMLTextAreaElement>(null);
   const [modus, setModus] = useState<MuendlichEingabe>(konfig.eingabe);
@@ -62,7 +65,7 @@ export function MuendlichSitzung({
   const lebtRef = useRef(true);
   const zeigeLaden = useVerzoegertesLaden(laedt);
 
-  const themenListe = konfig.themen.length > 0 ? konfig.themen : ["Allgemein"];
+  const themenListe = konfig.themen.length > 0 ? konfig.themen : [tr("Allgemein", "General")];
   const aktuellesThema = themenListe[themaIndex % themenListe.length];
 
   useEffect(() => {
@@ -139,7 +142,7 @@ export function MuendlichSitzung({
     const eintrag: MuendlichFrage = {
       nr: fragenLogRef.current.length + 1,
       thema: themenListe[themaIndexRef.current % themenListe.length],
-      frage: restFrage || "Frage übersprungen",
+      frage: restFrage || tr("Frage übersprungen", "Question skipped"),
       nachfragen: nachfragenRef.current,
       abgebrochen,
     };
@@ -205,8 +208,8 @@ export function MuendlichSitzung({
       thema,
       stand: haengerRef.current.includes(thema) ? "nicht" : "wacklig",
       grund: haengerRef.current.includes(thema)
-        ? "Ohne Antwort weitergegangen."
-        : "Noch nicht automatisch bewertet – bitte selbst einschätzen.",
+        ? tr("Ohne Antwort weitergegangen.", "Skipped without answering.")
+        : tr("Noch nicht automatisch bewertet – bitte selbst einschätzen.", "Not automatically rated yet — please rate yourself."),
       muster_antwort: null,
     }));
     onBeenden({
@@ -222,10 +225,10 @@ export function MuendlichSitzung({
   const sekunden = String(verstrichenS % 60).padStart(2, "0");
 
   return (
-    <div className="stapel" aria-label="Laufende mündliche Prüfung">
+    <div className="stapel" aria-label={tr("Laufende mündliche Prüfung", "Active oral exam")}>
       <div className="pruefung-zeile-abstand">
         <span className="klein gedaempft">
-          {konfig.blindes_los ? "Blindes Los" : `Thema: ${aktuellesThema}`} · Stil: {konfig.stil}
+          {konfig.blindes_los ? tr("Blindes Los", "Blind draw") : tr(`Thema: ${aktuellesThema}`, `Topic: ${aktuellesThema}`)} · {tr("Stil:", "Style:")} {konfig.stil}
         </span>
         <span className="klein gedaempft mono">
           {minuten}:{sekunden}
@@ -235,29 +238,34 @@ export function MuendlichSitzung({
 
       {modus === "stimme" && !mikrofonDa && (
         <div className="pruefung-hinweis pruefung-zeile-abstand" role="status">
-          <span>Mikrofon ist aus oder nicht erreichbar. Wechsle auf Tippen, um weiterzumachen.</span>
+          <span>
+            {tr(
+              "Mikrofon ist aus oder nicht erreichbar. Wechsle auf Tippen, um weiterzumachen.",
+              "Microphone is off or unavailable. Switch to typing to continue.",
+            )}
+          </span>
           <button
             type="button"
             data-testid="muendlich-wechsel-tippen"
             onClick={() => setModus("tippen")}
           >
-            Auf Tippen wechseln
+            {tr("Auf Tippen wechseln", "Switch to typing")}
           </button>
         </div>
       )}
 
-      {zeigeLaden && <p className="gedaempft klein">Prüfer formuliert die nächste Frage …</p>}
+      {zeigeLaden && <p className="gedaempft klein">{tr("Prüfer formuliert die nächste Frage …", "Examiner is preparing the next question …")}</p>}
 
       {aktuelleFrage && (
-        <section className="muendlich-frage-box" aria-label="Aktuelle Frage">
-          <span className="klein gedaempft">Aktuelle Frage</span>
+        <section className="muendlich-frage-box" aria-label={tr("Aktuelle Frage", "Current question")}>
+          <span className="klein gedaempft">{tr("Aktuelle Frage", "Current question")}</span>
           <p>{aktuelleFrage}</p>
         </section>
       )}
 
-      <div className="muendlich-verlauf" aria-label="Verlauf">
+      <div className="muendlich-verlauf" aria-label={tr("Verlauf", "History")}>
         {verlauf.length === 0 && !laedt && !fehler && (
-          <p className="gedaempft klein">Noch keine Fragen im Verlauf.</p>
+          <p className="gedaempft klein">{tr("Noch keine Fragen im Verlauf.", "No questions in history yet.")}</p>
         )}
         {verlauf.map((eintrag, idx) => (
           <div
@@ -265,7 +273,7 @@ export function MuendlichSitzung({
             className={eintrag.rolle === "nutzer" ? "muendlich-nachricht nutzer" : "muendlich-nachricht"}
           >
             <span className="muendlich-nachricht-rolle">
-              {eintrag.rolle === "nutzer" ? "Deine Antwort" : "Prüfer"}
+              {eintrag.rolle === "nutzer" ? tr("Deine Antwort", "Your answer") : tr("Prüfer", "Examiner")}
             </span>
             <span>{eintrag.text}</span>
           </div>
@@ -277,7 +285,7 @@ export function MuendlichSitzung({
           <span>{fehler.text}</span>
           {fehler.verbindungen && (
             <a className="verweis" href={hashFuer("verbindungen")} onClick={onVerbindungenOeffnen}>
-              Zu Verbindungen
+              {tr("Zu Verbindungen", "Open connections")}
             </a>
           )}
         </div>
@@ -286,16 +294,19 @@ export function MuendlichSitzung({
       {modus === "stimme" ? (
         <div className="pruefung-hinweis pruefung-zeile-abstand">
           <span className="klein">
-            Sprachaufnahme ist noch nicht angebunden. Wechsle auf Tippen, um zu antworten.
+            {tr(
+              "Sprachaufnahme ist noch nicht angebunden. Wechsle auf Tippen, um zu antworten.",
+              "Voice recording is not wired up yet. Switch to typing to answer.",
+            )}
           </span>
           <button type="button" onClick={() => setModus("tippen")}>
-            Tippen nutzen
+            {tr("Tippen nutzen", "Use typing")}
           </button>
         </div>
       ) : (
         <div className="pruefung-feld">
           <div className="pruefung-zeile-abstand">
-            <label htmlFor={antwortId}>Deine Antwort</label>
+            <label htmlFor={antwortId}>{tr("Deine Antwort", "Your answer")}</label>
             <FeldDiktat
               feld={antwortFeldRef}
               wert={antwort}
@@ -309,7 +320,7 @@ export function MuendlichSitzung({
             ref={antwortFeldRef}
             data-testid="muendlich-antwort"
             rows={3}
-            placeholder="Erkläre den Zusammenhang in eigenen Worten …"
+            placeholder={tr("Erkläre den Zusammenhang in eigenen Worten …", "Explain the concept in your own words …")}
             value={antwort}
             disabled={laedt}
             onChange={(e) => setAntwort(e.target.value)}
@@ -325,7 +336,7 @@ export function MuendlichSitzung({
             disabled={laedt}
             onClick={() => void umformulieren()}
           >
-            Umformulieren
+            {tr("Umformulieren", "Rephrase")}
           </button>
           <button
             type="button"
@@ -333,7 +344,7 @@ export function MuendlichSitzung({
             disabled={laedt}
             onClick={() => void naechstesThema()}
           >
-            Nächstes Thema
+            {tr("Nächstes Thema", "Next topic")}
           </button>
           <button
             type="button"
@@ -341,7 +352,7 @@ export function MuendlichSitzung({
             disabled={laedt}
             onClick={() => void weiterOhneAntwort()}
           >
-            Weiter ohne Antwort
+            {tr("Weiter ohne Antwort", "Skip without answer")}
           </button>
           <button
             type="button"
@@ -349,7 +360,7 @@ export function MuendlichSitzung({
             disabled={laedt}
             onClick={() => void beenden()}
           >
-            Prüfung beenden
+            {tr("Prüfung beenden", "End exam")}
           </button>
         </div>
         <button
@@ -359,7 +370,7 @@ export function MuendlichSitzung({
           disabled={laedt || !antwort.trim()}
           onClick={() => void sendeZug(antwort, true)}
         >
-          Antwort senden
+          {tr("Antwort senden", "Send answer")}
         </button>
       </div>
     </div>

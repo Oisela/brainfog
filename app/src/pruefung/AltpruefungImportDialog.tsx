@@ -8,6 +8,7 @@ import {
   type AusblickLuecke,
   type ImportEntwurf,
 } from "./api";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "./pruefung.css";
 
 interface ImportAufgabeZeile {
@@ -30,9 +31,11 @@ function leereAufgabe(nr: string): ImportAufgabeZeile {
   return { nr, titel: "", punkteText: "10", thema: null, pdfSeiteText: "", text: null };
 }
 
-function lueckeStandText(l: AusblickLuecke): string {
-  if (!l.koennen) return "noch kein Beleg";
-  return l.gewissheit === "unsicher" ? `${l.koennen} (unsicher)` : l.koennen;
+function lueckeStandText(l: AusblickLuecke, sprache: AppSprache): string {
+  if (!l.koennen) return uebersetze(sprache, "noch kein Beleg", "no evidence yet");
+  return l.gewissheit === "unsicher"
+    ? uebersetze(sprache, `${l.koennen} (unsicher)`, `${l.koennen} (uncertain)`)
+    : l.koennen;
 }
 
 /**
@@ -49,6 +52,8 @@ export function AltpruefungImportDialog({
   onImportiert: () => void;
   onSchliessen: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const titelId = useId();
   const [titel, setTitel] = useState("");
   const [datum, setDatum] = useState("");
@@ -92,12 +97,22 @@ export function AltpruefungImportDialog({
       const punkte = parseImportPunkte(a.punkteText);
       const aufgabeLabel = a.nr.trim() || String(idx + 1);
       if (punkte === null) {
-        setFehler(`Bitte gültige Punkte für Aufgabe ${aufgabeLabel} eingeben.`);
+        setFehler(
+          tr(
+            `Bitte gültige Punkte für Aufgabe ${aufgabeLabel} eingeben.`,
+            `Please enter valid points for problem ${aufgabeLabel}.`,
+          ),
+        );
         return null;
       }
       const seiteText = a.pdfSeiteText.trim();
       if (seiteText && !/^[1-9]\d*$/.test(seiteText)) {
-        setFehler(`Bitte eine positive Seitenzahl für Aufgabe ${aufgabeLabel} eingeben.`);
+        setFehler(
+          tr(
+            `Bitte eine positive Seitenzahl für Aufgabe ${aufgabeLabel} eingeben.`,
+            `Please enter a positive page number for problem ${aufgabeLabel}.`,
+          ),
+        );
         return null;
       }
       geparsteAufgaben.push({
@@ -168,23 +183,26 @@ export function AltpruefungImportDialog({
     <Dialog className="pruefung-dialog" aria-labelledby={titelId} onSchliessen={onSchliessen} portal>
       <div className="pruefung-dialog-kopf">
         <div>
-          <h2 id={titelId}>Altprüfung importieren</h2>
+          <h2 id={titelId}>{tr("Altprüfung importieren", "Import past exam")}</h2>
           <p className="gedaempft klein">
-            PDF wählen, Angaben prüfen und optional für eine echte Generalprobe aufsparen.
+            {tr(
+              "PDF wählen, Angaben prüfen und optional für eine echte Generalprobe aufsparen.",
+              "Choose a PDF, check details, and optionally reserve it for a real mock exam.",
+            )}
           </p>
         </div>
         <button type="button" onClick={onSchliessen}>
-          Schließen
+          {tr("Schließen", "Close")}
         </button>
       </div>
 
       <div className="pruefung-raster">
         <label className="pruefung-feld">
-          <span>PDF-Datei</span>
+          <span>{tr("PDF-Datei", "PDF file")}</span>
           <input
             type="file"
             accept=".pdf,application/pdf"
-            aria-label="PDF-Datei auswählen"
+            aria-label={tr("PDF-Datei auswählen", "Choose PDF file")}
             onChange={(e) => {
               const datei = e.target.files?.[0];
               if (datei) {
@@ -198,10 +216,10 @@ export function AltpruefungImportDialog({
           />
         </label>
         <label className="pruefung-feld">
-          <span>Relativer PDF-Name</span>
+          <span>{tr("Relativer PDF-Name", "Relative PDF name")}</span>
           <input
             data-testid="import-pdf-pfad"
-            placeholder="z. B. klausur_2026.pdf"
+            placeholder={tr("z. B. klausur_2026.pdf", "e.g. exam_2026.pdf")}
             value={pdfPfad}
             onChange={(e) => {
               setPdfPfad(e.target.value);
@@ -210,10 +228,10 @@ export function AltpruefungImportDialog({
           />
         </label>
         <label className="pruefung-feld">
-          <span>Titel</span>
+          <span>{tr("Titel", "Title")}</span>
           <input
             data-testid="import-titel"
-            placeholder="z. B. Klausur SS 2026"
+            placeholder={tr("z. B. Klausur SS 2026", "e.g. Exam Summer 2026")}
             value={titel}
             onChange={(e) => {
               setTitel(e.target.value);
@@ -222,7 +240,7 @@ export function AltpruefungImportDialog({
           />
         </label>
         <label className="pruefung-feld">
-          <span>Datum</span>
+          <span>{tr("Datum", "Date")}</span>
           <input
             type="date"
             value={datum}
@@ -233,10 +251,10 @@ export function AltpruefungImportDialog({
           />
         </label>
         <label className="pruefung-feld">
-          <span>Prüfer</span>
+          <span>{tr("Prüfer", "Examiner")}</span>
           <input
             value={pruefer}
-            placeholder="Optional"
+            placeholder={tr("Optional", "Optional")}
             onChange={(e) => {
               setPruefer(e.target.value);
               setVorschau(null);
@@ -244,7 +262,7 @@ export function AltpruefungImportDialog({
           />
         </label>
         <label className="pruefung-feld">
-          <span>Dauer (Minuten)</span>
+          <span>{tr("Dauer (Minuten)", "Duration (minutes)")}</span>
           <input
             inputMode="numeric"
             value={dauer}
@@ -257,9 +275,9 @@ export function AltpruefungImportDialog({
       </div>
 
       <label className="pruefung-feld">
-        <span>Hilfsmittel (mit Komma getrennt)</span>
+        <span>{tr("Hilfsmittel (mit Komma getrennt)", "Aids (comma-separated)")}</span>
         <input
-          placeholder="z. B. Formelsammlung, Taschenrechner"
+          placeholder={tr("z. B. Formelsammlung, Taschenrechner", "e.g. Formula sheet, calculator")}
           value={hilfsmittel}
           onChange={(e) => {
             setHilfsmittel(e.target.value);
@@ -278,12 +296,17 @@ export function AltpruefungImportDialog({
             setVorschau(null);
           }}
         />
-        <span>Aufgespart-Modus (Aufgabentexte bleiben bis zur Generalprobe verdeckt)</span>
+        <span>
+          {tr(
+            "Aufgespart-Modus (Aufgabentexte bleiben bis zur Generalprobe verdeckt)",
+            "Reserved mode (problem texts stay hidden until the mock exam)",
+          )}
+        </span>
       </label>
 
-      <section className="stapel" aria-label="Aufgaben">
+      <section className="stapel" aria-label={tr("Aufgaben", "Problems")}>
         <div className="pruefung-zeile-abstand">
-          <strong>Aufgaben</strong>
+          <strong>{tr("Aufgaben", "Problems")}</strong>
           <button
             type="button"
             onClick={() => {
@@ -291,40 +314,40 @@ export function AltpruefungImportDialog({
               setVorschau(null);
             }}
           >
-            Aufgabe hinzufügen
+            {tr("Aufgabe hinzufügen", "Add problem")}
           </button>
         </div>
         {aufgaben.map((a, idx) => (
           <div key={idx} className="pruefung-aufgabe-zeile">
             <input
-              aria-label={`Nummer Aufgabe ${idx + 1}`}
-              placeholder="Nr."
+              aria-label={tr(`Nummer Aufgabe ${idx + 1}`, `Number problem ${idx + 1}`)}
+              placeholder={tr("Nr.", "No.")}
               value={a.nr}
               onChange={(e) => aendereAufgabe(idx, { nr: e.target.value })}
             />
             <input
-              aria-label={`Titel Aufgabe ${idx + 1}`}
-              placeholder={aufgespart ? "wird in Vorschau verdeckt" : "Titel"}
+              aria-label={tr(`Titel Aufgabe ${idx + 1}`, `Title problem ${idx + 1}`)}
+              placeholder={aufgespart ? tr("wird in Vorschau verdeckt", "hidden in preview") : tr("Titel", "Title")}
               value={a.titel}
               onChange={(e) => aendereAufgabe(idx, { titel: e.target.value })}
             />
             <input
-              aria-label={`Punkte Aufgabe ${idx + 1}`}
+              aria-label={tr(`Punkte Aufgabe ${idx + 1}`, `Points problem ${idx + 1}`)}
               inputMode="decimal"
-              placeholder="Punkte"
+              placeholder={tr("Punkte", "Points")}
               value={a.punkteText}
               onChange={(e) => aendereAufgabe(idx, { punkteText: e.target.value })}
             />
             <input
-              aria-label={`Thema Aufgabe ${idx + 1}`}
-              placeholder="Thema (optional)"
+              aria-label={tr(`Thema Aufgabe ${idx + 1}`, `Topic problem ${idx + 1}`)}
+              placeholder={tr("Thema (optional)", "Topic (optional)")}
               value={a.thema ?? ""}
               onChange={(e) => aendereAufgabe(idx, { thema: e.target.value || null })}
             />
             <input
-              aria-label={`Seite Aufgabe ${idx + 1}`}
+              aria-label={tr(`Seite Aufgabe ${idx + 1}`, `Page problem ${idx + 1}`)}
               inputMode="numeric"
-              placeholder="Seite"
+              placeholder={tr("Seite", "Page")}
               value={a.pdfSeiteText}
               onChange={(e) => aendereAufgabe(idx, { pdfSeiteText: e.target.value })}
             />
@@ -336,38 +359,41 @@ export function AltpruefungImportDialog({
                 setVorschau(null);
               }}
             >
-              Entfernen
+              {tr("Entfernen", "Remove")}
             </button>
           </div>
         ))}
       </section>
 
       {vorschau && (
-        <section className="pruefung-hinweis stapel" aria-label="Import-Vorschau">
+        <section className="pruefung-hinweis stapel" aria-label={tr("Import-Vorschau", "Import preview")}>
           <div className="pruefung-zeile-abstand">
-            <strong>Vorschau: {vorschau.titel}</strong>
-            <span className="klein gedaempft">{gesamtPunkte} Punkte gesamt</span>
+            <strong>{tr("Vorschau:", "Preview:")} {vorschau.titel}</strong>
+            <span className="klein gedaempft">{tr(`${gesamtPunkte} Punkte gesamt`, `${gesamtPunkte} points total`)}</span>
           </div>
           {vorschau.aufgespart && (
             <p className="klein">
-              Aufgespart-Modus aktiv: Aufgabentitel und -texte bleiben verdeckt, bis du die Generalprobe startest.
+              {tr(
+                "Aufgespart-Modus aktiv: Aufgabentitel und -texte bleiben verdeckt, bis du die Generalprobe startest.",
+                "Reserved mode active: problem titles and texts stay hidden until you start the mock exam.",
+              )}
             </p>
           )}
           <table className="pruefung-tabelle">
             <thead>
               <tr>
-                <th scope="col">Nr.</th>
-                <th scope="col">Titel</th>
-                <th scope="col">Thema</th>
-                <th scope="col">Punkte</th>
-                <th scope="col">Seite</th>
+                <th scope="col">{tr("Nr.", "No.")}</th>
+                <th scope="col">{tr("Titel", "Title")}</th>
+                <th scope="col">{tr("Thema", "Topic")}</th>
+                <th scope="col">{tr("Punkte", "Points")}</th>
+                <th scope="col">{tr("Seite", "Page")}</th>
               </tr>
             </thead>
             <tbody>
               {vorschau.aufgaben.map((a) => (
                 <tr key={a.nr}>
                   <td className="mono">{a.nr}</td>
-                  <td>{vorschau.aufgespart ? "verdeckt" : a.titel || "–"}</td>
+                  <td>{vorschau.aufgespart ? tr("verdeckt", "hidden") : a.titel || "–"}</td>
                   <td>{a.thema ?? "–"}</td>
                   <td className="zahl">{a.punkte}</td>
                   <td className="zahl">{a.pdf_seite ?? "–"}</td>
@@ -378,30 +404,33 @@ export function AltpruefungImportDialog({
         </section>
       )}
 
-      <section className="stapel" aria-label="Ausblick und Gehirn-Lücken">
-        <strong>Ausblick × Gehirn-Lücken</strong>
-        {zeigeLueckenLaden && <p className="gedaempft klein">Lücken werden geladen …</p>}
+      <section className="stapel" aria-label={tr("Ausblick und Gehirn-Lücken", "Outlook and brain gaps")}>
+        <strong>{tr("Ausblick × Gehirn-Lücken", "Outlook × brain gaps")}</strong>
+        {zeigeLueckenLaden && <p className="gedaempft klein">{tr("Lücken werden geladen …", "Loading gaps …")}</p>}
         {lueckenFehler && (
           <div className="pruefung-fehler-box" role="alert">
-            <span>Lücken konnten nicht geladen werden: {lueckenFehler}</span>
+            <span>{tr(`Lücken konnten nicht geladen werden: ${lueckenFehler}`, `Could not load gaps: ${lueckenFehler}`)}</span>
             <button type="button" onClick={ladeLuecken}>
-              Erneut laden
+              {tr("Erneut laden", "Reload")}
             </button>
           </div>
         )}
         {!lueckenLaedt && !lueckenFehler && luecken && luecken.length === 0 && (
           <p className="gedaempft klein">
-            Noch keine Ausblick-Daten für dieses Fach. Importiere mindestens eine offene Altprüfung.
+            {tr(
+              "Noch keine Ausblick-Daten für dieses Fach. Importiere mindestens eine offene Altprüfung.",
+              "No outlook data for this subject yet. Import at least one open past exam.",
+            )}
           </p>
         )}
         {!lueckenLaedt && !lueckenFehler && luecken && luecken.length > 0 && (
           <table className="pruefung-tabelle">
             <thead>
               <tr>
-                <th scope="col">Thema</th>
-                <th scope="col">Häufigkeit</th>
-                <th scope="col">Können</th>
-                <th scope="col">Prüfungen</th>
+                <th scope="col">{tr("Thema", "Topic")}</th>
+                <th scope="col">{tr("Häufigkeit", "Frequency")}</th>
+                <th scope="col">{tr("Können", "Mastery")}</th>
+                <th scope="col">{tr("Prüfungen", "Exams")}</th>
               </tr>
             </thead>
             <tbody>
@@ -409,10 +438,10 @@ export function AltpruefungImportDialog({
                 <tr key={l.thema}>
                   <td>
                     {l.titel}{" "}
-                    {l.top_hebel && <span className="pruefung-chip-hebel">Top-Hebel</span>}
+                    {l.top_hebel && <span className="pruefung-chip-hebel">{tr("Top-Hebel", "Top lever")}</span>}
                   </td>
                   <td>{l.einordnung}</td>
-                  <td>{lueckeStandText(l)}</td>
+                  <td>{lueckeStandText(l, sprache)}</td>
                   <td className="zahl">{l.pruefungen}</td>
                 </tr>
               ))}
@@ -429,11 +458,11 @@ export function AltpruefungImportDialog({
 
       <div className="pruefung-zeile-abstand">
         <button type="button" data-testid="import-vorschau-btn" onClick={() => void ladeVorschau()}>
-          Vorschau prüfen
+          {tr("Vorschau prüfen", "Check preview")}
         </button>
         <div className="pruefung-zeile">
           <button type="button" onClick={onSchliessen}>
-            Abbrechen
+            {tr("Abbrechen", "Cancel")}
           </button>
           <button
             type="button"
@@ -442,7 +471,7 @@ export function AltpruefungImportDialog({
             disabled={speichert}
             onClick={() => void speichern()}
           >
-            {speichert ? "Wird gespeichert …" : "Altprüfung speichern"}
+            {speichert ? tr("Wird gespeichert …", "Saving …") : tr("Altprüfung speichern", "Save past exam")}
           </button>
         </div>
       </div>
