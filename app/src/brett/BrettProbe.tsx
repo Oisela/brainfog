@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { BrettKopf } from "../../../typen/BrettKopf";
 import { Dialog } from "../design/Dialog";
+import { pl, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { neueId, tauriBrettApi, useBrett, type BrettApi, type BrettEreignis } from "./api";
 import { schreibeMessung } from "../layout/messung";
 import { BEISPIEL, brettMit, grossesBrett, PROBE_STUFEN } from "./beispiel";
@@ -10,6 +11,7 @@ import { BrettFlaeche } from "./BrettFlaeche";
 // Probe of the board surface with test data (B2) and the real boards of the vault (B3), only in a
 // test vault. It goes away once the board sits in the tutor.
 export function BrettProbe({ api = tauriBrettApi }: { api?: BrettApi }) {
+  const [sprache] = useAppSprache();
   const [offen, setOffen] = useState(false);
   const [bretter, setBretter] = useState<BrettKopf[] | null>(null);
   const [brett, setBrett] = useState<string | null>(null);
@@ -64,29 +66,35 @@ export function BrettProbe({ api = tauriBrettApi }: { api?: BrettApi }) {
 
   return (
     <section aria-labelledby="h-brett-probe">
-      <h2 id="h-brett-probe">Brett-Probe</h2>
-      <p className="gedaempft">Probe der Brett-Fläche mit Testdaten und den Brettern dieses Vaults, nur im Test-Vault. Sie verschwindet, wenn das Brett im Tutor ist.</p>
+      <h2 id="h-brett-probe">{uebersetze(sprache, "Brett-Probe", "Board probe")}</h2>
+      <p className="gedaempft">
+        {uebersetze(
+          sprache,
+          "Probe der Brett-Fläche mit Testdaten und den Brettern dieses Vaults, nur im Test-Vault. Sie verschwindet, wenn das Brett im Tutor ist.",
+          "Board surface probe with test data and boards from this vault, only in a test vault.",
+        )}
+      </p>
       <button type="button" onClick={() => setOffen(true)}>
-        Brett-Probe öffnen
+        {uebersetze(sprache, "Brett-Probe öffnen", "Open board probe")}
       </button>
-      <h3>Bretter in diesem Vault</h3>
+      <h3>{uebersetze(sprache, "Bretter in diesem Vault", "Boards in this vault")}</h3>
       {bretter === null ? (
-        <p className="gedaempft">lädt …</p>
+        <p className="gedaempft">{uebersetze(sprache, "lädt …", "loading …")}</p>
       ) : bretter.length === 0 ? (
-        <p className="gedaempft">Noch keine Bretter.</p>
+        <p className="gedaempft">{uebersetze(sprache, "Noch keine Bretter.", "No boards yet.")}</p>
       ) : (
         <ul className="brett-probe-liste">
           {bretter.map((b) => (
             <li key={b.id}>
               <button type="button" onClick={() => setBrett(b.id)}>
-                {b.titel} öffnen
+                {uebersetze(sprache, `${b.titel} öffnen`, `Open ${b.titel}`)}
               </button>
             </li>
           ))}
         </ul>
       )}
       <button type="button" onClick={probeAnlegen} disabled={legtAn}>
-        Probe-Brett anlegen
+        {uebersetze(sprache, "Probe-Brett anlegen", "Create probe board")}
       </button>
       {fehler && (
         <p className="fehler" role="alert">
@@ -114,20 +122,22 @@ export function probeEreignisse(): BrettEreignis[] {
 
 /** A real board of the vault, live: what another process appends shows up here. */
 function EchtesBrett({ api, id, onSchliessen }: { api: BrettApi; id: string; onSchliessen: () => void }) {
+  const [sprache] = useAppSprache();
   const { stand, fehler } = useBrett(api, id);
   return (
-    <Dialog className="dialog brett-probe" label="Brett" onSchliessen={onSchliessen} portal>
+    <Dialog className="dialog brett-probe" label={uebersetze(sprache, "Brett", "Board")} onSchliessen={onSchliessen} portal>
       <div className="brett-probe-kopf">
         <h2>
-          {stand?.titel ?? "Brett"} <span className="chip">live</span>
+          {stand?.titel ?? uebersetze(sprache, "Brett", "Board")} <span className="chip">live</span>
         </h2>
         {stand && stand.gemeldet.length > 0 && (
           <span className="gedaempft">
-            {stand.gemeldet.length} {stand.gemeldet.length === 1 ? "Zeile" : "Zeilen"} übersprungen
+            {stand.gemeldet.length}{" "}
+            {pl(sprache, stand.gemeldet.length, "Zeile übersprungen", "Zeilen übersprungen", "line skipped", "lines skipped")}
           </span>
         )}
         <button type="button" onClick={onSchliessen}>
-          Schließen
+          {uebersetze(sprache, "Schließen", "Close")}
         </button>
       </div>
       {fehler ? (
@@ -137,19 +147,21 @@ function EchtesBrett({ api, id, onSchliessen }: { api: BrettApi; id: string; onS
       ) : stand ? (
         <BrettFlaeche stand={stand} />
       ) : (
-        <p className="gedaempft">lädt …</p>
+        <p className="gedaempft">{uebersetze(sprache, "lädt …", "loading …")}</p>
       )}
     </Dialog>
   );
 }
 
 function ProbeFenster({ onSchliessen }: { onSchliessen: () => void }) {
+  const [sprache] = useAppSprache();
   const [gross, setGross] = useState(false);
   // The series (TE4): the stage being drawn, `null` outside it.
   const [stufe, setStufe] = useState<number | null>(null);
   const stand = useMemo(() => (stufe !== null ? brettMit(stufe) : gross ? grossesBrett() : BEISPIEL), [gross, stufe]);
   const fertig = useRef<((ms: number) => void) | null>(null);
   const [reihe, setReihe] = useState<string | null>(null);
+  const [misst, setMisst] = useState(false);
 
   // Time from the switch to the first painted frame, for the load measurement in the PR.
   const start = useRef(performance.now());
@@ -179,7 +191,8 @@ function ProbeFenster({ onSchliessen }: { onSchliessen: () => void }) {
     };
   }, [stand]);
   const messen = async () => {
-    setReihe("misst …");
+    setMisst(true);
+    setReihe(uebersetze(sprache, "misst …", "measuring …"));
     const text = await messreihe(PROBE_STUFEN, (n) => {
       start.current = performance.now();
       return new Promise<number>((ok) => {
@@ -189,6 +202,7 @@ function ProbeFenster({ onSchliessen }: { onSchliessen: () => void }) {
     });
     if (!aktiv.current) return;
     setStufe(null);
+    setMisst(false);
     setReihe(text);
     void schreibeMessung("Brett-Probe", text);
   };
@@ -199,21 +213,21 @@ function ProbeFenster({ onSchliessen }: { onSchliessen: () => void }) {
   };
 
   return (
-    <Dialog className="dialog brett-probe" label="Brett-Probe" onSchliessen={onSchliessen} portal>
+    <Dialog className="dialog brett-probe" label={uebersetze(sprache, "Brett-Probe", "Board probe")} onSchliessen={onSchliessen} portal>
       <div className="brett-probe-kopf">
         <h2>
-          Brett-Probe <span className="chip">Probe</span>
+          {uebersetze(sprache, "Brett-Probe", "Board probe")} <span className="chip">{uebersetze(sprache, "Probe", "Probe")}</span>
         </h2>
-        <span className="auswahl" role="group" aria-label="Brett">
+        <span className="auswahl" role="group" aria-label={uebersetze(sprache, "Brett", "Board")}>
           <button type="button" aria-pressed={!gross} onClick={() => wechsle(false)}>
-            Beispiel-Brett
+            {uebersetze(sprache, "Beispiel-Brett", "Sample board")}
           </button>
           <button type="button" aria-pressed={gross} onClick={() => wechsle(true)}>
-            300 Elemente
+            {uebersetze(sprache, "300 Elemente", "300 elements")}
           </button>
         </span>
-        <button type="button" onClick={() => void messen()} disabled={reihe === "misst …"}>
-          Messreihe 50/200/500
+        <button type="button" onClick={() => void messen()} disabled={misst}>
+          {uebersetze(sprache, "Messreihe 50/200/500", "Benchmark 50/200/500")}
         </button>
         {reihe && (
           <span className="gedaempft" data-testid="brett-reihe">
@@ -221,10 +235,10 @@ function ProbeFenster({ onSchliessen }: { onSchliessen: () => void }) {
           </span>
         )}
         <span className="gedaempft" data-testid="brett-erstes-bild">
-          {ms === null ? "zeichnet …" : `erstes Bild nach ${ms} ms`}
+          {ms === null ? uebersetze(sprache, "zeichnet …", "drawing …") : uebersetze(sprache, `erstes Bild nach ${ms} ms`, `first frame after ${ms} ms`)}
         </span>
         <button type="button" onClick={onSchliessen}>
-          Schließen
+          {uebersetze(sprache, "Schließen", "Close")}
         </button>
       </div>
       {/* The whole board for the load measurement; steps play in the tutor window (BrettAbspielen). */}

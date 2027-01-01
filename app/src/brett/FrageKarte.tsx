@@ -1,6 +1,7 @@
 import { useCallback, useContext, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { BrettAntwort } from "../../../typen/BrettAntwort";
 import type { BrettElement } from "../../../typen/BrettElement";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { tauriBrettApi, useVerlauf } from "./api";
 import { falscheAntworten, offeneFrage } from "./block";
 import { BrettKontext, Text } from "./karten";
@@ -25,6 +26,7 @@ export function FrageKarte({ el, style }: { el: Frage; style: CSSProperties }) {
  * the wrong tries struck out, the right answer marked.
  */
 function Kontrollkarte({ el, frage, style }: { el: Frage; frage: string; style: CSSProperties }) {
+  const [sprache] = useAppSprache();
   const brett = useContext(BrettKontext);
   const verlauf = useVerlauf(brett?.id ?? null);
   const offen = offeneFrage(verlauf)?.frage === frage;
@@ -32,9 +34,10 @@ function Kontrollkarte({ el, frage, style }: { el: Frage; frage: string; style: 
   const richtig = verlauf.some((e) => e.art === "wb_frage_beantwortet" && e.frage === frage && e.richtig === true);
   const platz = useCallback((k: HTMLDivElement | null) => setzePlatz(frage, k), [frage]);
   const zeichen = (i: number) => (falsch.includes(i) ? "falsch" : richtig && el.richtig.includes(i) ? "richtig" : undefined);
+  const titel = uebersetze(sprache, "Kontrollfrage", "Check question");
   return (
-    <div className="brett-el brett-frage brett-kontrolle" data-id={el.id} data-offen={offen || undefined} tabIndex={offen ? 0 : undefined} style={style} role="group" aria-label="Kontrollfrage">
-      <p className="brett-kontrolle-kopf">Kontrollfrage</p>
+    <div className="brett-el brett-frage brett-kontrolle" data-id={el.id} data-offen={offen || undefined} tabIndex={offen ? 0 : undefined} style={style} role="group" aria-label={titel}>
+      <p className="brett-kontrolle-kopf">{titel}</p>
       {offen ? (
         <div ref={platz} />
       ) : (
@@ -57,6 +60,7 @@ function Kontrollkarte({ el, frage, style }: { el: Frage; frage: string; style: 
 }
 
 function BrettFrage({ el, style }: { el: Frage; style: CSSProperties }) {
+  const [sprache] = useAppSprache();
   const brett = useContext(BrettKontext);
   const [eigene, setEigene] = useState<BrettAntwort | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -108,7 +112,11 @@ function BrettFrage({ el, style }: { el: Frage; style: CSSProperties }) {
       style={style}
       tabIndex={0}
       role="group"
-      aria-label={offen ? "Frage, Antwort mit 1 bis " + el.optionen.length : "Frage"}
+      aria-label={
+        offen
+          ? uebersetze(sprache, `Frage, Antwort mit 1 bis ${el.optionen.length}`, `Question, answer with 1 to ${el.optionen.length}`)
+          : uebersetze(sprache, "Frage", "Question")
+      }
       onKeyDown={taste}
     >
       <p className="brett-frage-text">
@@ -137,7 +145,7 @@ function BrettFrage({ el, style }: { el: Frage; style: CSSProperties }) {
       </ol>
       {antwort && (
         <p className={`brett-frage-urteil ${antwort.ist_richtig ? "richtig" : "falsch"}`} role="status">
-          {antwort.ist_richtig ? "Richtig." : "Falsch."}{" "}
+          {antwort.ist_richtig ? uebersetze(sprache, "Richtig.", "Correct.") : uebersetze(sprache, "Falsch.", "Incorrect.")}{" "}
           {el.optionen[antwort.gewaehlt]?.erklaerung && <Text text={el.optionen[antwort.gewaehlt].erklaerung!} />}
         </p>
       )}

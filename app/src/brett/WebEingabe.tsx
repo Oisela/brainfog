@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SymbolBild } from "../design/SymbolBild";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { suchmaschineName, suchUrl, useSuchmaschine } from "../einstellungen/suchmaschine";
 import { istImeKomposition } from "../layout/tastatur";
 import { filtereLinks, klassifiziereWebEingabe, type VorhandenerLink } from "./webSuche";
@@ -18,6 +19,7 @@ interface WebEingabeProps {
 
 /** Popover input for adding a whiteboard web tile: accepts URLs, suggests existing links, or searches with the configured engine. */
 export function WebEingabe({ links, posLinks, posOben, startText = "", onWaehleUrl, onSuche, onAbbrechen }: WebEingabeProps) {
+  const [sprache] = useAppSprache();
   const huelle = useRef<HTMLDivElement>(null);
   const feld = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(startText);
@@ -49,7 +51,7 @@ export function WebEingabe({ links, posLinks, posOben, startText = "", onWaehleU
     return () => document.removeEventListener("pointerdown", daneben, true);
   }, [onAbbrechen]);
 
-  const art = klassifiziereWebEingabe(text);
+  const art = klassifiziereWebEingabe(text, sprache);
   const passend = art.art === "fehler" ? [] : filtereLinks(links, text);
   const sucheName = suchmaschineName(maschine);
   const sucheBegriff = art.art === "suche" ? art.begriff : art.art === "url" && !/:\/\//.test(text.trim()) ? text.trim() : null;
@@ -65,7 +67,7 @@ export function WebEingabe({ links, posLinks, posOben, startText = "", onWaehleU
       onSuche(sucheZiel);
       return;
     }
-    const zielArt = roh === text ? art : klassifiziereWebEingabe(roh);
+    const zielArt = roh === text ? art : klassifiziereWebEingabe(roh, sprache);
     if (zielArt.art === "url") {
       onWaehleUrl(zielArt.url);
     } else if (zielArt.art === "suche") {
@@ -113,9 +115,9 @@ export function WebEingabe({ links, posLinks, posOben, startText = "", onWaehleU
         ref={feld}
         type="text"
         className="brett-web-feld"
-        aria-label="Webseite / Link (URL)"
+        aria-label={uebersetze(sprache, "Webseite / Link (URL)", "Web page / Link (URL)")}
         aria-invalid={fehler !== null}
-        placeholder="URL oder Suchbegriff …"
+        placeholder={uebersetze(sprache, "URL oder Suchbegriff …", "URL or search term …")}
         autoFocus
         value={text}
         onChange={(e) => {
@@ -131,11 +133,11 @@ export function WebEingabe({ links, posLinks, posOben, startText = "", onWaehleU
         </p>
       )}
       {(passend.length > 0 || sucheZiel) && (
-        <div role="listbox" aria-label="Link-Vorschläge und Websuche" className="brett-web-vorschlaege">
+        <div role="listbox" aria-label={uebersetze(sprache, "Link-Vorschläge und Websuche", "Link suggestions and web search")} className="brett-web-vorschlaege">
           {passend.length > 0 && (
             <>
               <div className="brett-web-gruppe" aria-hidden="true">
-                Vorhandene Links
+                {uebersetze(sprache, "Vorhandene Links", "Existing links")}
               </div>
               {passend.map((l, i) => (
                 <button
@@ -167,7 +169,7 @@ export function WebEingabe({ links, posLinks, posOben, startText = "", onWaehleU
               >
                 <SymbolBild name="oeffnen" groesse={16} />
                 <span className="brett-web-vorschlag-titel">
-                  Mit {sucheName} suchen: „{sucheBegriff}“
+                  {uebersetze(sprache, `Mit ${sucheName} suchen: „${sucheBegriff}“`, `Search with ${sucheName}: “${sucheBegriff}”`)}
                 </span>
               </button>
             </>

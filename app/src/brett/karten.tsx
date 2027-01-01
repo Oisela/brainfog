@@ -9,7 +9,8 @@ import type { BrettStand } from "../../../typen/BrettStand";
 import type { Farbe } from "../../../typen/Farbe";
 import { gefuellt, Steckplatz } from "../design/steckplatz";
 import { Schalter } from "../design/Schalter";
-import { wegStationen, ZUSAMMENFASSUNG } from "./abschluss";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
+import { wegStationen, ZUSAMMENFASSUNG, ZUSAMMENFASSUNG_EN } from "./abschluss";
 import { EINHEIT, huelle, skizzeVon, spitze, umSkizze, zeichnungVon, type Kiste } from "./geometrie";
 export { skizzeVon, zeichnungVon };
 import { AbfrageKachel } from "./kacheln/Abfrage";
@@ -181,9 +182,12 @@ export function rahmenTitel(
   teile: ReadonlyMap<string, string> = new Map(),
   haken: Abgehakt = new Map(),
   hilfe1: ReadonlyMap<string, string> = new Map(),
+  sprache: AppSprache = leseAppSprache(),
 ): Map<string, string> {
   const titel = new Map<string, string>();
   const zeilen = new Map<string, number>();
+  const zusammen = sprache === "en" ? ZUSAMMENFASSUNG_EN : ZUSAMMENFASSUNG;
+  const notizen = sprache === "en" ? NOTIZ_TITEL_EN : NOTIZ_TITEL;
   for (const el of elemente) if (el.art === "zeile") zeilen.set(el.rechnung, (zeilen.get(el.rechnung) ?? 0) + 1);
   for (const el of elemente) {
     const allein = el.art === "zeile" && zeilen.get(el.rechnung) === 1;
@@ -191,7 +195,9 @@ export function rahmenTitel(
     const teil = teile.get(el.id) ?? "";
     // A part of a summary is named as in the design, a formula too (Vortest Z2: „Merksatz“ tiles);
     // Hilfe 1 gets its own title and help colour instead of „Merksatz“ (0.8, F5, point 2).
-    const name = hilfe1.has(el.id) ? "Hilfe 1 · in einfachen Worten" : (ZUSAMMENFASSUNG[teil] ?? (el.art === "text" ? (NOTIZ_TITEL[teil] ?? "Merksatz") : "Formel"));
+    const name = hilfe1.has(el.id)
+      ? uebersetze(sprache, "Hilfe 1 · in einfachen Worten", "Hint 1 · in plain words")
+      : (zusammen[teil] ?? (el.art === "text" ? (notizen[teil] ?? uebersetze(sprache, "Merksatz", "Key note")) : uebersetze(sprache, "Formel", "Formula")));
     titel.set(el.id, name + (haken.get(el.id)?.has(-1) ? " ✓" : ""));
   }
   return titel;
@@ -226,6 +232,23 @@ const NOTIZ_TITEL: Record<string, string> = {
   deuten: "Deutung",
   rand: "Rand",
   guete: "Wie gut",
+};
+
+const NOTIZ_TITEL_EN: Record<string, string> = {
+  satz: "Theorem",
+  idee: "Idea",
+  schluss: "Conclusion",
+  bedingung: "Condition",
+  voraussetzung: "Assumption",
+  voraussetzungen: "Assumptions",
+  gilt: "Valid for",
+  vorzeichen: "Sign",
+  spezialfall: "Special case",
+  ergebnis: "Result",
+  kern: "Core idea",
+  deuten: "Interpretation",
+  rand: "Boundary",
+  guete: "Accuracy",
 };
 /** The stations of a red thread ticked off (`block.ts::abgehakt`): rows by tile, -1 for the whole tile. */
 type Abgehakt = ReadonlyMap<string, ReadonlySet<number>>;
@@ -268,8 +291,9 @@ const mitHerkunft = (el: { herkunft?: unknown; marke?: unknown }) => (el.herkunf
 export const KARTEN: Karten = {
   text: ({ el }) => {
     const titel = useContext(RahmenKontext).get(el.id);
-    const istWeg = !!titel?.startsWith(ZUSAMMENFASSUNG.weg) && !!wegStationen(el.text);
-    const hilfe = !!titel?.startsWith("Hilfe 1 · ");
+    const istWeg =
+      (!!titel?.startsWith(ZUSAMMENFASSUNG.weg) || !!titel?.startsWith(ZUSAMMENFASSUNG_EN.weg)) && !!wegStationen(el.text);
+    const hilfe = !!titel?.startsWith("Hilfe 1 · ") || !!titel?.startsWith("Hint 1 · ");
     return (
       <div
         className={`brett-el brett-text brett-${el.groesse ?? "normal"}${titel ? " brett-gerahmt" : ""}${hilfe ? " brett-hilfe1" : ""}${"wer" in el && el.wer === "ich" ? " brett-eigen-text" : ""}`}
@@ -323,6 +347,7 @@ export const KARTEN: Karten = {
     );
   },
   kasten: ({ el }) => {
+    const [sprache] = useAppSprache();
     const feld = feldVon(el.titel);
     const steuerung = useContext(FeldKontext);
     const glossarId = useId();
@@ -353,10 +378,10 @@ export const KARTEN: Karten = {
                 steuerung.setGlossarOffen(!steuerung.glossarOffen);
               }}
             >
-              Übersetzung
+              {uebersetze(sprache, "Übersetzung", "Translation")}
             </button>
             {steuerung.uebersetzungen.length > 0 && (
-              <div className="brett-feld-uebersetzung" data-feld-hilfe="A" aria-label="Übersetzungshilfe">
+              <div className="brett-feld-uebersetzung" data-feld-hilfe="A" aria-label={uebersetze(sprache, "Übersetzungshilfe", "Translation aid")}>
                 {steuerung.uebersetzungen.map((u) => (
                   <span key={u.begriff} className="brett-uebersetzungs-chip">
                     <span>{u.begriff.includes("$") ? <Text text={u.begriff} /> : u.begriff} →</span>
@@ -370,7 +395,7 @@ export const KARTEN: Karten = {
                 id={glossarId}
                 className="brett-feld-glossar"
                 role="region"
-                aria-label="Übersetzungshilfe Normalsprache zu Physiksprache"
+                aria-label={uebersetze(sprache, "Übersetzungshilfe Normalsprache zu Physiksprache", "Plain language to physics glossary")}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
               >
@@ -380,7 +405,7 @@ export const KARTEN: Karten = {
                     <li key={u.begriff} data-treffer={treffer ? "ja" : undefined}>
                       <span>
                         {u.begriff.includes("$") ? <Text text={u.begriff} /> : u.begriff}
-                        {treffer && <span className="brett-feld-treffer"> (erkannt)</span>}
+                        {treffer && <span className="brett-feld-treffer">{uebersetze(sprache, " (erkannt)", " (matched)")}</span>}
                       </span>
                       <span className="brett-feld-glossar-formel">
                         <Text text={u.formel} />
@@ -400,12 +425,16 @@ export const KARTEN: Karten = {
               onClick={(e) => e.stopPropagation()}
             >
               <Schalter an={steuerung.feldCVerdeckt} onWechsel={steuerung.setFeldCVerdeckt}>
-                Zudecken
+                {uebersetze(sprache, "Zudecken", "Cover")}
               </Schalter>
             </div>
             {steuerung.feldCVerdeckt && (
               <p className="brett-feld-status" role="status">
-                Herleitung verdeckt — erst selbst rekonstruieren, dann aufdecken.
+                {uebersetze(
+                  sprache,
+                  "Herleitung verdeckt — erst selbst rekonstruieren, dann aufdecken.",
+                  "Derivation hidden — reconstruct it yourself first, then reveal.",
+                )}
               </p>
             )}
           </>
@@ -483,11 +512,14 @@ export const KARTEN: Karten = {
   pruefbilanz: ({ el }) => <PruefbilanzKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
   notiz: lazy(() => import("./kacheln/Notiz")),
   brett: lazy(() => import("./kacheln/Whiteboard")),
-  gruppe: ({ el }) => (
-    <div className={`brett-el brett-gruppe${farbe(el.farbe) ? " gefaerbt" : ""}`} data-id={el.id} style={lage(el, { width: px(el.b), height: px(el.h) })}>
-      <span className="brett-gruppe-titel">{el.titel ?? GRUPPE}</span>
-    </div>
-  ),
+  gruppe: ({ el }) => {
+    const [sprache] = useAppSprache();
+    return (
+      <div className={`brett-el brett-gruppe${farbe(el.farbe) ? " gefaerbt" : ""}`} data-id={el.id} style={lage(el, { width: px(el.b), height: px(el.h) })}>
+        <span className="brett-gruppe-titel">{el.titel ?? uebersetze(sprache, GRUPPE, "Group")}</span>
+      </div>
+    );
+  },
   pdf: ({ el }) => {
     const style = lage(el, { width: px(el.b), height: px(el.h) });
     return (
@@ -517,9 +549,10 @@ export const KARTEN: Karten = {
   // Grows at the bottom with its rows and tall formulas (#2888): `h` is only its least height.
   tabelle: ({ el }) => <TabelleKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
   dreid: ({ el }) => {
+    const [sprache] = useAppSprache();
     const style = lage(el, { width: px(el.b), height: px(el.h) });
     return (
-      <Suspense fallback={<Platzhalter id={el.id} art="dreid" name="3D-Modell wird geladen …" style={style} />}>
+      <Suspense fallback={<Platzhalter id={el.id} art="dreid" name={uebersetze(sprache, "3D-Modell wird geladen …", "Loading 3D model …")} style={style} />}>
         <DreidKachel el={el} style={style} />
       </Suspense>
     );

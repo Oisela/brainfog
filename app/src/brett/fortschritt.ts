@@ -1,3 +1,5 @@
+import { appLocale, leseAppSprache, pl, uebersetze, type AppSprache } from "../einstellungen/appSprache";
+
 /**
  * The honest progress of "Lektion erstellen" (LP1, 0.8.18): counted only from what the run already
  * reports (sources read, steps planned, step being written, sections passed their probe). The view
@@ -48,7 +50,7 @@ export function uhr(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-export function fortschritt(l: LaufStand): Fortschritt {
+export function fortschritt(l: LaufStand, sprache: AppSprache = leseAppSprache()): Fortschritt {
   const fertigAbschnitte =
     l.abschnitte && l.abschnitte.geplant > 0 ? l.abschnitte.bereit : 0;
   const schreibtSchon = l.schreibt > 0 || fertigAbschnitte > 0 || l.planFertig;
@@ -80,15 +82,23 @@ export function fortschritt(l: LaufStand): Fortschritt {
     l.abschnitte.bereit >= l.abschnitte.geplant;
   const schreibtWert = Math.max(l.schreibt, fertigAbschnitte);
   const schritt = fertig
-    ? { text: "Fertig", anteil: 1 }
+    ? { text: uebersetze(sprache, "Fertig", "Done"), anteil: 1 }
     : (l.planFertig || abschnitteAlleDa) && l.abschnitte
       ? {
-          text: `Abschnitte prüfen: ${l.abschnitte.bereit} von ${l.abschnitte.geplant}`,
+          text: uebersetze(
+            sprache,
+            `Abschnitte prüfen: ${l.abschnitte.bereit} von ${l.abschnitte.geplant}`,
+            `Checking sections: ${l.abschnitte.bereit} of ${l.abschnitte.geplant}`,
+          ),
           anteil: pruefen,
         }
       : schreibtWert > 0 && l.geplant > 0
         ? {
-            text: `Schritte schreiben: ${Math.min(schreibtWert, l.geplant)} von ${l.geplant}`,
+            text: uebersetze(
+              sprache,
+              `Schritte schreiben: ${Math.min(schreibtWert, l.geplant)} von ${l.geplant}`,
+              `Writing steps: ${Math.min(schreibtWert, l.geplant)} of ${l.geplant}`,
+            ),
             anteil: schreiben,
           }
           : l.geplant > 0 ||
@@ -97,12 +107,20 @@ export function fortschritt(l: LaufStand): Fortschritt {
             ? {
                 text:
                   l.geplant > 0
-                    ? `Gliederung: ${l.geplant} Schritte bisher`
-                    : "Gliederung",
+                    ? uebersetze(
+                        sprache,
+                        `Gliederung: ${l.geplant} Schritte bisher`,
+                        `Outline: ${l.geplant} steps so far`,
+                      )
+                    : uebersetze(sprache, "Gliederung", "Outline"),
                 anteil: null,
               }
             : {
-                text: `Quellen lesen: ${l.gelesen} von ${l.quellen}`,
+                text: uebersetze(
+                  sprache,
+                  `Quellen lesen: ${l.gelesen} von ${l.quellen}`,
+                  `Reading sources: ${l.gelesen} of ${l.quellen}`,
+                ),
                 anteil: lesen,
               };
 
@@ -111,8 +129,12 @@ export function fortschritt(l: LaufStand): Fortschritt {
     const rest = (l.seitMs * (1 - gesamt)) / gesamt;
     zeit +=
       rest < 60_000
-        ? " · noch unter 1 min"
-        : ` · noch etwa ${Math.ceil(rest / 60_000)} min`;
+        ? uebersetze(sprache, " · noch unter 1 min", " · less than 1 min left")
+        : uebersetze(
+            sprache,
+            ` · noch etwa ${Math.ceil(rest / 60_000)} min`,
+            ` · about ${Math.ceil(rest / 60_000)} min left`,
+          );
   }
   return { gesamt, schritt, zeit, fertig };
 }
@@ -124,7 +146,7 @@ export interface VerlaufZeile {
 }
 
 // The live labels of the core (tutor_frei.rs, `werkzeug_aktion`, tutor_lektion/tutor_uebung) in their done form.
-const ERLEDIGT: [RegExp, string][] = [
+const ERLEDIGT_DE: [RegExp, string][] = [
   [/^Schritt (\d+) schreiben$/, "Schritt $1 geschrieben"],
   [/^Kachel (\d+) bauen$/, "Kachel $1 gebaut"],
   [/^Kachel bauen$/, "Kachel gebaut"],
@@ -145,8 +167,32 @@ const ERLEDIGT: [RegExp, string][] = [
   [/^Assembler · (.+) laden(.*)$/, "Assembler · $1 geladen$2"],
   [/^Assembler · Notiz lesen$/, "Assembler · Notiz gelesen"],
 ];
-export const erledigt = (a: string) => {
-  const r = ERLEDIGT.find(([m]) => m.test(a));
+
+const ERLEDIGT_EN: [RegExp, string][] = [
+  [/^Schritt (\d+) schreiben$/, "Step $1 written"],
+  [/^Kachel (\d+) bauen$/, "Tile $1 built"],
+  [/^Kachel bauen$/, "Tile built"],
+  [/^Kachel schreiben$/, "Tile written"],
+  [/^Drehbuch schreiben$/, "Script written"],
+  [/^Quelle lesen$/, "Source read"],
+  [/^Blatt lesen$/, "Sheet read"],
+  [/^Quelle suchen(.*)$/, "Source searched$1"],
+  [/^Ordner prüfen$/, "Folder checked"],
+  [/^Gliederung planen$/, "Outline planned"],
+  [/^Aufgaben planen$/, "Exercises planned"],
+  [/^Schritte schreiben$/, "Steps written"],
+  [/^Theorie vorbereiten$/, "Theory prepared"],
+  [/^Vertieft planen$/, "Deep plan ready"],
+  [/^Assembler · Suche(.*)$/, "Assembler · Searched$1"],
+  [/^Assembler · (.+) prüfen(.*)$/, "Assembler · Checked $1$2"],
+  [/^Assembler · (.+) abfragen(.*)$/, "Assembler · Queried $1$2"],
+  [/^Assembler · (.+) laden(.*)$/, "Assembler · Loaded $1$2"],
+  [/^Assembler · Notiz lesen$/, "Assembler · Note read"],
+];
+
+export const erledigt = (a: string, sprache: AppSprache = leseAppSprache()) => {
+  const regeln = sprache === "en" ? ERLEDIGT_EN : ERLEDIGT_DE;
+  const r = regeln.find(([m]) => m.test(a));
   return r ? a.replace(r[0], r[1]) : a;
 };
 
@@ -169,6 +215,7 @@ export function aktuelleLiveAktionen(
   aktionen: string[],
   kernZeilen: { schritt: string; text: string; stand: string }[],
   abschnitte: { bereit: number; geplant: number } | null = null,
+  sprache: AppSprache = leseAppSprache(),
 ): { aktionen: string[]; planAbgeschlossen: boolean; laufend: string | null } {
   const planenFertig = kernZeilen.some((z) => z.schritt === "planen" && z.stand === "fertig");
   const schreibtZeile = kernZeilen.find((z) => z.schritt === "schreiben" && z.stand === "laeuft");
@@ -182,8 +229,8 @@ export function aktuelleLiveAktionen(
   const naechste =
     schreibtZeile?.text ??
     (abschnitte && abschnitte.geplant > 0 && abschnitte.bereit < abschnitte.geplant
-      ? `Schritte schreiben: ${abschnitte.bereit} fertig`
-      : "Schritte schreiben");
+      ? uebersetze(sprache, `Schritte schreiben: ${abschnitte.bereit} fertig`, `Writing steps: ${abschnitte.bereit} done`)
+      : uebersetze(sprache, "Schritte schreiben", "Writing steps"));
   return {
     aktionen: aktionen.at(-1) === naechste ? aktionen : [...aktionen, naechste],
     planAbgeschlossen,
@@ -196,29 +243,37 @@ export function aktuelleLiveAktionen(
  * `aktionen` are the core's live labels in order; "Quelle lesen" shows only while it runs, the read
  * source then stands in `gelesen` by name.
  */
-export function verlaufZeilen(l: {
-  gelesen: string[];
-  aktionen: string[];
-  geplant: number;
-  planFertig: boolean;
-  abschnitte: { bereit: number; geplant: number } | null;
-}): VerlaufZeile[] {
+export function verlaufZeilen(
+  l: {
+    gelesen: string[];
+    aktionen: string[];
+    geplant: number;
+    planFertig: boolean;
+    abschnitte: { bereit: number; geplant: number } | null;
+  },
+  sprache: AppSprache = leseAppSprache(),
+): VerlaufZeile[] {
   const zeilen: VerlaufZeile[] = l.gelesen.map((g) => ({ text: g, fertig: true }));
   const letzte = l.aktionen.length - 1;
   const aktionen = l.aktionen.filter((a, i) => a !== "Quelle lesen" || (i === letzte && !l.planFertig));
   // Once the plan is back, the window names it with its title instead.
   if (l.geplant > 0 && !l.planFertig) {
     const fertig = aktionen.some((a) => a !== "Quelle lesen");
-    const text = `Gliederung: ${l.geplant} ${l.geplant === 1 ? "Schritt" : "Schritte"}`;
+    const schrittWort = pl(sprache, l.geplant, "Schritt", "Schritte", "step", "steps");
+    const text = uebersetze(sprache, `Gliederung: ${l.geplant} ${schrittWort}`, `Outline: ${l.geplant} ${schrittWort}`);
     zeilen.push({ text: fertig ? text : `${text} …`, fertig });
   }
   aktionen.forEach((a, i) => {
     const laeuft = i === aktionen.length - 1 && !l.planFertig;
-    zeilen.push(laeuft ? { text: `${a} …`, fertig: false } : { text: erledigt(a), fertig: true });
+    zeilen.push(laeuft ? { text: `${a} …`, fertig: false } : { text: erledigt(a, sprache), fertig: true });
   });
   if (l.abschnitte && l.abschnitte.geplant > 0)
     zeilen.push({
-      text: `Abschnitte geprüft: ${l.abschnitte.bereit} von ${l.abschnitte.geplant}`,
+      text: uebersetze(
+        sprache,
+        `Abschnitte geprüft: ${l.abschnitte.bereit} von ${l.abschnitte.geplant}`,
+        `Sections checked: ${l.abschnitte.bereit} of ${l.abschnitte.geplant}`,
+      ),
       fertig: l.abschnitte.bereit >= l.abschnitte.geplant,
     });
   return zeilen;
@@ -247,14 +302,19 @@ export function abschnitteBereit(v: {
 export function abschnittHinweis(
   a: { punkt: number; probe: string; drehbuch: string[] },
   laeuft: boolean,
+  sprache: AppSprache = leseAppSprache(),
 ): string {
   const nr = a.punkt + 1;
   if (laeuft) {
-    if (a.probe === "befunde" || a.drehbuch.length > 0) return `Abschnitt ${nr} wird nachgebessert …`;
-    if (a.probe === "gebeten") return `Abschnitt ${nr} wird geprüft …`;
-    return `Abschnitt ${nr} wird vorbereitet …`;
+    if (a.probe === "befunde" || a.drehbuch.length > 0) {
+      return uebersetze(sprache, `Abschnitt ${nr} wird nachgebessert …`, `Refining section ${nr} …`);
+    }
+    if (a.probe === "gebeten") {
+      return uebersetze(sprache, `Abschnitt ${nr} wird geprüft …`, `Checking section ${nr} …`);
+    }
+    return uebersetze(sprache, `Abschnitt ${nr} wird vorbereitet …`, `Preparing section ${nr} …`);
   }
-  return `Abschnitt ${nr} wird beim Start live erklärt.`;
+  return uebersetze(sprache, `Abschnitt ${nr} wird beim Start live erklärt.`, `Section ${nr} will be explained live on start.`);
 }
 
 /** Token usage reported for an AI step during preparation (#3103, Karte 3329). */
@@ -273,18 +333,30 @@ export function schrittQuelle(text: string): SchrittQuelle {
   return CODE_SCHRITT.test(text) ? "code" : "ki";
 }
 
-/** Formats token counts with German thousands separators for tabular display and clipboard export. */
-export function formatiereTokens(n: number): string {
-  return Math.max(0, Math.round(n)).toLocaleString("de-DE");
+/** Formats token counts with localized thousands separators for tabular display and clipboard export. */
+export function formatiereTokens(n: number, sprache: AppSprache = leseAppSprache()): string {
+  return Math.max(0, Math.round(n)).toLocaleString(sprache === "en" ? appLocale("en") : "de-DE");
 }
 
-function formatiereInOut(tokensEin: number, tokensAus: number, cacheTreffer = 0): string {
+function formatiereInOut(tokensEin: number, tokensAus: number, cacheTreffer = 0, sprache: AppSprache = leseAppSprache()): string {
   const cache = Math.min(Math.max(0, Math.round(cacheTreffer)), Math.max(0, Math.round(tokensEin)));
   const inText =
     cache > 0
-      ? `${formatiereTokens(tokensEin)} In (davon ${formatiereTokens(cache)} Cache)`
-      : `${formatiereTokens(tokensEin)} In`;
-  return `${inText} / ${formatiereTokens(tokensAus)} Out`;
+      ? uebersetze(
+          sprache,
+          `${formatiereTokens(tokensEin, sprache)} In (davon ${formatiereTokens(cache, sprache)} Cache)`,
+          `${formatiereTokens(tokensEin, sprache)} in (${formatiereTokens(cache, sprache)} cached)`,
+        )
+      : uebersetze(
+          sprache,
+          `${formatiereTokens(tokensEin, sprache)} In`,
+          `${formatiereTokens(tokensEin, sprache)} in`,
+        );
+  return uebersetze(
+    sprache,
+    `${inText} / ${formatiereTokens(tokensAus, sprache)} Out`,
+    `${inText} / ${formatiereTokens(tokensAus, sprache)} out`,
+  );
 }
 
 /** Attributes an incoming AI token usage event to the most recent AI step (or -1 as fallback). */
@@ -315,13 +387,22 @@ export function bucheLiveVerbrauch(
 }
 
 /** Compact per-step source & token label shown on each live activity row (#3103). */
-export function schrittTokenText(quelle: SchrittQuelle, tokens: LiveVerbrauch | undefined, aktiv: boolean): string {
-  if (quelle === "code") return "Code · 0 Tokens";
+export function schrittTokenText(
+  quelle: SchrittQuelle,
+  tokens: LiveVerbrauch | undefined,
+  aktiv: boolean,
+  sprache: AppSprache = leseAppSprache(),
+): string {
+  if (quelle === "code") return uebersetze(sprache, "Code · 0 Tokens", "Code · 0 tokens");
   if (tokens && (tokens.tokens_ein > 0 || tokens.tokens_aus > 0)) {
     const gesamt = tokens.tokens_ein + tokens.tokens_aus;
-    return `KI · ${formatiereTokens(gesamt)} Tokens (${formatiereInOut(tokens.tokens_ein, tokens.tokens_aus, tokens.cache_treffer)})`;
+    return uebersetze(
+      sprache,
+      `KI · ${formatiereTokens(gesamt, sprache)} Tokens (${formatiereInOut(tokens.tokens_ein, tokens.tokens_aus, tokens.cache_treffer, sprache)})`,
+      `AI · ${formatiereTokens(gesamt, sprache)} tokens (${formatiereInOut(tokens.tokens_ein, tokens.tokens_aus, tokens.cache_treffer, sprache)})`,
+    );
   }
-  return aktiv ? "KI · läuft" : "KI";
+  return aktiv ? uebersetze(sprache, "KI · läuft", "AI · running") : uebersetze(sprache, "KI", "AI");
 }
 
 export interface LiveBilanz {
@@ -338,14 +419,19 @@ export interface LiveBilanz {
 export function kiBilanzText(
   bilanz: Pick<LiveBilanz, "kiSchritte" | "tokensEin" | "tokensAus" | "tokensGesamt"> & { cacheTreffer?: number },
   laeuft: boolean,
+  sprache: AppSprache = leseAppSprache(),
 ): string {
   if (bilanz.tokensGesamt > 0) {
-    return `KI: ${bilanz.kiSchritte} · ${formatiereTokens(bilanz.tokensGesamt)} Tokens (${formatiereInOut(bilanz.tokensEin, bilanz.tokensAus, bilanz.cacheTreffer)})`;
+    return uebersetze(
+      sprache,
+      `KI: ${bilanz.kiSchritte} · ${formatiereTokens(bilanz.tokensGesamt, sprache)} Tokens (${formatiereInOut(bilanz.tokensEin, bilanz.tokensAus, bilanz.cacheTreffer, sprache)})`,
+      `AI: ${bilanz.kiSchritte} · ${formatiereTokens(bilanz.tokensGesamt, sprache)} tokens (${formatiereInOut(bilanz.tokensEin, bilanz.tokensAus, bilanz.cacheTreffer, sprache)})`,
+    );
   }
-  if (bilanz.kiSchritte === 0) return "KI: 0 · 0 Tokens";
+  if (bilanz.kiSchritte === 0) return uebersetze(sprache, "KI: 0 · 0 Tokens", "AI: 0 · 0 tokens");
   return laeuft
-    ? `KI: ${bilanz.kiSchritte} · läuft …`
-    : `KI: ${bilanz.kiSchritte} · keine Token-Angabe`;
+    ? uebersetze(sprache, `KI: ${bilanz.kiSchritte} · läuft …`, `AI: ${bilanz.kiSchritte} · running …`)
+    : uebersetze(sprache, `KI: ${bilanz.kiSchritte} · keine Token-Angabe`, `AI: ${bilanz.kiSchritte} · no token data`);
 }
 
 /** Summarizes local-code vs. AI steps and total token usage across the live activity log (#3103, FB3446). */
@@ -353,6 +439,7 @@ export function liveBilanz(
   aktionen: string[],
   verbrauch?: Record<number, LiveVerbrauch>,
   laeuft = false,
+  sprache: AppSprache = leseAppSprache(),
 ): LiveBilanz {
   let codeSchritte = 0;
   let kiSchritte = 0;
@@ -373,13 +460,21 @@ export function liveBilanz(
   const tokensGesamt = tokensEin + tokensAus;
   const gesamtText =
     tokensGesamt > 0
-      ? `Gesamt: ${formatiereTokens(tokensGesamt)} Tokens (${formatiereInOut(tokensEin, tokensAus, cacheTreffer)})`
+      ? uebersetze(
+          sprache,
+          `Gesamt: ${formatiereTokens(tokensGesamt, sprache)} Tokens (${formatiereInOut(tokensEin, tokensAus, cacheTreffer, sprache)})`,
+          `Total: ${formatiereTokens(tokensGesamt, sprache)} tokens (${formatiereInOut(tokensEin, tokensAus, cacheTreffer, sprache)})`,
+        )
       : kiSchritte === 0
-        ? "Gesamt: 0 Tokens"
+        ? uebersetze(sprache, "Gesamt: 0 Tokens", "Total: 0 tokens")
         : laeuft
-          ? "Gesamt: läuft …"
-          : "Gesamt: keine Token-Angabe";
-  const text = `Code: ${codeSchritte} (0 Tokens) · KI: ${kiSchritte} · ${gesamtText}`;
+          ? uebersetze(sprache, "Gesamt: läuft …", "Total: running …")
+          : uebersetze(sprache, "Gesamt: keine Token-Angabe", "Total: no token data");
+  const text = uebersetze(
+    sprache,
+    `Code: ${codeSchritte} (0 Tokens) · KI: ${kiSchritte} · ${gesamtText}`,
+    `Code: ${codeSchritte} (0 tokens) · AI: ${kiSchritte} · ${gesamtText}`,
+  );
   return { codeSchritte, kiSchritte, tokensEin, tokensAus, cacheTreffer, tokensGesamt, text };
 }
 
@@ -388,17 +483,22 @@ export function formatiereLiveProtokoll(
   aktionen: string[],
   laeuft: boolean,
   verbrauch?: Record<number, LiveVerbrauch>,
+  sprache: AppSprache = leseAppSprache(),
 ): string {
-  const bilanz = liveBilanz(aktionen, verbrauch, laeuft);
-  const schritte = aktionen.length === 1 ? "1 Schritt" : `${aktionen.length} Schritte`;
-  const kopf = `Live-Aktivität (${schritte} · ${bilanz.text})`;
+  const bilanz = liveBilanz(aktionen, verbrauch, laeuft, sprache);
+  const schritte = `${aktionen.length} ${pl(sprache, aktionen.length, "Schritt", "Schritte", "step", "steps")}`;
+  const kopf = uebersetze(
+    sprache,
+    `Live-Aktivität (${schritte} · ${bilanz.text})`,
+    `Live activity (${schritte} · ${bilanz.text})`,
+  );
   if (aktionen.length === 0) return kopf;
   const zeilen = aktionen.map((roh, i) => {
     const aktiv = laeuft && i === aktionen.length - 1;
     const quelle = schrittQuelle(roh);
     const zeichen = aktiv ? "…" : "✓";
-    const badge = schrittTokenText(quelle, verbrauch?.[i], aktiv);
-    const text = aktiv ? `${roh} …` : erledigt(roh);
+    const badge = schrittTokenText(quelle, verbrauch?.[i], aktiv, sprache);
+    const text = aktiv ? `${roh} …` : erledigt(roh, sprache);
     return `${i + 1}. [${zeichen}] [${badge}] ${text}`;
   });
   return [kopf, ...zeilen].join("\n");

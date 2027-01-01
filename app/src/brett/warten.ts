@@ -1,3 +1,5 @@
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
+
 /**
  * The status line of a running preparation (T6j): what it does now, how long the model has been
  * quiet, and from when that counts as stuck. Pure, so the thresholds are tested without a window.
@@ -20,45 +22,66 @@ export function haengtAb(laengstePauseMs: number): number {
   return Math.max(HAENGT_AB_S, Math.ceil((2 * laengstePauseMs) / 1000));
 }
 
-/** „Claude Opus 5.5 · Claude-Abo“ → „Claude Opus 5.5“; unknown: „das Modell“. */
-export function modellKurz(name: string | null | undefined): string {
-  return name?.split(" · ")[0].trim() || "das Modell";
+/** „Claude Opus 5.5 · Claude-Abo“ → „Claude Opus 5.5“; unknown: „das Modell“ / „the model“. */
+export function modellKurz(name: string | null | undefined, sprache: AppSprache = leseAppSprache()): string {
+  return name?.split(" · ")[0].trim() || uebersetze(sprache, "das Modell", "the model");
 }
 
 /** Always one line with the step and a time, never „Anbieter“. */
-export function machtGerade(o: {
-  was: string;
-  zeichen: number;
-  stilleS: number;
-  modell: string;
-  /** Optional 1-based step position and total for clearer waiting status (#2986). */
-  schrittNr?: number;
-  schritteGesamt?: number;
-  /** Optional silence limit in seconds: backend timeout or client warning threshold. */
-  timeoutS?: number;
-  fristArt?: "timeout" | "hinweis";
-  /** Optional overall backend limit in minutes (theory step, independent of token silence). */
-  gesamtMin?: number;
-  /** Optional next step shown after the active one. */
-  danach?: string;
-}): string {
+export function machtGerade(
+  o: {
+    was: string;
+    zeichen: number;
+    stilleS: number;
+    modell: string;
+    /** Optional 1-based step position and total for clearer waiting status (#2986). */
+    schrittNr?: number;
+    schritteGesamt?: number;
+    /** Optional silence limit in seconds: backend timeout or client warning threshold. */
+    timeoutS?: number;
+    fristArt?: "timeout" | "hinweis";
+    /** Optional overall backend limit in minutes (theory step, independent of token silence). */
+    gesamtMin?: number;
+    /** Optional next step shown after the active one. */
+    danach?: string;
+  },
+  sprache: AppSprache = leseAppSprache(),
+): string {
   const kopf =
     o.schrittNr !== undefined && o.schritteGesamt !== undefined
-      ? `Schritt ${o.schrittNr}/${o.schritteGesamt}: ${o.was}`
-      : `macht gerade: ${o.was}`;
+      ? uebersetze(sprache, `Schritt ${o.schrittNr}/${o.schritteGesamt}: ${o.was}`, `Step ${o.schrittNr}/${o.schritteGesamt}: ${o.was}`)
+      : uebersetze(sprache, `macht gerade: ${o.was}`, `working on: ${o.was}`);
   const istTheorieTimeout = o.timeoutS !== undefined && o.fristArt === "timeout";
   const theorieFrist = istTheorieTimeout
-    ? ` · Abbruch nach ${o.timeoutS} s ohne neue Kachel${o.gesamtMin !== undefined ? `, max. ${o.gesamtMin} min` : ""}`
+    ? uebersetze(
+        sprache,
+        ` · Abbruch nach ${o.timeoutS} s ohne neue Kachel${o.gesamtMin !== undefined ? `, max. ${o.gesamtMin} min` : ""}`,
+        ` · stops after ${o.timeoutS} s without a new tile${o.gesamtMin !== undefined ? `, max. ${o.gesamtMin} min` : ""}`,
+      )
     : "";
   const hinweisFrist =
-    o.timeoutS !== undefined && !istTheorieTimeout ? ` · Hinweis ab ${o.timeoutS} s` : "";
+    o.timeoutS !== undefined && !istTheorieTimeout
+      ? uebersetze(sprache, ` · Hinweis ab ${o.timeoutS} s`, ` · notice after ${o.timeoutS} s`)
+      : "";
   const status =
     o.zeichen > 0 && o.stilleS < 2
-      ? `${o.modell} schreibt (${o.zeichen} Zeichen)${theorieFrist}`
+      ? uebersetze(
+          sprache,
+          `${o.modell} schreibt (${o.zeichen} Zeichen)${theorieFrist}`,
+          `${o.modell} writing (${o.zeichen} chars)${theorieFrist}`,
+        )
       : o.timeoutS !== undefined
-        ? `${o.stilleS} s${hinweisFrist || theorieFrist} · wartet auf ${o.modell}`
-        : `wartet seit ${o.stilleS} s auf ${o.modell}`;
-  const weiter = o.danach ? ` · danach: ${o.danach}` : "";
+        ? uebersetze(
+            sprache,
+            `${o.stilleS} s${hinweisFrist || theorieFrist} · wartet auf ${o.modell}`,
+            `${o.stilleS} s${hinweisFrist || theorieFrist} · waiting for ${o.modell}`,
+          )
+        : uebersetze(
+            sprache,
+            `wartet seit ${o.stilleS} s auf ${o.modell}`,
+            `waiting ${o.stilleS} s for ${o.modell}`,
+          );
+  const weiter = o.danach ? uebersetze(sprache, ` · danach: ${o.danach}`, ` · next: ${o.danach}`) : "";
   return `${kopf} · ${status}${weiter}`;
 }
 

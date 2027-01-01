@@ -216,6 +216,14 @@ export const ZUSAMMENFASSUNG: Record<string, string> = {
   gedankenbild: "Gedankenbild, das geholfen hat",
 };
 
+export const ZUSAMMENFASSUNG_EN: Record<string, string> = {
+  weg: "Today's path",
+  formeln: "Key formulas",
+  erkenntnisse: "Key takeaways",
+  falsch: "What went wrong",
+  gedankenbild: "Mental picture that helped",
+};
+
 /** The way of a summary written `A → B → C` as its stations; one with ✗ in front is the dead end. `null`: fewer than two, no line. */
 export function wegStationen(text: string): { text: string; sackgasse: boolean }[] | null {
   const roh: string[] = [];

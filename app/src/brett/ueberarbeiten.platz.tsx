@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Ueberarbeitung } from "../../../typen/Ueberarbeitung";
 import { fuelle, type Plaetze } from "../design/steckplatz";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { useVerlauf } from "./api";
 import { planWeiter, usePlanStand } from "./lektion";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -11,6 +12,7 @@ import "./ueberarbeiten.css";
 // redrawn, a lesson can go on from there. What is in work the core reads from the log.
 
 export function Ueberarbeiten({ stand, kisten }: Plaetze["ebene"]) {
+  const [sprache] = useAppSprache();
   // The log changes with his wish and with the tutor's answer: read again each time.
   const verlauf = useVerlauf(stand.id);
   const [u, setU] = useState<Ueberarbeitung | null>(null);
@@ -87,14 +89,14 @@ export function Ueberarbeiten({ stand, kisten }: Plaetze["ebene"]) {
         const k = kisten.get(id);
         return k ? (
           <div key={id} className="ueberarbeiten-schleier" style={{ left: k.x, top: k.y, width: k.b, height: k.h }} aria-busy="true">
-            <span>Wird neu gezeichnet …</span>
+            <span>{uebersetze(sprache, "Wird neu gezeichnet …", "Redrawing …")}</span>
             {u.im_bau?.includes(id) && (
               <>
                 <button
                   type="button"
                   onClick={() => void invoke("bau_abbrechen", { brett: stand.id }).catch((e) => lebt.current && setFehler(String(e)))}
                 >
-                  Abbrechen
+                  {uebersetze(sprache, "Abbrechen", "Cancel")}
                 </button>
                 {fehler && (
                   <span className="gedaempft klein" role="status">
@@ -109,7 +111,7 @@ export function Ueberarbeiten({ stand, kisten }: Plaetze["ebene"]) {
       {fertig && lektion && u?.fertig && (
         <div className="ueberarbeiten-weiter" style={{ left: fertig.x, top: fertig.y + fertig.h + 8 }}>
           <button type="button" onClick={() => void weiter(u.fertig!)}>
-            Von hier weiter
+            {uebersetze(sprache, "Von hier weiter", "Continue from here")}
           </button>
           {fehler && <span className="gedaempft klein">{fehler}</span>}
         </div>

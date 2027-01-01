@@ -11,6 +11,7 @@ import {
 } from "react";
 import { freigebenCanvas } from "../../bild/speicher";
 import { SymbolBild } from "../../design/SymbolBild";
+import { pl, uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import {
   AUSWAHL_PADDING,
   auswahlBounds,
@@ -212,6 +213,7 @@ export function SchreibLeinwand({
   autosaveMs = AUTOSAVE_DEBOUNCE_MS,
   liveBlickPauseMs = LIVEBLICK_PAUSE_MS,
 }: SchreibLeinwandProps) {
+  const [sprache] = useAppSprache();
   const [daten, setDaten] = useState<SchreibblattDaten>(() => ladeSchreibblatt(blattId));
   const [tempRadiererAktiv, setTempRadiererAktiv] = useState(false);
   const [geradeModus, setGeradeModus] = useState(false);
@@ -1559,7 +1561,7 @@ export function SchreibLeinwand({
     try {
       pngUrl = erstelleLiveSnapshot(datenRef.current);
     } catch (err) {
-      setLiveHinweis(err instanceof Error ? err.message : "Live-Snapshot fehlgeschlagen.");
+      setLiveHinweis(err instanceof Error ? err.message : uebersetze(sprache, "Live-Snapshot fehlgeschlagen.", "Live snapshot failed."));
       return;
     }
     if (!pngUrl) return;
@@ -1583,7 +1585,7 @@ export function SchreibLeinwand({
         return;
       }
       if (!ok) {
-        setLiveHinweis("Live-Blick ist hier gerade nicht verfügbar.");
+        setLiveHinweis(uebersetze(sprache, "Live-Blick ist hier gerade nicht verfügbar.", "Live view is currently unavailable here."));
       }
     } finally {
       liveStartetRef.current = false;
@@ -1608,7 +1610,7 @@ export function SchreibLeinwand({
       if (onExportPng) onExportPng(dataUrl, seiteNr, dateiname);
       else ladeExportHerunter(dataUrl, dateiname);
     } catch (err) {
-      setExportFehler(err instanceof Error ? err.message : "PNG-Export fehlgeschlagen.");
+      setExportFehler(err instanceof Error ? err.message : uebersetze(sprache, "PNG-Export fehlgeschlagen.", "PNG export failed."));
     }
   };
 
@@ -1682,61 +1684,65 @@ export function SchreibLeinwand({
     <section
       ref={wurzelRef}
       className="sb-wurzel"
-      aria-label="Schreibblatt"
+      aria-label={uebersetze(sprache, "Schreibblatt", "Writing sheet")}
       tabIndex={0}
       onKeyDown={beimTaste}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <div className="sb-leiste" role="toolbar" aria-label="Schreibblatt-Werkzeuge">
-        <div className="auswahl sb-werkzeugwahl" role="group" aria-label="Zeichenwerkzeug">
+      <div className="sb-leiste" role="toolbar" aria-label={uebersetze(sprache, "Schreibblatt-Werkzeuge", "Writing sheet tools")}>
+        <div className="auswahl sb-werkzeugwahl" role="group" aria-label={uebersetze(sprache, "Zeichenwerkzeug", "Drawing tool")}>
           <button
             type="button"
             aria-pressed={effektivesWerkzeug === "stift"}
             aria-keyshortcuts="S"
-            title="Stift zum Schreiben (S)"
+            title={uebersetze(sprache, "Stift zum Schreiben (S)", "Pen for writing (S)")}
             onClick={() => {
               setzeTempRadierer(false);
               setzeStiftWerkzeug({ werkzeug: "stift" });
             }}
           >
-            Stift
+            {uebersetze(sprache, "Stift", "Pen")}
           </button>
           <button
             type="button"
             aria-pressed={effektivesWerkzeug === "marker"}
             aria-keyshortcuts="M"
-            title="Halbtransparenter Textmarker (M)"
+            title={uebersetze(sprache, "Halbtransparenter Textmarker (M)", "Semi-transparent highlighter (M)")}
             onClick={() => {
               setzeTempRadierer(false);
               setzeStiftWerkzeug({ werkzeug: "marker" });
             }}
           >
-            Marker
+            {uebersetze(sprache, "Marker", "Highlighter")}
           </button>
           <button
             type="button"
             aria-pressed={effektivesWerkzeug === "radierer"}
             aria-keyshortcuts="R"
-            title="Radierer (R, auch per Stift-Taste)"
+            title={uebersetze(sprache, "Radierer (R, auch per Stift-Taste)", "Eraser (R, or stylus button)")}
             onClick={() => {
               setzeTempRadierer(false);
               setzeStiftWerkzeug({ werkzeug: "radierer" });
             }}
           >
-            Radierer
+            {uebersetze(sprache, "Radierer", "Eraser")}
           </button>
           <button
             type="button"
             data-testid="sb-auswahl-toggle"
             aria-pressed={effektivesWerkzeug === "auswahl"}
             aria-keyshortcuts="V"
-            title="Striche per Rahmen auswählen, verschieben (auch mit Pfeiltasten, Umschalt = weiter), umfärben oder löschen (V)"
+            title={uebersetze(
+              sprache,
+              "Striche per Rahmen auswählen, verschieben (auch mit Pfeiltasten, Umschalt = weiter), umfärben oder löschen (V)",
+              "Select strokes by box, move (also with arrow keys, Shift = farther), recolor, or delete (V)",
+            )}
             onClick={() => {
               setzeTempRadierer(false);
               setzeStiftWerkzeug({ werkzeug: "auswahl" });
             }}
           >
-            Auswahl
+            {uebersetze(sprache, "Auswahl", "Select")}
           </button>
         </div>
         {auswahlIds.size > 0 && (
@@ -1744,12 +1750,12 @@ export function SchreibLeinwand({
             type="button"
             className="sb-knopf"
             data-testid="sb-auswahl-duplizieren"
-            aria-label={`Auswahl duplizieren (${auswahlIds.size})`}
+            aria-label={uebersetze(sprache, `Auswahl duplizieren (${auswahlIds.size})`, `Duplicate selection (${auswahlIds.size})`)}
             aria-keyshortcuts="Control+D"
-            title="Ausgewählte Striche duplizieren (Strg+D)"
+            title={uebersetze(sprache, "Ausgewählte Striche duplizieren (Strg+D)", "Duplicate selected strokes (Ctrl+D)")}
             onClick={dupliziereAuswahl}
           >
-            Duplizieren
+            {uebersetze(sprache, "Duplizieren", "Duplicate")}
           </button>
         )}
         {auswahlIds.size > 0 && (
@@ -1757,80 +1763,87 @@ export function SchreibLeinwand({
             type="button"
             className="sb-knopf sb-auswahl-loeschen"
             data-testid="sb-auswahl-loeschen"
-            aria-label={`Auswahl löschen (${auswahlIds.size})`}
-            title="Ausgewählte Striche löschen (Entf / Backspace)"
+            aria-label={uebersetze(sprache, `Auswahl löschen (${auswahlIds.size})`, `Delete selection (${auswahlIds.size})`)}
+            title={uebersetze(sprache, "Ausgewählte Striche löschen (Entf / Backspace)", "Delete selected strokes (Del / Backspace)")}
             onClick={loescheAuswahl}
           >
-            Löschen ({auswahlIds.size})
+            {uebersetze(sprache, `Löschen (${auswahlIds.size})`, `Delete (${auswahlIds.size})`)}
           </button>
         )}
-        <div className="auswahl sb-linienwahl" role="group" aria-label="Linienhilfe">
+        <div className="auswahl sb-linienwahl" role="group" aria-label={uebersetze(sprache, "Linienhilfe", "Line guide")}>
           <button
             type="button"
             data-testid="sb-gerade-toggle"
             aria-pressed={geradeModus}
             aria-keyshortcuts="L"
-            title="Gerade Linie ziehen (L oder Shift halten beim Ziehen)"
+            title={uebersetze(sprache, "Gerade Linie ziehen (L oder Shift halten beim Ziehen)", "Draw straight line (L or hold Shift while dragging)")}
             onClick={() => setGeradeModus((an) => !an)}
           >
-            Gerade <kbd>L</kbd>
+            {uebersetze(sprache, "Gerade", "Line")} <kbd>L</kbd>
           </button>
           <button
             type="button"
             data-testid="sb-snap-toggle"
             aria-pressed={winkelSnap}
-            title="Winkel in 15°-Schritten einrasten (für Achsen, Kräftepfeile, Strahlen)"
+            title={uebersetze(
+              sprache,
+              "Winkel in 15°-Schritten einrasten (für Achsen, Kräftepfeile, Strahlen)",
+              "Snap angles in 15° steps (for axes, force arrows, rays)",
+            )}
             onClick={() => setWinkelSnap((an) => !an)}
           >
             {WINKEL_SNAP_GRAD}°
           </button>
         </div>
-        <div className="auswahl" role="group" aria-label="Handballenschutz">
+        <div className="auswahl" role="group" aria-label={uebersetze(sprache, "Handballenschutz", "Palm rejection")}>
           <button
             type="button"
             data-testid="sb-nur-stift"
             aria-pressed={handballen.nurStift}
-            title={nurStiftTooltip(handballen)}
+            title={nurStiftTooltip(handballen, sprache)}
             onClick={() => setzeNurStift(!handballen.nurStift)}
           >
-            Nur Stift zeichnet
+            {uebersetze(sprache, "Nur Stift zeichnet", "Stylus only")}
           </button>
         </div>
-        <div className="auswahl sb-formenwahl" role="group" aria-label="Formen">
+        <div className="auswahl sb-formenwahl" role="group" aria-label={uebersetze(sprache, "Formen", "Shapes")}>
           {FORM_WERKZEUGE.map((opt) => (
             <button
               key={opt.id}
               type="button"
               data-testid={`sb-form-${opt.id}`}
               aria-pressed={effektivesWerkzeug === opt.id}
-              title={opt.titel}
+              title={uebersetze(sprache, opt.titel, opt.titelEn)}
               onClick={() => {
                 setzeTempRadierer(false);
                 setzeStiftWerkzeug({ werkzeug: opt.id });
               }}
             >
-              {opt.label}
+              {uebersetze(sprache, opt.label, opt.labelEn)}
             </button>
           ))}
         </div>
         <div
           className="sb-farbwahl"
           role="group"
-          aria-label="Stiftfarbe"
+          aria-label={uebersetze(sprache, "Stiftfarbe", "Pen color")}
           data-marker={werkzeugStand.werkzeug === "marker" ? "true" : undefined}
         >
           {STIFT_FARBEN.map((opt, i) => {
-            const farbeLabel = werkzeugStand.werkzeug === "marker" && opt.id === "ink" ? "Gelb" : opt.label;
+            const farbeLabel =
+              werkzeugStand.werkzeug === "marker" && opt.id === "ink"
+                ? uebersetze(sprache, "Gelb", "Yellow")
+                : uebersetze(sprache, opt.label, opt.labelEn);
             return (
               <button
                 key={opt.id}
                 type="button"
                 className="sb-farbe-knopf"
                 data-farbe={opt.id}
-                aria-label={`Stiftfarbe: ${farbeLabel}`}
+                aria-label={uebersetze(sprache, `Stiftfarbe: ${farbeLabel}`, `Pen color: ${farbeLabel}`)}
                 aria-pressed={werkzeugStand.farbe === opt.id}
                 aria-keyshortcuts={String(i + 1)}
-                title={`Farbe: ${farbeLabel} (${i + 1})`}
+                title={uebersetze(sprache, `Farbe: ${farbeLabel} (${i + 1})`, `Color: ${farbeLabel} (${i + 1})`)}
                 onClick={() => waehleStil({ farbe: opt.id })}
               >
                 <span className="sb-farbe-punkt" aria-hidden="true" />
@@ -1838,54 +1851,68 @@ export function SchreibLeinwand({
             );
           })}
         </div>
-        <div className="auswahl sb-staerkewahl" role="group" aria-label="Strichstärke">
-          {STIFT_STAERKEN.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              data-staerke={opt.id}
-              aria-pressed={werkzeugStand.staerke === opt.id}
-              title={`Strichstärke: ${opt.label}`}
-              onClick={() => waehleStil({ staerke: opt.id })}
-            >
-              {opt.label}
-            </button>
-          ))}
+        <div className="auswahl sb-staerkewahl" role="group" aria-label={uebersetze(sprache, "Strichstärke", "Stroke width")}>
+          {STIFT_STAERKEN.map((opt) => {
+            const label = uebersetze(sprache, opt.label, opt.labelEn);
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                data-staerke={opt.id}
+                aria-pressed={werkzeugStand.staerke === opt.id}
+                title={uebersetze(sprache, `Strichstärke: ${label}`, `Stroke width: ${label}`)}
+                onClick={() => waehleStil({ staerke: opt.id })}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
-        <div className="auswahl sb-radierwahl" role="group" aria-label="Radiermodus">
+        <div className="auswahl sb-radierwahl" role="group" aria-label={uebersetze(sprache, "Radiermodus", "Eraser mode")}>
           {RADIER_MODI.map((opt) => (
             <button
               key={opt.id}
               type="button"
               data-radier-modus={opt.id}
-              aria-label={opt.id === "strich" ? "Strich-Radierer" : "Bereichs-Radierer"}
+              aria-label={
+                opt.id === "strich"
+                  ? uebersetze(sprache, "Strich-Radierer", "Stroke eraser")
+                  : uebersetze(sprache, "Bereichs-Radierer", "Area eraser")
+              }
               aria-pressed={werkzeugStand.radierModus === opt.id}
-              title={opt.id === "strich" ? "Strich-Radierer: ganzen Strich entfernen" : "Bereichs-Radierer: nur berührte Stelle entfernen"}
+              title={
+                opt.id === "strich"
+                  ? uebersetze(sprache, "Strich-Radierer: ganzen Strich entfernen", "Stroke eraser: remove entire stroke")
+                  : uebersetze(sprache, "Bereichs-Radierer: nur berührte Stelle entfernen", "Area eraser: remove touched spot only")
+              }
               onClick={() => setzeStiftWerkzeug({ radierModus: opt.id })}
             >
-              {opt.label}
+              {uebersetze(sprache, opt.label, opt.labelEn)}
             </button>
           ))}
         </div>
-        <div className="auswahl sb-rasterwahl" role="group" aria-label="Seitenraster">
-          {SEITEN_RASTER.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              aria-pressed={daten.raster === opt.id}
-              title={`Raster: ${opt.label}`}
-              onClick={() => waehleRaster(opt.id)}
-            >
-              {opt.label}
-            </button>
-          ))}
+        <div className="auswahl sb-rasterwahl" role="group" aria-label={uebersetze(sprache, "Seitenraster", "Page grid")}>
+          {SEITEN_RASTER.map((opt) => {
+            const label = uebersetze(sprache, opt.label, opt.labelEn);
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={daten.raster === opt.id}
+                title={uebersetze(sprache, `Raster: ${label}`, `Grid: ${label}`)}
+                onClick={() => waehleRaster(opt.id)}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
         <div className="sb-aktionen">
           <button
             type="button"
             className="sb-knopf"
-            aria-label="Rückgängig"
-            title="Rückgängig (Strg+Z)"
+            aria-label={uebersetze(sprache, "Rückgängig", "Undo")}
+            title={uebersetze(sprache, "Rückgängig (Strg+Z)", "Undo (Ctrl+Z)")}
             disabled={verlaufStand.undo === 0}
             onClick={rueckgaengig}
           >
@@ -1894,8 +1921,8 @@ export function SchreibLeinwand({
           <button
             type="button"
             className="sb-knopf"
-            aria-label="Wiederherstellen"
-            title="Wiederherstellen (Strg+Y / Strg+Umschalt+Z)"
+            aria-label={uebersetze(sprache, "Wiederherstellen", "Redo")}
+            title={uebersetze(sprache, "Wiederherstellen (Strg+Y / Strg+Umschalt+Z)", "Redo (Ctrl+Y / Ctrl+Shift+Z)")}
             disabled={verlaufStand.redo === 0}
             onClick={wiederherstellen}
           >
@@ -1911,17 +1938,21 @@ export function SchreibLeinwand({
             disabled={liveStartet}
             title={
               liveBlattAktiv
-                ? "Live-Blick für dieses Schreibblatt beenden"
-                : "Tutor schaut auf diesem Schreibblatt live mit"
+                ? uebersetze(sprache, "Live-Blick für dieses Schreibblatt beenden", "Stop live view for this writing sheet")
+                : uebersetze(sprache, "Tutor schaut auf diesem Schreibblatt live mit", "Let tutor watch this writing sheet live")
             }
             onClick={() => void toggleLiveBlick()}
           >
-            Tutor schaut mit
+            {uebersetze(sprache, "Tutor schaut mit", "Tutor live view")}
           </button>
           <button
             type="button"
             className="sb-knopf sb-export-png"
-            title="Beschriebene Fläche dieser Seite inkl. Raster als HiDPI-PNG exportieren"
+            title={uebersetze(
+              sprache,
+              "Beschriebene Fläche dieser Seite inkl. Raster als HiDPI-PNG exportieren",
+              "Export written area of this page including grid as HiDPI PNG",
+            )}
             onClick={exportierePng}
           >
             ↓ PNG
@@ -1945,7 +1976,7 @@ export function SchreibLeinwand({
           ref={liveRef}
           className="sb-canvas sb-canvas-live"
           data-layer="live"
-          aria-label={`Schreibfläche Seite ${seiteNr} von ${seitenZahl}`}
+          aria-label={uebersetze(sprache, `Schreibfläche Seite ${seiteNr} von ${seitenZahl}`, `Writing canvas page ${seiteNr} of ${seitenZahl}`)}
           onPointerDown={beimRunter}
           onPointerMove={beimZiehen}
           onPointerUp={beimLos}
@@ -1972,25 +2003,25 @@ export function SchreibLeinwand({
         />
       </div>
 
-      <div className="sb-seitenleiste" role="navigation" aria-label="Seiten des Schreibblatts">
+      <div className="sb-seitenleiste" role="navigation" aria-label={uebersetze(sprache, "Seiten des Schreibblatts", "Writing sheet pages")}>
         <button
           type="button"
           className="sb-knopf"
-          aria-label="Vorherige Seite"
-          title="Vorherige Seite"
+          aria-label={uebersetze(sprache, "Vorherige Seite", "Previous page")}
+          title={uebersetze(sprache, "Vorherige Seite", "Previous page")}
           disabled={daten.aktiveSeite <= 0}
           onClick={() => wechsleAufSeite(daten.aktiveSeite - 1)}
         >
           ←
         </button>
         <span className="sb-seite-anzeige">
-          Seite {seiteNr} / {seitenZahl}
+          {uebersetze(sprache, `Seite ${seiteNr} / ${seitenZahl}`, `Page ${seiteNr} / ${seitenZahl}`)}
         </span>
         <button
           type="button"
           className="sb-knopf"
-          aria-label="Nächste Seite"
-          title="Nächste Seite"
+          aria-label={uebersetze(sprache, "Nächste Seite", "Next page")}
+          title={uebersetze(sprache, "Nächste Seite", "Next page")}
           disabled={daten.aktiveSeite >= seitenZahl - 1}
           onClick={() => wechsleAufSeite(daten.aktiveSeite + 1)}
         >
@@ -1999,40 +2030,44 @@ export function SchreibLeinwand({
         <button
           type="button"
           className="sb-knopf sb-neue-seite"
-          title="Neue Schreibseite anfügen"
+          title={uebersetze(sprache, "Neue Schreibseite anfügen", "Append a new writing page")}
           onClick={neueSeiteAnfuegen}
         >
-          + Neue Seite
+          {uebersetze(sprache, "+ Neue Seite", "+ New page")}
         </button>
         <button
           type="button"
           className="sb-knopf"
           data-testid="sb-seite-leeren"
-          title="Alle Striche dieser Seite entfernen (Strg+Z holt sie zurück)"
+          title={uebersetze(
+            sprache,
+            "Alle Striche dieser Seite entfernen (Strg+Z holt sie zurück)",
+            "Remove all strokes on this page (Ctrl+Z restores them)",
+          )}
           disabled={aktiveSeiteObj.striche.length === 0}
           onClick={leereSeite}
         >
-          Seite leeren
+          {uebersetze(sprache, "Seite leeren", "Clear page")}
         </button>
         <span className="sb-seite-anzeige sb-strich-info" data-testid="sb-strich-info">
           {auswahlIds.size > 0
-            ? `${auswahlIds.size} von ${strichZahl} ausgewählt`
-            : `${strichZahl} ${strichZahl === 1 ? "Strich" : "Striche"}`}
+            ? uebersetze(sprache, `${auswahlIds.size} von ${strichZahl} ausgewählt`, `${auswahlIds.size} of ${strichZahl} selected`)
+            : `${strichZahl} ${pl(sprache, strichZahl, "Strich", "Striche", "stroke", "strokes")}`}
         </span>
         {liveBlattAktiv && (
           <span className="sb-live-gruppe">
             <span className="sb-live-status" role="status" data-testid="sb-liveblick-status">
-              Tutor sieht Seite {seiteNr} mit
+              {uebersetze(sprache, `Tutor sieht Seite ${seiteNr} mit`, `Tutor sees page ${seiteNr}`)}
             </span>
             <button
               type="button"
               className="sb-knopf sb-live-aktualisieren"
               data-testid="sb-liveblick-aktualisieren"
-              aria-label="Aktuelle Seite jetzt an Tutor senden"
-              title="Aktuelle Seite sofort an den Tutor senden"
+              aria-label={uebersetze(sprache, "Aktuelle Seite jetzt an Tutor senden", "Send current page to tutor now")}
+              title={uebersetze(sprache, "Aktuelle Seite sofort an den Tutor senden", "Send current page to tutor immediately")}
               onClick={() => sendeLiveSnapshotJetzt()}
             >
-              Aktualisieren
+              {uebersetze(sprache, "Aktualisieren", "Refresh")}
             </button>
           </span>
         )}
@@ -2044,12 +2079,12 @@ export function SchreibLeinwand({
             role={speicherStand === "fehler" ? "alert" : "status"}
           >
             {speicherStand === "offen"
-              ? "Speichert …"
+              ? uebersetze(sprache, "Speichert …", "Saving …")
               : speicherStand === "fehler"
                 ? hatTauriSchreibblatt()
-                  ? "Speichern im Vault fehlgeschlagen"
-                  : "Speichern fehlgeschlagen (Speicher voll)"
-                : "Gespeichert"}
+                  ? uebersetze(sprache, "Speichern im Vault fehlgeschlagen", "Saving to vault failed")
+                  : uebersetze(sprache, "Speichern fehlgeschlagen (Speicher voll)", "Saving failed (storage full)")
+                : uebersetze(sprache, "Gespeichert", "Saved")}
           </span>
         )}
       </div>

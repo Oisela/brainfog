@@ -1,29 +1,30 @@
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
+import { leseAppSprache, uebersetze, type AppSprache } from "../../einstellungen/appSprache";
 import { EINHEIT, type Kiste } from "../geometrie";
 
 /** Non-content board elements (frames, groups, arrows, strokes) stay visible in cover mode. */
 const STRUKTUR_ARTEN = new Set<string>(["kasten", "gruppe", "pfeil", "strich"]);
 
-const BEZEICHNUNGEN: Record<string, string> = {
-  text: "Text",
-  formel: "Formel",
-  zeile: "Rechenzeile",
-  rechnung: "Rechnung",
-  graph: "Graph",
-  tabelle: "Tabelle",
-  dreid: "3D-Modell",
-  bild: "Bild",
-  ausschnitt: "Ausschnitt",
-  frage: "Frage",
-  notiz: "Notiz",
-  pdf: "PDF",
-  web: "Webseite",
-  tafel: "Tafel",
-  applet: "Applet",
-  lektion: "Lektion",
-  brett: "Whiteboard",
-  loesungsblatt: "Lösungsblatt",
-  pfad: "Skizze",
+const BEZEICHNUNGEN: Record<string, readonly [string, string]> = {
+  text: ["Text", "Text"],
+  formel: ["Formel", "Formula"],
+  zeile: ["Rechenzeile", "Calculation line"],
+  rechnung: ["Rechnung", "Calculation"],
+  graph: ["Graph", "Graph"],
+  tabelle: ["Tabelle", "Table"],
+  dreid: ["3D-Modell", "3D model"],
+  bild: ["Bild", "Image"],
+  ausschnitt: ["Ausschnitt", "Excerpt"],
+  frage: ["Frage", "Question"],
+  notiz: ["Notiz", "Note"],
+  pdf: ["PDF", "PDF"],
+  web: ["Webseite", "Web page"],
+  tafel: ["Tafel", "Board"],
+  applet: ["Applet", "Applet"],
+  lektion: ["Lektion", "Lesson"],
+  brett: ["Whiteboard", "Whiteboard"],
+  loesungsblatt: ["Lösungsblatt", "Solution sheet"],
+  pfad: ["Skizze", "Sketch"],
 };
 
 /** Whether a board element is a content tile that cover mode hides (excludes headings and frames). */
@@ -38,9 +39,10 @@ export function abdeckbareElemente(elemente: readonly BrettLiegend[]): BrettLieg
   return elemente.filter(istAbdeckbar);
 }
 
-/** Short German label for a tile art, used in tooltips and accessible cover names. */
-export function kachelBezeichnung(el: BrettLiegend): string {
-  return BEZEICHNUNGEN[el.art] ?? "Kachel";
+/** Short localized label for a tile art, used in tooltips and accessible cover names. */
+export function kachelBezeichnung(el: BrettLiegend, sprache: AppSprache = leseAppSprache()): string {
+  const eintrag = BEZEICHNUNGEN[el.art];
+  return eintrag ? uebersetze(sprache, eintrag[0], eintrag[1]) : uebersetze(sprache, "Kachel", "Tile");
 }
 
 /** Counts revealed tiles among currently coverable elements. */

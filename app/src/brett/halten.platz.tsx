@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { fuelle, type Plaetze } from "../design/steckplatz";
 import { Haken } from "../design/Tinte";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { useVerlauf } from "./api";
 import { offeneFrage } from "./block";
 import { chat } from "./chat";
@@ -58,6 +59,7 @@ const dauer = (ms: number) => {
  * can leave, and once ready it holds „Start“: only then does the tutor explain. An error shows with „Nochmal“.
  */
 export function HaltenRahmen({ stand, kisten }: Plaetze["ebene"]) {
+  const [sprache] = useAppSprache();
   const h = useSyncExternalStore(halten.abonniere, halten.zustand);
   // Read only: `Weg` on the same layer keeps the dots fresh.
   const plan = useSyncExternalStore(plaene.abonniere, () => plaene.stand(stand.id));
@@ -93,14 +95,23 @@ export function HaltenRahmen({ stand, kisten }: Plaetze["ebene"]) {
       {h.art === "laeuft" && (
         <>
           <span className="dreht" aria-hidden="true" />
-          <strong role="status">Der Tutor bereitet das vor ({dauer(Date.now() - h.seit)})</strong>
-          <span>Du kannst weggehen, ich sage Bescheid.</span>
+          <strong role="status">
+            {uebersetze(
+              sprache,
+              `Der Tutor bereitet das vor (${dauer(Date.now() - h.seit)})`,
+              `Tutor is preparing this (${dauer(Date.now() - h.seit)})`,
+            )}
+          </strong>
+          <span>{uebersetze(sprache, "Du kannst weggehen, ich sage Bescheid.", "You can step away — I'll let you know.")}</span>
         </>
       )}
       {h.art === "fertig" && (
         <>
           <strong role="status">
-            <Haken /> {naechste ? `Nächste Kachel: ${naechste}` : "Nächste Kachel"}
+            <Haken />{" "}
+            {naechste
+              ? uebersetze(sprache, `Nächste Kachel: ${naechste}`, `Next tile: ${naechste}`)
+              : uebersetze(sprache, "Nächste Kachel", "Next tile")}
           </strong>
           <button type="button" className="primaer" onClick={() => halten.start()}>
             Start
@@ -109,14 +120,14 @@ export function HaltenRahmen({ stand, kisten }: Plaetze["ebene"]) {
       )}
       {h.art === "fehler" && (
         <>
-          <strong role="status">Die Vorbereitung ist abgebrochen.</strong>
+          <strong role="status">{uebersetze(sprache, "Die Vorbereitung ist abgebrochen.", "Preparation stopped.")}</strong>
           <span>{h.fehler}</span>
           <button
             type="button"
             // A plan asks its dot again by itself (`planWeiter` remembers the failed round).
             onClick={() => halten.nochmal(planDran(h.brett) ? () => void planWeiter(h.brett).catch(() => {}) : undefined)}
           >
-            Nochmal
+            {uebersetze(sprache, "Nochmal", "Try again")}
           </button>
         </>
       )}

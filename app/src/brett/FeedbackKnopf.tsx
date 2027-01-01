@@ -1,6 +1,7 @@
 import { SymbolBild } from "../design/SymbolBild";
 import { useState } from "react";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { sendeAnTutor } from "../tutor/anfrage";
 import { feedbackKnopf, ueberarbeite } from "./api";
 import "./feedback-knopf.css";
@@ -10,14 +11,14 @@ import "./feedback-knopf.css";
 // keeps the rule for the kind of the block (not after „gut“ without a sentence); the big feedback button stays for everything else.
 
 type Betrifft = "darstellung" | "erklaerung";
-const WAHL: [Betrifft, string][] = [
-  ["darstellung", "Darstellung"],
-  ["erklaerung", "Erklärung"],
+const WAHL: [Betrifft, string, string][] = [
+  ["darstellung", "Darstellung", "Presentation"],
+  ["erklaerung", "Erklärung", "Explanation"],
 ];
 
-const URTEIL: [boolean, string][] = [
-  [true, "gut"],
-  [false, "nicht gut"],
+const URTEIL: [boolean, string, string][] = [
+  [true, "gut", "good"],
+  [false, "nicht gut", "not good"],
 ];
 
 /** Arts drawn without a frame: there the button sits outside at the top right, not on the content. A sketch (`pfad`) has its frame. */
@@ -29,13 +30,21 @@ export const frei = (el: BrettLiegend, gerahmt: ReadonlyMap<string, string>) => 
 export const GESAMMELT = "Danke, im Verlauf gesammelt.";
 
 /** Where the rule now holds, in words. */
-export const gemerktBei = (art?: string) => (art ? `Gemerkt für Blöcke der Art „${art.replace(/_/g, " ")}“.` : "Gemerkt für alle Blöcke.");
+export const gemerktBei = (art?: string, sprache: AppSprache = leseAppSprache()) =>
+  art
+    ? uebersetze(
+        sprache,
+        `Gemerkt für Blöcke der Art „${art.replace(/_/g, " ")}“.`,
+        `Saved for blocks of type “${art.replace(/_/g, " ")}”.`,
+      )
+    : uebersetze(sprache, "Gemerkt für alle Blöcke.", "Saved for all blocks.");
 
 /**
  * `brett` is read when the button opens: in the tutor window the board on screen changes. Without
  * one there is nothing to log at, so the panel points to the big button.
  */
 export function FeedbackKnopf({ brett, kachel, aussen = false }: { brett: () => string | null; kachel: string | null; aussen?: boolean }) {
+  const [sprache] = useAppSprache();
   const [offen, setOffen] = useState<{ brett: string | null } | null>(null);
   const [gut, setGut] = useState<boolean | null>(null);
   const [betrifft, setBetrifft] = useState<Betrifft | null>(null);
@@ -44,7 +53,9 @@ export function FeedbackKnopf({ brett, kachel, aussen = false }: { brett: () => 
   const [text, setText] = useState("");
   const [meldung, setMeldung] = useState<string | null>(null);
   const [schickt, setSchickt] = useState(false);
-  const wofuer = kachel ? "zu dieser Kachel" : "zu dem, was der Tutor sagt";
+  const wofuer = kachel
+    ? uebersetze(sprache, "zu dieser Kachel", "on this tile")
+    : uebersetze(sprache, "zu dem, was der Tutor sagt", "on what the tutor says");
 
   const zu = () => {
     setOffen(null);
@@ -58,7 +69,7 @@ export function FeedbackKnopf({ brett, kachel, aussen = false }: { brett: () => 
     // Sent like a question in Hans' bar; without an open bar he hears nothing, so say so.
     const ok = sendeAnTutor({ aktion: "weiter", text: `Zeichne die Kachel ${kachel} bitte gleich neu, nach der neuen Regel: ${neu}` });
     setNeu(null);
-    if (!ok) setMeldung("Der Tutor ist gerade nicht offen.");
+    if (!ok) setMeldung(uebersetze(sprache, "Der Tutor ist gerade nicht offen.", "The tutor is not open right now."));
     // KU1: the tile blurs while he redraws it.
     else if (offen?.brett && kachel) void ueberarbeite(offen.brett, kachel);
   };
@@ -70,7 +81,7 @@ export function FeedbackKnopf({ brett, kachel, aussen = false }: { brett: () => 
       setText("");
       setGut(null);
       setBetrifft(null);
-      setMeldung(r ? gemerktBei(r.erklaerart) : GESAMMELT);
+      setMeldung(r ? gemerktBei(r.erklaerart, sprache) : uebersetze(sprache, GESAMMELT, "Thanks, saved in history."));
       setNeu(r && kachel && !gut ? r.regel : null);
     } catch (f) {
       setMeldung(String(f));
@@ -111,22 +122,22 @@ export function FeedbackKnopf({ brett, kachel, aussen = false }: { brett: () => 
               }}
             >
               <div className="feedback-wahl">
-                {URTEIL.map(([k, wort]) => (
-                  <button key={wort} type="button" aria-pressed={gut === k} onClick={() => setGut(k)}>
-                    {wort}
+                {URTEIL.map(([k, wortDe, wortEn]) => (
+                  <button key={wortDe} type="button" aria-pressed={gut === k} onClick={() => setGut(k)}>
+                    {uebersetze(sprache, wortDe, wortEn)}
                   </button>
                 ))}
               </div>
               <div className="feedback-wahl">
-                {WAHL.map(([k, wort]) => (
+                {WAHL.map(([k, wortDe, wortEn]) => (
                   <button key={k} type="button" aria-pressed={betrifft === k} onClick={() => setBetrifft(k)}>
-                    {wort}
+                    {uebersetze(sprache, wortDe, wortEn)}
                   </button>
                 ))}
               </div>
               <input
-                aria-label="Was genau?"
-                placeholder="Was genau? (ein Satz, wenn du willst)"
+                aria-label={uebersetze(sprache, "Was genau?", "What specifically?")}
+                placeholder={uebersetze(sprache, "Was genau? (ein Satz, wenn du willst)", "What specifically? (one sentence, optional)")}
                 value={text}
                 maxLength={280}
                 autoFocus
@@ -134,12 +145,18 @@ export function FeedbackKnopf({ brett, kachel, aussen = false }: { brett: () => 
               />
               <div className="feedback-senden">
                 <button type="submit" className="primaer" disabled={gut === null || !betrifft || schickt}>
-                  Senden
+                  {uebersetze(sprache, "Senden", "Send")}
                 </button>
               </div>
             </form>
           ) : (
-            <p className="gedaempft">Kein Whiteboard offen. Für alles andere gibt es den großen Feedback-Knopf.</p>
+            <p className="gedaempft">
+              {uebersetze(
+                sprache,
+                "Kein Whiteboard offen. Für alles andere gibt es den großen Feedback-Knopf.",
+                "No whiteboard open. Use the main Feedback button for everything else.",
+              )}
+            </p>
           )}
           {meldung && (
             <p className="feedback-meldung" role="status">
@@ -148,13 +165,13 @@ export function FeedbackKnopf({ brett, kachel, aussen = false }: { brett: () => 
           )}
           {neu && (
             <div className="feedback-neu">
-              <p>Soll ich die Kachel gleich neu zeichnen?</p>
+              <p>{uebersetze(sprache, "Soll ich die Kachel gleich neu zeichnen?", "Should I redraw this tile right away?")}</p>
               <div className="feedback-wahl">
                 <button type="button" className="primaer" onClick={neuZeichnen}>
-                  Ja
+                  {uebersetze(sprache, "Ja", "Yes")}
                 </button>
                 <button type="button" onClick={() => setNeu(null)}>
-                  Später
+                  {uebersetze(sprache, "Später", "Later")}
                 </button>
               </div>
             </div>

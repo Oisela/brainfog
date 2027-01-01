@@ -44,6 +44,7 @@ import { tutorBrett } from "./seite";
 import { Dialog } from "../design/Dialog";
 import { SymbolBild } from "../design/SymbolBild";
 import { Haken } from "../design/Tinte";
+import { leseAppSprache, pl, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { hashFuer } from "../einstellungen/seiten";
 import { useNavigation } from "../layout/navigation";
 import { enthaelt, normalisiere } from "../lernen/liste";
@@ -67,22 +68,37 @@ import { LektionModellwahl, modellwahlApi, type LektionModell } from "../tutor/f
 import { haengtAb, machtGerade, modellKurz, pauseNach } from "./warten";
 import "./lektion.css";
 
-const SPRACHE: [LektionSprache, string][] = [
+const SPRACHE_DE: [LektionSprache, string][] = [
   ["einfach", "Einfach"],
   ["normal", "Normal"],
   ["fachlich", "Fachlich"],
 ];
-const NAEHE: [LektionNaehe, string][] = [
+const SPRACHE_EN: [LektionSprache, string][] = [
+  ["einfach", "Simple"],
+  ["normal", "Standard"],
+  ["fachlich", "Technical"],
+];
+const NAEHE_DE: [LektionNaehe, string][] = [
   ["genau", "Genau wie dort"],
   ["darueber", "Darüber hinaus"],
   ["uebersicht", "Übersicht"],
 ];
+const NAEHE_EN: [LektionNaehe, string][] = [
+  ["genau", "Close to script"],
+  ["darueber", "Beyond the script"],
+  ["uebersicht", "Overview"],
+];
 /** Template (8. 12.): each choice with a sign in front, as in the window of the exercise. */
 const mitZeichen = <T,>(werte: [T, string][], zeichen: string[]): [T, string][] => werte.map(([w, text], i) => [w, `${zeichen[i]} ${text}`]);
-const GENAU: [Genauigkeit, string][] = [
+const GENAU_DE: [Genauigkeit, string][] = [
   ["kurz", "Kurz"],
   ["normal", "Normal"],
   ["streng", "Streng"],
+];
+const GENAU_EN: [Genauigkeit, string][] = [
+  ["kurz", "Brief"],
+  ["normal", "Normal"],
+  ["streng", "Rigorous"],
 ];
 
 /** One line of what he does while preparing: it runs, then it has its tick and stays (4. 12.). */
@@ -97,7 +113,8 @@ export function Schritt({ fertig = false, laeuft = !fertig, children }: { fertig
   );
 }
 
-const schritteText = (n: number) => (n === 1 ? "1 Schritt" : `${n} Schritte`);
+const schritteText = (n: number, sprache: AppSprache = leseAppSprache()) =>
+  pl(sprache, n, "1 Schritt", `${n} Schritte`, "1 step", `${n} steps`);
 
 /** Shared scrollable live activity list for lesson and exercise preparation (#3087, #3103). */
 export function LiveAktionsListe({
@@ -109,6 +126,7 @@ export function LiveAktionsListe({
   laeuft: boolean;
   verbrauch?: Record<number, LiveVerbrauch>;
 }) {
+  const [sprache] = useAppSprache();
   const listeRef = useRef<HTMLOListElement | null>(null);
   const timerRef = useRef<number | undefined>(undefined);
   const [kopierStand, setKopierStand] = useState<"bereit" | "ok" | "fehler">("bereit");
@@ -122,7 +140,7 @@ export function LiveAktionsListe({
   const kopiere = async () => {
     window.clearTimeout(timerRef.current);
     try {
-      await kopiereInZwischenablage(formatiereLiveProtokoll(aktionen, laeuft, verbrauch));
+      await kopiereInZwischenablage(formatiereLiveProtokoll(aktionen, laeuft, verbrauch, sprache));
       setKopierStand("ok");
     } catch {
       setKopierStand("fehler");
@@ -130,33 +148,35 @@ export function LiveAktionsListe({
     timerRef.current = window.setTimeout(() => setKopierStand("bereit"), 2000);
   };
   return (
-    <section className="lektion-live-protokoll" aria-label="Live-Aktivität">
+    <section className="lektion-live-protokoll" aria-label={uebersetze(sprache, "Live-Aktivität", "Live activity")}>
       <div className="lektion-live-kopf">
-        <span className="lektion-live-titel">Live-Aktivität</span>
+        <span className="lektion-live-titel">{uebersetze(sprache, "Live-Aktivität", "Live activity")}</span>
         <span className="lektion-live-kopf-rechts">
-          <span>{schritteText(aktionen.length)}</span>
+          <span>{schritteText(aktionen.length, sprache)}</span>
           <button
             type="button"
             className="lektion-live-kopieren"
-            aria-label="Live-Aktivität kopieren"
+            aria-label={uebersetze(sprache, "Live-Aktivität kopieren", "Copy live activity")}
             onClick={() => void kopiere()}
           >
             {kopierStand === "ok"
-              ? "Kopiert"
+              ? uebersetze(sprache, "Kopiert", "Copied")
               : kopierStand === "fehler"
-                ? "Kopieren fehlgeschlagen"
-                : "Kopieren"}
+                ? uebersetze(sprache, "Kopieren fehlgeschlagen", "Copy failed")
+                : uebersetze(sprache, "Kopieren", "Copy")}
           </button>
         </span>
       </div>
-      <div className="lektion-live-bilanz" aria-label="Token-Übersicht">
-        <span className="lektion-live-quelle code">Code: {bilanz.codeSchritte} (0 Tokens)</span>
-        <span className="lektion-live-quelle ki">{kiBilanzText(bilanz, laeuft)}</span>
+      <div className="lektion-live-bilanz" aria-label={uebersetze(sprache, "Token-Übersicht", "Token summary")}>
+        <span className="lektion-live-quelle code">
+          {uebersetze(sprache, `Code: ${bilanz.codeSchritte} (0 Tokens)`, `Code: ${bilanz.codeSchritte} (0 tokens)`)}
+        </span>
+        <span className="lektion-live-quelle ki">{kiBilanzText(bilanz, laeuft, sprache)}</span>
       </div>
       <ol ref={listeRef} className="lektion-live-liste">
         {aktionen.map((roh, i) => {
           const aktiv = laeuft && i === aktionen.length - 1;
-          const anzeige = zerlegeAktion(aktiv ? roh : erledigt(roh));
+          const anzeige = zerlegeAktion(aktiv ? roh : erledigt(roh, sprache));
           const quelle = schrittQuelle(roh);
           return (
             <li
@@ -177,7 +197,7 @@ export function LiveAktionsListe({
                 {aktiv ? `${anzeige.text} …` : anzeige.text}
               </span>
               <span className={`lektion-live-quelle ${quelle}`}>
-                {schrittTokenText(quelle, verbrauch?.[i], aktiv)}
+                {schrittTokenText(quelle, verbrauch?.[i], aktiv, sprache)}
               </span>
             </li>
           );
@@ -190,7 +210,8 @@ export function LiveAktionsListe({
 const dateiname = (pfad: string) => pfad.split("/").pop()!;
 export const name = (pfad: string) =>
   dateiname(pfad).replace(/\.(pdf|md)$/i, "");
-export const art = (pfad: string) => (/\.pdf$/i.test(pfad) ? "PDF" : "Notiz");
+export const art = (pfad: string, sprache: AppSprache = leseAppSprache()) =>
+  /\.pdf$/i.test(pfad) ? "PDF" : uebersetze(sprache, "Notiz", "Note");
 
 /** Without a Cortex the window offers nothing: then the search goes through all his readable files. */
 export async function alleDateien(): Promise<LektionQuelle[]> {
@@ -209,8 +230,10 @@ export const geplant = (text: string) =>
 /** Seconds without incoming output/activity before showing the hang warning (LZ1). */
 
 /** The running line before the core names an action and before the plan has a step (LZ1). */
-function fortschrittText(gelesenAnzahl: number): string {
-  return gelesenAnzahl === 0 ? "Die Quellen werden gelesen …" : "Die Lektion wird geplant …";
+function fortschrittText(gelesenAnzahl: number, sprache: AppSprache = leseAppSprache()): string {
+  return gelesenAnzahl === 0
+    ? uebersetze(sprache, "Die Quellen werden gelesen …", "Reading sources…")
+    : uebersetze(sprache, "Die Lektion wird geplant …", "Planning lesson…");
 }
 
 const gelesenZahl = (lauf: Lauf | null) =>
@@ -285,19 +308,33 @@ export function Wahl<T extends string>({
   );
 }
 
-function vorbereitungFehler(text: string, was: "Lektion" | "Übung") {
+function vorbereitungFehler(text: string, was: "Lektion" | "Übung", sprache: AppSprache = leseAppSprache()) {
   if (/context_length_exceeded|prompt is too long/i.test(text)) {
     return was === "Übung"
-      ? "Das gewählte Blatt ist für das Modell zu lang. Wähle weniger Aufgaben oder ein anderes Modell."
-      : "Der gewählte Text ist für das Modell zu lang. Wähle weniger Seiten oder ein anderes Modell.";
+      ? uebersetze(
+          sprache,
+          "Das gewählte Blatt ist für das Modell zu lang. Wähle weniger Aufgaben oder ein anderes Modell.",
+          "The selected sheet is too long for this model. Choose fewer tasks or another model.",
+        )
+      : uebersetze(
+          sprache,
+          "Der gewählte Text ist für das Modell zu lang. Wähle weniger Seiten oder ein anderes Modell.",
+          "The selected text is too long for this model. Choose fewer pages or another model.",
+        );
   }
   const fehler = was === "Lektion" && text.startsWith("Rückfrage des Tutors: ")
-    ? "Der Tutor konnte keinen Lernweg vorbereiten."
+    ? uebersetze(sprache, "Der Tutor konnte keinen Lernweg vorbereiten.", "The tutor could not prepare a learning path.")
     : text;
   if (was === "Übung" && /Theorie-Kacheln/i.test(fehler)) {
-    return /Theorie erneut bauen/.test(fehler) ? fehler : `${fehler} Klicke auf „Theorie erneut bauen“.`;
+    return /Theorie erneut bauen|Rebuild theory/.test(fehler)
+      ? fehler
+      : uebersetze(
+          sprache,
+          `${fehler} Klicke auf „Theorie erneut bauen“.`,
+          `${fehler} Click "Rebuild theory".`,
+        );
   }
-  return `${fehler} Klicke auf „Neu versuchen“.`;
+  return uebersetze(sprache, `${fehler} Klicke auf „Neu versuchen“.`, `${fehler} Click "Try again".`);
 }
 
 /** What Los and Go call: the lesson's commands or the exercise's (0.7, K4, K6). */
@@ -421,7 +458,13 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
         if (st.art === "bereit" && istLektionVorbereitet(st.ergebnis)) setLauf({ art: "bereit", v: st.ergebnis });
         else {
           setLauf(null);
-          setFehler(vorbereitungFehler(st.fehler ?? "Die Vorbereitung ist abgebrochen.", was));
+          setFehler(
+            vorbereitungFehler(
+              st.fehler ??
+                uebersetze(leseAppSprache(), "Die Vorbereitung ist abgebrochen.", "Preparation was aborted."),
+              was,
+            ),
+          );
         }
       }, () => {});
     }, ZEILEN_MS);
@@ -448,7 +491,11 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
           zeilen: zeilenRef.current,
           wunsch: gemerktRef.current ?? null,
           ergebnis: null,
-          fehler: "Die Vorbereitung wurde unterbrochen.",
+          fehler: uebersetze(
+            leseAppSprache(),
+            "Die Vorbereitung wurde unterbrochen.",
+            "Preparation was interrupted.",
+          ),
         });
       }
     };
@@ -718,6 +765,10 @@ const POST_PROBE_FRIST_MS = 15_000;
  * then Go). Errors and timeouts blink in the header mark instead of popping the window open.
  */
 export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?: string }) {
+  const [sprache] = useAppSprache();
+  const spracheOptionen = sprache === "en" ? SPRACHE_EN : SPRACHE_DE;
+  const naeheOptionen = sprache === "en" ? NAEHE_EN : NAEHE_DE;
+  const genauOptionen = sprache === "en" ? GENAU_EN : GENAU_DE;
   const [cortex, setCortex] = useState<string | null>(wo.cortex ?? null);
   const [liste, setListe] = useState<LektionQuelle[] | null>(null);
   const [gewaehlt, setGewaehlt] = useState<Set<string>>(new Set());
@@ -894,29 +945,35 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   // Each source's line shows as soon as the core has read it (K4b), the answer has them all again.
   const gelesen = v ? v.gelesen : lauf?.art === "liest" ? lauf.gelesen : [];
   // LP1: the honest bars, from the events the run already sent; the counting is in fortschritt.ts.
-  const f = fortschritt({
-    quellen: gewaehlt.size,
-    gelesen: gelesenZahl(lauf),
-    geplant: zahlGeplant,
-    schreibt: lauf?.art === "liest" ? lauf.schreibt : 0,
-    planFertig: !!v,
-    abschnitte: abschnitte ? { bereit: fertigeAbschnitte, geplant: abschnitte.geplant } : null,
-    seitMs: lauf?.art === "liest" ? jetzt - lauf.seit : 0,
-  });
+  const f = fortschritt(
+    {
+      quellen: gewaehlt.size,
+      gelesen: gelesenZahl(lauf),
+      geplant: zahlGeplant,
+      schreibt: lauf?.art === "liest" ? lauf.schreibt : 0,
+      planFertig: !!v,
+      abschnitte: abschnitte ? { bereit: fertigeAbschnitte, geplant: abschnitte.geplant } : null,
+      seitMs: lauf?.art === "liest" ? jetzt - lauf.seit : 0,
+    },
+    sprache,
+  );
   // A step's script can grow the plan and so lower a share: the bar never goes back within a run.
   const hoechst = useRef(0);
   if (!lauf) hoechst.current = 0;
   else hoechst.current = f.fertig ? 1 : Math.max(hoechst.current, f.gesamt);
   const prozent = Math.floor(100 * hoechst.current);
   // VH1: the core's fixed steps; the guessed lines only where the core has none (no vault log).
-  const geraten = verlaufZeilen({
-    gelesen,
-    aktionen,
-    geplant: zahlGeplant,
-    planFertig: !!v,
-    // The sections have their own line with its bar below (UI 4. 12.).
-    abschnitte: null,
-  });
+  const geraten = verlaufZeilen(
+    {
+      gelesen,
+      aktionen,
+      geplant: zahlGeplant,
+      planFertig: !!v,
+      // The sections have their own line with its bar below (UI 4. 12.).
+      abschnitte: null,
+    },
+    sprache,
+  );
   const zeilen = kernZeilen.length
     ? kernZeilen.filter((z) => z.stand !== "offen").map((z) => ({ text: z.stand === "laeuft" ? `${z.text} …` : z.text, fertig: z.stand === "fertig" }))
     : geraten;
@@ -924,11 +981,20 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
     aktionen,
     kernZeilen,
     abschnitte ? { bereit: fertigeAbschnitte, geplant: abschnitte.geplant } : null,
+    sprache,
   );
   // NO2b: a stalled preparation shows on the header's error mark instead of popping the window open.
   useEffect(() => {
-    setWarnung(haengt ? `${modellKurz(aktivesModell)} antwortet seit ${stilleSek} s nicht.` : null);
-  }, [haengt, aktivesModell, stilleSek]);
+    setWarnung(
+      haengt
+        ? uebersetze(
+            sprache,
+            `${modellKurz(aktivesModell, sprache)} antwortet seit ${stilleSek} s nicht.`,
+            `${modellKurz(aktivesModell, sprache)} hasn't responded for ${stilleSek} s.`,
+          )
+        : null,
+    );
+  }, [haengt, aktivesModell, stilleSek, sprache]);
   // While running or ready, keep the run's wish (VH1); back in the form after error/abort, edited options win.
   const wunschLos = lauf ? (gemerkt ?? wunsch) : wunsch;
   const ohneZiel = !wunsch.was && gewaehlt.size === 0;
@@ -940,7 +1006,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
     lauf?.art === "bereit"
       ? ohneAbschnitte
         ? {
-            text: "Neu versuchen",
+            text: uebersetze(sprache, "Neu versuchen", "Try again"),
             aus: false,
             tu: () => {
               abbrechen();
@@ -949,7 +1015,13 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
             },
           }
         : {
-            text: unfertig ? `Mit ${fertigeAbschnitte} von ${abschnitte!.geplant} starten` : "Go",
+            text: unfertig
+              ? uebersetze(
+                  sprache,
+                  `Mit ${fertigeAbschnitte} von ${abschnitte!.geplant} starten`,
+                  `Start with ${fertigeAbschnitte} of ${abschnitte!.geplant}`,
+                )
+              : "Go",
             aus: false,
             tu: () =>
               void go(
@@ -974,9 +1046,19 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
           }
       : lauf?.art === "liest"
         ? // MN1 / #3028: while it runs, the button explicitly says it continues in the background.
-          { text: "Im Hintergrund weiterlaufen lassen (Minimieren)", aus: false, tu: ablegen }
+          {
+            text: uebersetze(
+              sprache,
+              "Im Hintergrund weiterlaufen lassen (Minimieren)",
+              "Continue in background (Minimize)",
+            ),
+            aus: false,
+            tu: ablegen,
+          }
         : {
-            text: fehler ? "Neu versuchen" : "Los",
+            text: fehler
+              ? uebersetze(sprache, "Neu versuchen", "Try again")
+              : uebersetze(sprache, "Los", "Start"),
             aus: liest || ohneZiel,
             tu: () => {
               setWeg(false);
@@ -1001,13 +1083,23 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
   });
 
   const zusammen = [
-    gewaehltNamen.length ? gewaehltNamen.join(" und ") : "ohne Quellen",
+    gewaehltNamen.length
+      ? gewaehltNamen.join(uebersetze(sprache, " und ", " and "))
+      : uebersetze(sprache, "ohne Quellen", "without sources"),
     [...gewaehlt].flatMap((datei) => wahlen[datei]?.titel ?? []).join(", "),
-    wunschLos.bereiche?.length ? `Seiten ${wunschLos.bereiche.map(spanne).join(", ")}` : "",
+    wunschLos.bereiche?.length
+      ? uebersetze(
+          sprache,
+          `Seiten ${wunschLos.bereiche.map(spanne).join(", ")}`,
+          `Pages ${wunschLos.bereiche.map(spanne).join(", ")}`,
+        )
+      : "",
     wunsch.was,
-    `${SPRACHE.find(([w]) => w === stil.sprache)![1].toLowerCase()}e Sprache`,
-    NAEHE.find(([w]) => w === stil.naehe)![1].toLowerCase(),
-    GENAU.find(([w]) => w === stil.genauigkeit)![1].toLowerCase(),
+    sprache === "en"
+      ? `${spracheOptionen.find(([w]) => w === stil.sprache)![1].toLowerCase()} language`
+      : `${spracheOptionen.find(([w]) => w === stil.sprache)![1].toLowerCase()}e Sprache`,
+    naeheOptionen.find(([w]) => w === stil.naehe)![1].toLowerCase(),
+    genauOptionen.find(([w]) => w === stil.genauigkeit)![1].toLowerCase(),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1050,17 +1142,18 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       },
     });
 
+  const hauptordnerLabel = uebersetze(sprache, "Hauptordner", "Root folder");
   const quellenNachOrdner = useMemo(() => {
     const gruppen = new Map<string, LektionQuelle[]>();
     for (const q of sichtbar) {
       const i = q.pfad.lastIndexOf("/");
-      const ordner = i > 0 ? q.pfad.slice(0, i) : "Hauptordner";
+      const ordner = i > 0 ? q.pfad.slice(0, i) : hauptordnerLabel;
       const arr = gruppen.get(ordner) ?? [];
       arr.push(q);
       gruppen.set(ordner, arr);
     }
     return [...gruppen.entries()];
-  }, [sichtbar]);
+  }, [sichtbar, hauptordnerLabel]);
 
   const quelleZeile = (q: LektionQuelle) => (
     <li key={q.datei}>
@@ -1106,7 +1199,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
           }}
         />
         <span title={q.pfad}>{name(q.pfad)}</span>
-        <small>{art(q.pfad)}</small>
+        <small>{art(q.pfad, sprache)}</small>
       </label>
     </li>
   );
@@ -1117,7 +1210,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       {abschnitteLaeuft && <ProbeLaeufer beiPlan={setAbschnittPlan} beiAntwort={() => setProbeAntworten((n) => n + 1)} />}
       <Dialog
       className="lektion-fenster"
-      label="Lektion erstellen"
+      label={uebersetze(sprache, "Lektion erstellen", "Create lesson")}
       groesseMerken="lektion"
       onSchliessen={ablegen}
       schliessenBeiEsc={(e) => !(suche && e.target instanceof HTMLInputElement && e.target.type === "search")}
@@ -1126,23 +1219,29 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       portal
     >
       <header className="lektion-kopf">
-        <h2>Lektion erstellen</h2>
+        <h2>{uebersetze(sprache, "Lektion erstellen", "Create lesson")}</h2>
         <button
           type="button"
           className="mit-symbol"
-          aria-label="Schließen"
+          aria-label={uebersetze(sprache, "Schließen", "Close")}
           onClick={ablegen}
         >
           ×
         </button>
       </header>
-      <p className="lektion-erklaert">Der Tutor erklärt dir ein Thema aus deinen Quellen, Schritt für Schritt.</p>
+      <p className="lektion-erklaert">
+        {uebersetze(
+          sprache,
+          "Der Tutor erklärt dir ein Thema aus deinen Quellen, Schritt für Schritt.",
+          "The tutor explains a topic from your sources, step by step.",
+        )}
+      </p>
       <div className="lektion-rumpf">
         <div className="lektion-seite">
           {!lauf && liste === null && !fehler ? (
             <div className="lektion-laden" role="status">
               <span className="dreht" aria-hidden="true" />
-              <span>Quellen werden geladen …</span>
+              <span>{uebersetze(sprache, "Quellen werden geladen …", "Loading sources…")}</span>
             </div>
           ) : !lauf && liste === null ? null : !lauf ? (
             <>
@@ -1150,8 +1249,8 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                 <input
                   type="search"
                   className="lektion-suche"
-                  placeholder="⌕  Quellen suchen"
-                  aria-label="Quellen suchen"
+                  placeholder={uebersetze(sprache, "⌕  Quellen suchen", "⌕  Search sources")}
+                  aria-label={uebersetze(sprache, "Quellen suchen", "Search sources")}
                   value={suche}
                   onChange={(e) => setSuche(e.target.value)}
                   onKeyDown={(e) => {
@@ -1163,30 +1262,32 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     }
                   }}
                 />
-                <span className="auswahl" role="group" aria-label="Quellen-Ansicht">
+                <span className="auswahl" role="group" aria-label={uebersetze(sprache, "Quellen-Ansicht", "Source view")}>
                   <button type="button" aria-pressed={!ordnerBaum} onClick={() => setOrdnerBaum(false)}>
-                    Liste
+                    {uebersetze(sprache, "Liste", "List")}
                   </button>
                   <button type="button" aria-pressed={ordnerBaum} onClick={() => setOrdnerBaum(true)}>
-                    Ordnerbaum
+                    {uebersetze(sprache, "Ordnerbaum", "Folder tree")}
                   </button>
                 </span>
               </div>
               <p className="lektion-titel">
-                {cortex ? `In diesem Cortex: ${cortex}` : "Deine Dateien"}
+                {cortex
+                  ? uebersetze(sprache, `In diesem Cortex: ${cortex}`, `In this Cortex: ${cortex}`)
+                  : uebersetze(sprache, "Deine Dateien", "Your files")}
               </p>
               {liste === null && !fehler && (
-                <p className="gedaempft">Quellen werden gesucht …</p>
+                <p className="gedaempft">{uebersetze(sprache, "Quellen werden gesucht …", "Searching for sources…")}</p>
               )}
               {liste !== null && sichtbar.length === 0 && (
                 <p className="gedaempft">
                   {anfrage
-                    ? "Keine passende Datei."
-                    : "Keine Quellen. Er erklärt dann frei."}
+                    ? uebersetze(sprache, "Keine passende Datei.", "No matching file.")
+                    : uebersetze(sprache, "Keine Quellen. Er erklärt dann frei.", "No sources. The tutor will explain freely.")}
                 </p>
               )}
               {ordnerBaum ? (
-                <div className="lektion-baum" role="tree" aria-label="Quellen-Ordnerbaum">
+                <div className="lektion-baum" role="tree" aria-label={uebersetze(sprache, "Quellen-Ordnerbaum", "Source folder tree")}>
                   {quellenNachOrdner.map(([ordner, dateien]) => (
                     <details key={ordner} className="lektion-ordner" open>
                       <summary>
@@ -1208,7 +1309,11 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   {!anfrage && uebrige.length > 0 && (
                     <details className="lektion-uebrige">
                       <summary ref={klappeRef}>
-                        Weitere Quellen ({uebrige.length})
+                        {uebersetze(
+                          sprache,
+                          `Weitere Quellen (${uebrige.length})`,
+                          `More sources (${uebrige.length})`,
+                        )}
                       </summary>
                       <ul className="lektion-quellen">
                         {uebrige.map(quelleZeile)}
@@ -1230,35 +1335,49 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
               {(pdfs.length === 0 || !!wo.was) && (
                 <>
                   <label className="lektion-titel" htmlFor="lektion-was">
-                    {gewaehlt.size === 0 ? "Thema" : "Thema (optional)"}
+                    {gewaehlt.size === 0
+                      ? uebersetze(sprache, "Thema", "Topic")
+                      : uebersetze(sprache, "Thema (optional)", "Topic (optional)")}
                   </label>
                   <input
                     id="lektion-was"
                     type="text"
                     value={was}
-                    placeholder="Kapitel 2, Gaußsches Gesetz"
+                    placeholder={uebersetze(sprache, "Kapitel 2, Gaußsches Gesetz", "Chapter 2, Gauss's law")}
                     onChange={(e) => setWas(e.target.value)}
                   />
                 </>
               )}
               <Wahl
-                hilfe="Einfach erklärt jedes Fachwort. Normal ist wie im Skriptum. Fachlich ist knapp und in Fachsprache."
-                titel="Sprache"
-                werte={mitZeichen(SPRACHE, ["🙂", "📘", "🎓"])}
+                hilfe={uebersetze(
+                  sprache,
+                  "Einfach erklärt jedes Fachwort. Normal ist wie im Skriptum. Fachlich ist knapp und in Fachsprache.",
+                  "Simple explains every technical term. Standard matches the script. Technical is concise and uses domain terminology.",
+                )}
+                titel={uebersetze(sprache, "Sprache", "Language")}
+                werte={mitZeichen(spracheOptionen, ["🙂", "📘", "🎓"])}
                 wert={stil.sprache}
-                onWahl={(sprache) => setStil({ ...stil, sprache })}
+                onWahl={(spracheWahl) => setStil({ ...stil, sprache: spracheWahl })}
               />
               <Wahl
-                hilfe="„Genau wie dort“ bleibt bei Reihenfolge und Zeichen des Skriptums. „Darüber hinaus“ nimmt Hintergründe und Beispiele dazu. „Übersicht“ zeigt nur den roten Faden."
-                titel="Nähe zum Skriptum"
-                werte={mitZeichen(NAEHE, ["📄", "➕", "🗺"])}
+                hilfe={uebersetze(
+                  sprache,
+                  "„Genau wie dort“ bleibt bei Reihenfolge und Zeichen des Skriptums. „Darüber hinaus“ nimmt Hintergründe und Beispiele dazu. „Übersicht“ zeigt nur den roten Faden.",
+                  "\"Close to script\" keeps the order and notation of the script. \"Beyond the script\" adds background and examples. \"Overview\" shows only the main thread.",
+                )}
+                titel={uebersetze(sprache, "Nähe zum Skriptum", "Closeness to script")}
+                werte={mitZeichen(naeheOptionen, ["📄", "➕", "🗺"])}
                 wert={stil.naehe}
                 onWahl={(naehe) => setStil({ ...stil, naehe })}
               />
               <Wahl
-                hilfe="Kurz ist das Nötigste. Normal hat die Zwischenschritte. Streng führt jede Herleitung ganz aus."
-                titel="Wie genau"
-                werte={mitZeichen(GENAU, ["⚡", "✔", "🔬"])}
+                hilfe={uebersetze(
+                  sprache,
+                  "Kurz ist das Nötigste. Normal hat die Zwischenschritte. Streng führt jede Herleitung ganz aus.",
+                  "Brief covers the essentials. Normal includes intermediate steps. Rigorous writes out every derivation in full.",
+                )}
+                titel={uebersetze(sprache, "Wie genau", "Level of detail")}
+                werte={mitZeichen(genauOptionen, ["⚡", "✔", "🔬"])}
                 wert={stil.genauigkeit}
                 onWahl={(genauigkeit) => setStil({ ...stil, genauigkeit })}
               />
@@ -1273,11 +1392,11 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   {lauf.art === "liest" && <Nebel />}
                   {/* LP1: two honest bars, the whole run and the step now; full only when done. */}
                   <div className="lektion-balken-zeile">
-                    <span className="gedaempft">Gesamt</span>
+                    <span className="gedaempft">{uebersetze(sprache, "Gesamt", "Overall")}</span>
                     <span
                       className={f.fertig ? "lektion-balken voll" : "lektion-balken anteil"}
                       role="progressbar"
-                      aria-label="Lektion erstellen, gesamt"
+                      aria-label={uebersetze(sprache, "Lektion erstellen, gesamt", "Create lesson, overall")}
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={prozent}
@@ -1291,7 +1410,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                       <span
                         className={f.schritt.anteil === null ? "lektion-balken" : "lektion-balken anteil"}
                         role="progressbar"
-                        aria-label={`Jetzt: ${f.schritt.text}`}
+                        aria-label={uebersetze(sprache, `Jetzt: ${f.schritt.text}`, `Now: ${f.schritt.text}`)}
                         aria-valuemin={0}
                         aria-valuemax={100}
                         aria-valuenow={f.schritt.anteil === null ? undefined : Math.floor(100 * f.schritt.anteil)}
@@ -1300,12 +1419,18 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     </div>
                   )}
                   {lauf.art === "liest" && zahlGeplant > 0 && lauf.schreibt === 0 && !live.planAbgeschlossen && (
-                    <p className="gedaempft">Die Zahl wächst, bis die Gliederung fertig ist.</p>
+                    <p className="gedaempft">
+                      {uebersetze(
+                        sprache,
+                        "Die Zahl wächst, bis die Gliederung fertig ist.",
+                        "The count grows until the outline is complete.",
+                      )}
+                    </p>
                   )}
                   {lauf.art === "liest" && <p className="gedaempft lektion-live">{f.zeit}</p>}
                   {v?.plan.skizze?.ziel && (
                     <p className="lektion-ziel">
-                      Am Ende kannst du:{" "}
+                      {uebersetze(sprache, "Am Ende kannst du: ", "At the end you can: ")}
                       <b>
                         <Text text={v.plan.skizze.ziel} />
                       </b>
@@ -1313,7 +1438,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   )}
                   {v?.plan.skizze?.erklaer_auftrag && (
                     <p className="lektion-ziel lektion-erklaer-auftrag" data-testid="lektion-erklaer-auftrag">
-                      Erklär-Auftrag:{" "}
+                      {uebersetze(sprache, "Erklär-Auftrag: ", "Explanation task: ")}
                       <b>
                         <Text text={v.plan.skizze.erklaer_auftrag} />
                       </b>
@@ -1324,7 +1449,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                       {messenHinweis}
                     </p>
                   )}
-                  <ol className="lektion-schritte" role="status" aria-label="Vorbereiten">
+                  <ol className="lektion-schritte" role="status" aria-label={uebersetze(sprache, "Vorbereiten", "Preparing")}>
                     {/* What happened stays, ticked; only the last line runs (LP1, Nachtrag 4. 12.). */}
                     {zeilen.map((z, i) => (
                       <Schritt key={i} fertig={z.fertig}>
@@ -1332,22 +1457,35 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                       </Schritt>
                     ))}
                     {lauf.art === "liest" && !zeilen.some((z) => !z.fertig) && (
-                      <Schritt>{fortschrittText(lauf.gelesen.length)}</Schritt>
+                      <Schritt>{fortschrittText(lauf.gelesen.length, sprache)}</Schritt>
                     )}
                     {v && (
                       <Schritt fertig>
-                        „<Text text={v.plan.titel} />“: {schritteText(v.plan.schritte.length)} geplant
-                        {teile ? `, ${teile === 1 ? "1 Teil" : `${teile} Teile`}` : ""}
+                        {sprache === "en" ? (
+                          <>
+                            "<Text text={v.plan.titel} />": {schritteText(v.plan.schritte.length, sprache)} planned
+                            {teile ? `, ${pl(sprache, teile, "1 Teil", `${teile} Teile`, "1 part", `${teile} parts`)}` : ""}
+                          </>
+                        ) : (
+                          <>
+                            „<Text text={v.plan.titel} />“: {schritteText(v.plan.schritte.length, sprache)} geplant
+                            {teile ? `, ${teile === 1 ? "1 Teil" : `${teile} Teile`}` : ""}
+                          </>
+                        )}
                       </Schritt>
                     )}
                     {abschnitte && (
                       // Honest (0.8.9, H5; AT1895): tick once all planned sections are ready to play; stop spinning once preparation ends.
                       <Schritt fertig={fertigeAbschnitte >= abschnitte.geplant} laeuft={abschnitteLaeuft && fertigeAbschnitte < abschnitte.geplant}>
-                        {fertigeAbschnitte} von {abschnitte.geplant} Abschnitten bereit
+                        {uebersetze(
+                          sprache,
+                          `${fertigeAbschnitte} von ${abschnitte.geplant} Abschnitten bereit`,
+                          `${fertigeAbschnitte} of ${abschnitte.geplant} sections ready`,
+                        )}
                         <span
                           className={fertigeAbschnitte >= abschnitte.geplant ? "lektion-balken voll" : "lektion-balken anteil"}
                           role="progressbar"
-                          aria-label="Abschnitte"
+                          aria-label={uebersetze(sprache, "Abschnitte", "Sections")}
                           aria-valuemin={0}
                           aria-valuemax={abschnitte.geplant}
                           aria-valuenow={fertigeAbschnitte}
@@ -1357,10 +1495,12 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                     )}
                     {v && !unfertig && (
                       <Schritt fertig>
-                        <b className="lektion-bereit">Bereit.</b>
+                        <b className="lektion-bereit">{uebersetze(sprache, "Bereit.", "Ready.")}</b>
                       </Schritt>
                     )}
-                    {lauf.art === "go" && <Schritt>Das Whiteboard wird angelegt …</Schritt>}
+                    {lauf.art === "go" && (
+                      <Schritt>{uebersetze(sprache, "Das Whiteboard wird angelegt …", "Creating whiteboard…")}</Schritt>
+                    )}
                   </ol>
                   {kernZeilen.length > 0 && (
                     <LiveAktionsListe aktionen={live.aktionen} laeuft={lauf.art === "liest"} verbrauch={verbrauch} />
@@ -1373,24 +1513,35 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                   {lauf.art === "liest" && (
                     <>
                       <p className="lektion-weiter">
-                        Läuft weiter, ich sage Bescheid. Mit „Minimieren“ geht das Fenster weg, oben in der Leiste holst du es zurück.
+                        {uebersetze(
+                          sprache,
+                          "Läuft weiter, ich sage Bescheid. Mit „Minimieren“ geht das Fenster weg, oben in der Leiste holst du es zurück.",
+                          "Still running, I'll let you know. \"Minimize\" hides the window; you can bring it back from the top bar.",
+                        )}
                       </p>
                       <p className="gedaempft lektion-live">
-                        {machtGerade({
-                          was:
-                            live.laufend ??
-                            [...zeilen].reverse().find((z) => !z.fertig)?.text.replace(/ …$/, "") ??
-                            "bereitet vor",
-                          zeichen: lauf.text.length,
-                          stilleS: stilleSek,
-                          modell: modellKurz(aktivesModell),
-                        })}
+                        {machtGerade(
+                          {
+                            was:
+                              live.laufend ??
+                              [...zeilen].reverse().find((z) => !z.fertig)?.text.replace(/ …$/, "") ??
+                              uebersetze(sprache, "bereitet vor", "preparing"),
+                            zeichen: lauf.text.length,
+                            stilleS: stilleSek,
+                            modell: modellKurz(aktivesModell, sprache),
+                          },
+                          sprache,
+                        )}
                       </p>
                       {haengt && (
                         // Yellow, a warning: nothing broke yet, it may still come (T6j, LV1982). Errors stay red below.
                         <div className="lektion-haengt" role="status">
                           <p>
-                            {modellKurz(aktivesModell)} antwortet seit {stilleSek} s nicht. Versuch es neu oder nimm ein anderes Modell.
+                            {uebersetze(
+                              sprache,
+                              `${modellKurz(aktivesModell, sprache)} antwortet seit ${stilleSek} s nicht. Versuch es neu oder nimm ein anderes Modell.`,
+                              `${modellKurz(aktivesModell, sprache)} hasn't responded for ${stilleSek} s. Try again or choose another model.`,
+                            )}
                           </p>
                           <div className="lektion-haengt-knoepfe">
                             <button
@@ -1400,7 +1551,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                                 void los(wunschLos);
                               }}
                             >
-                              Neu versuchen
+                              {uebersetze(sprache, "Neu versuchen", "Try again")}
                             </button>
                             <button
                               type="button"
@@ -1409,10 +1560,10 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                                 setFehler(null);
                               }}
                             >
-                              Anderes Modell
+                              {uebersetze(sprache, "Anderes Modell", "Other model")}
                             </button>
                             <button type="button" onClick={abbrechen}>
-                              Abbrechen
+                              {uebersetze(sprache, "Abbrechen", "Cancel")}
                             </button>
                           </div>
                         </div>
@@ -1425,13 +1576,17 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                       .filter((a) => !abschnittFertig(a))
                       .map((a) => (
                         <p key={a.punkt} className="gedaempft">
-                          {abschnittHinweis(a, abschnitteLaeuft)}
+                          {abschnittHinweis(a, abschnitteLaeuft, sprache)}
                         </p>
                       ))}
                   {v && fragen.length > 0 && !weg && (
                     <div className="lektion-fragen">
                       <p className="lektion-titel">
-                        Fragen am Anfang: Was sitzt, wird kürzer.
+                        {uebersetze(
+                          sprache,
+                          "Fragen am Anfang: Was sitzt, wird kürzer.",
+                          "Starting questions: what you already know will be shorter.",
+                        )}
                       </p>
                       {fragen.map((f, i) => (
                         <div key={i}>
@@ -1443,7 +1598,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                                 String(j),
                                 o,
                               ]),
-                              [WEISS_NICHT, "Weiß ich nicht mehr"],
+                              [WEISS_NICHT, uebersetze(sprache, "Weiß ich nicht mehr", "I don't remember")],
                             ]}
                             wert={
                               f.weiss_nicht
@@ -1456,15 +1611,15 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                             <p className="gedaempft lektion-frage-rueckmeldung">
                               {f.weiss_nicht ? (
                                 <>
-                                  Richtig ist:{" "}
+                                  {uebersetze(sprache, "Richtig ist: ", "Correct answer: ")}
                                   <Text text={f.optionen[f.richtig]} />
                                 </>
                               ) : f.gewaehlt === f.richtig ? (
                                 <>
                                   <span>
                                     {f.geraten
-                                      ? "? Unsicher – wird mit erklärt."
-                                      : "✓ Stimmt."}
+                                      ? uebersetze(sprache, "? Unsicher – wird mit erklärt.", "? Unsure — will be explained too.")
+                                      : uebersetze(sprache, "✓ Stimmt.", "✓ Correct.")}
                                   </span>
                                   <button
                                     type="button"
@@ -1472,12 +1627,12 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                                     aria-pressed={!!f.geraten}
                                     onClick={() => toggleGeraten(i)}
                                   >
-                                    War geraten / Unsicher
+                                    {uebersetze(sprache, "War geraten / Unsicher", "Guessed / Unsure")}
                                   </button>
                                 </>
                               ) : (
                                 <>
-                                  ✗ Richtig ist:{" "}
+                                  {uebersetze(sprache, "✗ Richtig ist: ", "✗ Correct answer: ")}
                                   <Text text={f.optionen[f.richtig]} />
                                 </>
                               )}
@@ -1486,29 +1641,33 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
                         </div>
                       ))}
                       <button type="button" onClick={() => setWeg(true)}>
-                        Überspringen
+                        {uebersetze(sprache, "Überspringen", "Skip")}
                       </button>
                     </div>
                   )}
                   {v && fragen.length > 0 && weg && (
-                    <p className="gedaempft">Fragen übersprungen.</p>
+                    <p className="gedaempft">{uebersetze(sprache, "Fragen übersprungen.", "Questions skipped.")}</p>
                   )}
                 </div>
             </>
           )}
           {ohneAbschnitte && !fehler && (
             <p className="fehler" role="alert">
-              Es wurden keine Kapitel gebaut. Versuch es neu oder wähle ein anderes Modell.
+              {uebersetze(
+                sprache,
+                "Es wurden keine Kapitel gebaut. Versuch es neu oder wähle ein anderes Modell.",
+                "No chapters were built. Try again or choose another model.",
+              )}
             </p>
           )}
           {fehler && (
             <p className="fehler" role="alert">
               {fehler}
-              {/Budget|Obergrenze|Schlüssel|Verbindung/i.test(fehler) && (
+              {/Budget|Obergrenze|Schlüssel|Verbindung|limit|key|connection/i.test(fehler) && (
                 <>
                   {" "}
                   <a className="verweis" href={hashFuer("verbindungen")} onClick={ablegen}>
-                    Zu den Verbindungen
+                    {uebersetze(sprache, "Zu den Verbindungen", "Go to Connections")}
                   </a>
                 </>
               )}
@@ -1525,7 +1684,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
             disabled={lauf?.art === "go"}
             onClick={lauf?.art === "liest" ? abbrechen : zu}
           >
-            Abbrechen
+            {uebersetze(sprache, "Abbrechen", "Cancel")}
           </button>
         )}
         {ohneAbschnitte && (
@@ -1536,7 +1695,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
               setFehler(null);
             }}
           >
-            Anderes Modell
+            {uebersetze(sprache, "Anderes Modell", "Other model")}
           </button>
         )}
         <button

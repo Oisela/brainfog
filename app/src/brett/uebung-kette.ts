@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import type { KartenKette } from "../../../typen/KartenKette";
 import type { KartenKettenStand } from "../../../typen/KartenKettenStand";
 import type { KettenSchritt } from "../../../typen/KettenSchritt";
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 import { kanal, kontext } from "./lektion";
 import type { FreiErgebnis, FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -39,6 +40,7 @@ export interface LaufendeKette {
 }
 
 export const OHNE_BRETT = "Die Runde läuft auf dem Whiteboard: öffne zuerst eines auf der Seite Tutor.";
+export const OHNE_BRETT_EN = "This round runs on the whiteboard: open one on the Tutor page first.";
 /** What the tutor window shows while he poses a step; `chatFrage` hides it (`AUFTRAG` in `uebung.ts`). */
 export const KETTE_FRAGE = "Karten-Kette: nächster Schritt.";
 
@@ -64,11 +66,11 @@ export function aktuellerSchritt(z: LaufendeKette | null): KettenSchritt | null 
   return z?.kette.schritte.find((s) => !(schrittId(s) in z.beurteilt) && !z.uebersprungen.includes(schrittId(s))) ?? null;
 }
 
-/** German label for the change kind of a variant (`docs/format/karten.md`). */
-export function aenderungLabel(aenderung: string): string {
-  if (aenderung === "getauscht") return "gegeben und gesucht getauscht";
-  if (aenderung === "grenzfall") return "Grenzfall";
-  if (aenderung === "dazu") return "etwas dazu";
+/** Localized label for the change kind of a variant (`docs/format/karten.md`). */
+export function aenderungLabel(aenderung: string, sprache: AppSprache = leseAppSprache()): string {
+  if (aenderung === "getauscht") return uebersetze(sprache, "gegeben und gesucht getauscht", "given and unknown swapped");
+  if (aenderung === "grenzfall") return uebersetze(sprache, "Grenzfall", "Limiting case");
+  if (aenderung === "dazu") return uebersetze(sprache, "etwas dazu", "something added");
   return aenderung;
 }
 
@@ -189,7 +191,11 @@ export const ketteStore = {
       setze({
         ...zustand,
         kette: { ...zustand.kette, schritte, stand },
-        hinweis: "Karte entfernt – sie kommt nicht wieder.",
+        hinweis: uebersetze(
+          leseAppSprache(),
+          "Karte entfernt – sie kommt nicht wieder.",
+          "Card removed — it won't come back.",
+        ),
         arbeitet: false,
       });
     } catch (e) {

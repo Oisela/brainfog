@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, 
 import { AppletRahmen } from "../applet/AppletRahmen";
 import type { AppletQuelle } from "../applet/rahmen";
 import { tafelQuelle, tauriTafelApi, type TafelApi } from "../buehne/TafelBuehne";
+import { leseAppSprache, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { tauriLernApi } from "../lernen/api";
 import { useFarbschema } from "../lernen/farbschema";
 import { ladeApplet } from "../lernen/applet-laden";
@@ -65,11 +66,12 @@ if (typeof window !== "undefined") {
 type Lage = { art: "laedt" } | { art: "da"; quelle: AppletQuelle } | { art: "fehlt"; titel: string; grund: string };
 
 async function lade(art: "tafel" | "applet", ziel: string, tafelApi: TafelApi): Promise<Lage> {
+  const s = leseAppSprache();
   if (art === "applet") {
     const l = await ladeApplet(tauriLernApi, ziel);
     // shortcut: the core gives `None` for a missing and a broken applet alike, so no reason is shown;
     // upgrade when `applet_quelle` returns the reason from the applet list (bretter.md, "Wenn ein Ziel fehlt").
-    return l.art === "da" ? l : { art: "fehlt", titel: "Applet fehlt", grund: ziel };
+    return l.art === "da" ? l : { art: "fehlt", titel: uebersetze(s, "Applet fehlt", "Applet missing"), grund: ziel };
   }
   try {
     return { art: "da", quelle: tafelQuelle(await tafelApi.tafel(ziel), tafelApi) };
@@ -78,8 +80,8 @@ async function lade(art: "tafel" | "applet", ziel: string, tafelApi: TafelApi): 
     // The core refuses a tafel that fails its check with the reason, a missing one with its ID.
     // shortcut: tells them apart by the wording in tafeln.rs, upgrade when the shell returns a kind.
     return grund.includes("besteht die Prüfung nicht")
-      ? { art: "fehlt", titel: "Tafel nicht anzeigbar", grund }
-      : { art: "fehlt", titel: "Tafel fehlt", grund: ziel };
+      ? { art: "fehlt", titel: uebersetze(s, "Tafel nicht anzeigbar", "Board cannot be displayed"), grund }
+      : { art: "fehlt", titel: uebersetze(s, "Tafel fehlt", "Board missing"), grund: ziel };
   }
 }
 
@@ -99,6 +101,7 @@ export function RahmenKarte({
   /** Where tafeln come from; the release gate's test tafeln replace the vault (0.7, Z6-T). */
   tafelApi?: TafelApi;
 }) {
+  const [sprache] = useAppSprache();
   const ref = useRef<HTMLDivElement>(null);
   const farbschema = useFarbschema();
   const [lage, setLage] = useState<Lage>({ art: "laedt" });
@@ -107,8 +110,8 @@ export function RahmenKarte({
   const da = lage.art === "da";
   const lebt = da && imBlick && s.lebend.includes(el.id);
   const aktiv = lebt && s.aktiv === el.id;
-  const name = art === "tafel" ? "Tafel" : "Applet";
-  const artLabel = art === "tafel" ? "Tafel-Kachel" : "Applet";
+  const name = art === "tafel" ? uebersetze(sprache, "Tafel", "Board") : "Applet";
+  const artLabel = art === "tafel" ? uebersetze(sprache, "Tafel-Kachel", "Board tile") : "Applet";
 
   useEffect(() => {
     let aktuell = true;
@@ -172,7 +175,17 @@ export function RahmenKarte({
       style={style}
       tabIndex={da ? 0 : undefined}
       role="group"
-      aria-label={da ? `${artLabel} ${titel}${aktiv ? ", in Bedienung, Esc zurück zur Fläche" : ", Eingabe zum Bedienen"}` : lage.art === "laedt" ? `${artLabel} lädt` : `${artLabel}: ${titel}`}
+      aria-label={
+        da
+          ? `${artLabel} ${titel}${
+              aktiv
+                ? uebersetze(sprache, ", in Bedienung, Esc zurück zur Fläche", ", active, Esc back to board")
+                : uebersetze(sprache, ", Eingabe zum Bedienen", ", Enter to interact")
+            }`
+          : lage.art === "laedt"
+            ? uebersetze(sprache, `${artLabel} lädt`, `${artLabel} loading`)
+            : `${artLabel}: ${titel}`
+      }
       onPointerDown={runter}
       onKeyDown={taste}
     >
@@ -182,14 +195,18 @@ export function RahmenKarte({
             <AppletRahmen applet={lage.quelle} farbschema={farbschema} einpassen />
           </div>
           {/* In a strip of its own below the frame: it covered the applet's last line (test Z1). */}
-          <span className="brett-karte-hinweis">{aktiv ? "Esc: zurück zur Fläche" : "Klicken zum Bedienen"}</span>
+          <span className="brett-karte-hinweis">
+            {aktiv
+              ? uebersetze(sprache, "Esc: zurück zur Fläche", "Esc: back to board")
+              : uebersetze(sprache, "Klicken zum Bedienen", "Click to interact")}
+          </span>
         </>
       ) : (
         <>
           <span className="etikett">{name}</span>
           <span className="brett-platzhalter-titel">{titel}</span>
           <span className="mono gedaempft brett-karte-grund">
-            {lage.art === "fehlt" ? lage.grund : da ? "Klicken zum Starten" : el.ziel}
+            {lage.art === "fehlt" ? lage.grund : da ? uebersetze(sprache, "Klicken zum Starten", "Click to start") : el.ziel}
           </span>
         </>
       )}

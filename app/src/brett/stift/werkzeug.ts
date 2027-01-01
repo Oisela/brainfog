@@ -9,6 +9,7 @@ export type RadierModus = "strich" | "punkt";
 export interface StiftFarbeOption {
   id: StiftFarbeId;
   label: string;
+  labelEn: string;
   cssVar: string;
   exportHex: string;
   markerCssVar?: string;
@@ -18,6 +19,7 @@ export interface StiftFarbeOption {
 export interface StiftStaerkeOption {
   id: StiftStaerkeId;
   label: string;
+  labelEn: string;
   breite: number;
 }
 
@@ -35,22 +37,22 @@ export const TEXTMARKER_DECKKRAFT = 0.35;
 export const TEXTMARKER_BREITE_FAKTOR = 6;
 
 export const STIFT_FARBEN: readonly StiftFarbeOption[] = [
-  { id: "ink", label: "Schwarz", cssVar: "--ink", exportHex: "#111827", markerCssVar: "--pdf-marke", markerExportHex: "#ffd400" },
-  { id: "blau", label: "Blau", cssVar: "--x1", exportHex: "#1d4ed8", markerExportHex: "#3b82f6" },
-  { id: "rot", label: "Rot", cssVar: "--bad", exportHex: "#b91c1c", markerExportHex: "#ef4444" },
-  { id: "gruen", label: "Grün", cssVar: "--ok", exportHex: "#15803d", markerExportHex: "#22c55e" },
-  { id: "ocker", label: "Ocker", cssVar: "--x3", exportHex: "#b45309", markerExportHex: "#f97316" },
+  { id: "ink", label: "Schwarz", labelEn: "Black", cssVar: "--ink", exportHex: "#111827", markerCssVar: "--pdf-marke", markerExportHex: "#ffd400" },
+  { id: "blau", label: "Blau", labelEn: "Blue", cssVar: "--x1", exportHex: "#1d4ed8", markerExportHex: "#3b82f6" },
+  { id: "rot", label: "Rot", labelEn: "Red", cssVar: "--bad", exportHex: "#b91c1c", markerExportHex: "#ef4444" },
+  { id: "gruen", label: "Grün", labelEn: "Green", cssVar: "--ok", exportHex: "#15803d", markerExportHex: "#22c55e" },
+  { id: "ocker", label: "Ocker", labelEn: "Ochre", cssVar: "--x3", exportHex: "#b45309", markerExportHex: "#f97316" },
 ];
 
 export const STIFT_STAERKEN: readonly StiftStaerkeOption[] = [
-  { id: "fein", label: "Dünn", breite: 1.2 },
-  { id: "mittel", label: "Normal", breite: 2 },
-  { id: "dick", label: "Dick", breite: 4 },
+  { id: "fein", label: "Dünn", labelEn: "Thin", breite: 1.2 },
+  { id: "mittel", label: "Normal", labelEn: "Medium", breite: 2 },
+  { id: "dick", label: "Dick", labelEn: "Thick", breite: 4 },
 ];
 
-export const RADIER_MODI: readonly { id: RadierModus; label: string }[] = [
-  { id: "strich", label: "Strich" },
-  { id: "punkt", label: "Bereich" },
+export const RADIER_MODI: readonly { id: RadierModus; label: string; labelEn: string }[] = [
+  { id: "strich", label: "Strich", labelEn: "Stroke" },
+  { id: "punkt", label: "Bereich", labelEn: "Area" },
 ];
 
 export const STANDARD_STIFT_WERKZEUG: StiftWerkzeugStand = {

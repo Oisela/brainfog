@@ -67,7 +67,7 @@ import { BRETT_GELEERT } from "./leeren";
 import { AbdeckEbene, AbdeckLeiste, useAbdeckModus } from "./abdecken/AbdeckModus";
 import { CoachEinstellungsMenue } from "../schreiben/CoachZeile";
 import { STANDARD_OVERSCAN_PX, ermittleSichtbareKacheln, type KachelGeometrie, type ViewportGroesse } from "./steuerung/viewportCulling";
-import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
+import { pl, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { splitAnsicht } from "./splitAnsicht";
 import { SplitArbeitsSpalte, SplitTheoriePin } from "./SplitArbeitsSpalte";
 import { UnterbrettLeiste } from "./UnterbrettLeiste";
@@ -103,9 +103,6 @@ export function tutorInhaltSignatur(el: BrettLiegend): string {
   const { x: _x, y: _y, b: _b, h: _h, farbe: _f, ...rest } = el as Record<string, unknown>;
   return JSON.stringify(rest);
 }
-
-/** The eraser's and the bar's word for a tile the tutor laid. */
-const NUR_EIGENES = "Das hat der Tutor gelegt. Radieren kannst du, was du selbst gelegt hast.";
 
 /** What he draws right now, in world pixels: a pen stroke, the circle of "Zeigen", the line of "Verbinden". */
 // `vonSeite`: the point of the start tile the arrow was drawn from (VA2), kept in the log as `von_seite`.
@@ -339,6 +336,11 @@ export function BrettFlaeche({
     [rohElemente, hilfe1],
   );
   const [sprache] = useAppSprache();
+  const nurEigenes = uebersetze(
+    sprache,
+    "Das hat der Tutor gelegt. Radieren kannst du, was du selbst gelegt hast.",
+    "The tutor placed this. You can only erase what you placed yourself.",
+  );
   const split = useSyncExternalStore(splitAnsicht.abonniere, splitAnsicht.zustand);
   const splitAktiv = split.modus === "split";
   const unterbrett = useSyncExternalStore(unterbrettAnsicht.abonniere, unterbrettAnsicht.zustand);
@@ -1648,14 +1650,14 @@ export function BrettFlaeche({
   useEffect(() => setHinweis(null), [wz]);
   const verbindung = aendern && wz === "schieben" ? verbindungen.find((v) => v.id === wahl) : undefined;
   const loescheVerbindung = () => {
-    if (verbindung?.wer !== "ich") return setHinweis(NUR_EIGENES);
+    if (verbindung?.wer !== "ich") return setHinweis(nurEigenes);
     setWahl(null);
     schreibe({ art: "brett_weg", wer: "ich", id: verbindung.id });
   };
   const bearbeiteVerbindung = (id: string) => {
     const v = verbindungen.find((v) => v.id === id);
     if (!v) return;
-    if (v.wer !== "ich") return setHinweis(NUR_EIGENES);
+    if (v.wer !== "ich") return setHinweis(nurEigenes);
     setWahl(id);
     setVerbindungsEntwurf({ id, text: v.text ?? "" });
   };
@@ -1899,7 +1901,7 @@ export function BrettFlaeche({
       }
     }
     if (!geloescht && sagen && ding && ding.wer !== "ich" && !radiert.current.has(ding.id)) {
-      setHinweis(NUR_EIGENES);
+      setHinweis(nurEigenes);
     }
   };
 
@@ -1962,8 +1964,16 @@ export function BrettFlaeche({
         const laeuft = vorlesungAufnahme.zustand().stand?.id === stelle.tonspur_id;
         setHinweis(
           laeuft
-            ? "Die Aufnahme läuft noch — Ton ist nach dem Stoppen abspielbar."
-            : "Der Ton dieser Vorlesung ist gelöscht.",
+            ? uebersetze(
+                sprache,
+                "Die Aufnahme läuft noch — Ton ist nach dem Stoppen abspielbar.",
+                "Recording is still running — audio can be played after stopping.",
+              )
+            : uebersetze(
+                sprache,
+                "Der Ton dieser Vorlesung ist gelöscht.",
+                "The audio for this lecture has been deleted.",
+              ),
         );
         return;
       }
@@ -2593,7 +2603,7 @@ export function BrettFlaeche({
     };
   }, [aktiv, bruchstellen, verdeckt]);
   const entferne = (el: BrettLiegend) => {
-    if (el.wer !== "ich") return setHinweis(NUR_EIGENES);
+    if (el.wer !== "ich") return setHinweis(nurEigenes);
     setWahl(null);
     schreibe({ art: "brett_weg", wer: "ich", id: el.id });
   };
@@ -2602,7 +2612,7 @@ export function BrettFlaeche({
       // Several chosen: all of his go in one step, one "Rückgängig" takes them back (BR2).
       if (gewaehlte.length > 1) {
         const eigene = elemente.filter((x) => gewaehlte.includes(x.id) && x.wer === "ich");
-        if (eigene.length < gewaehlte.length) setHinweis(NUR_EIGENES);
+        if (eigene.length < gewaehlte.length) setHinweis(nurEigenes);
         setWahl(null);
         if (eigene.length) schreibeAlle(eigene.map((x) => ({ art: "brett_weg", wer: "ich", id: x.id })));
         return;
@@ -2724,51 +2734,78 @@ export function BrettFlaeche({
       const text = [...(await readText().catch(() => ""))].slice(0, 2000).join("");
       const ev = eigenerText(text, x, y, neueId());
       if (ev) schreibe(ev);
-      else setHinweis("In der Zwischenablage liegt nichts zum Einfügen.");
+      else
+        setHinweis(
+          uebersetze(
+            sprache,
+            "In der Zwischenablage liegt nichts zum Einfügen.",
+            "Nothing in the clipboard to paste.",
+          ),
+        );
     });
   const zuMenue = useCallback(() => setMenue(null), []);
   const flaechenMenue = (wo: { links: number; oben: number; welt: [number, number] }): Inhalt => {
     const [x, y] = wo.welt;
     // The same picker as in the sidebar, over the files the board knows (WBB3).
     const datei = () => setMenue({ ...wo, inhalt: { art: "datei", cortex: stand.cortex, laden: lesbareDateien, waehle: ({ vault, datei: d }) => legeDatei(vault, d, x, y) } });
-    const bild = () => setMenue({ ...wo, inhalt: { art: "suche", name: "Bild / Whiteboard", treffer: () => treffer(x, y) } });
+    const bild = () =>
+      setMenue({
+        ...wo,
+        inhalt: {
+          art: "suche",
+          name: uebersetze(sprache, "Bild / Whiteboard", "Image / Whiteboard"),
+          treffer: () => treffer(x, y),
+        },
+      });
     return {
       art: "zeilen",
       gruppen: [
         {
-          name: "Hinzufügen",
+          name: uebersetze(sprache, "Hinzufügen", "Add"),
           zeilen: [
-            { name: "Text einfügen", symbol: "text", aus: !aendern, tu: () => setEntwurf({ x, y }) },
-            { name: "Formel einfügen", symbol: "formel", aus: !aendern, tu: () => setEntwurf({ x, y, formel: true }) },
-            { name: "Karte hinzufügen", symbol: "plus", aus: !aendern || !stand.cortex, titel: stand.cortex ? undefined : "Nur auf einem Whiteboard mit Cortex", tu: () => karteHier(x, y) },
-            { name: "Datei einfügen", symbol: "ordner", aus: !aendern, titel: "PDF oder Notiz als Kachel", tu: datei },
-            { name: "Bild / Whiteboard hinzufügen", symbol: "anhang", aus: !aendern, tu: bild },
-            { name: "Webseite / Link", symbol: "verbindung", aus: !aendern, tu: () => setEntwurf({ x, y, web: true }) },
-            { name: "Gruppe erstellen", symbol: "ordner", aus: !aendern, tu: () => schreibe(gruppeLegen(neueId(), [], x, y)) },
+            { name: uebersetze(sprache, "Text einfügen", "Insert text"), symbol: "text", aus: !aendern, tu: () => setEntwurf({ x, y }) },
+            { name: uebersetze(sprache, "Formel einfügen", "Insert formula"), symbol: "formel", aus: !aendern, tu: () => setEntwurf({ x, y, formel: true }) },
+            {
+              name: uebersetze(sprache, "Karte hinzufügen", "Add card"),
+              symbol: "plus",
+              aus: !aendern || !stand.cortex,
+              titel: stand.cortex ? undefined : uebersetze(sprache, "Nur auf einem Whiteboard mit Cortex", "Only on a whiteboard with a Cortex"),
+              tu: () => karteHier(x, y),
+            },
+            {
+              name: uebersetze(sprache, "Datei einfügen", "Insert file"),
+              symbol: "ordner",
+              aus: !aendern,
+              titel: uebersetze(sprache, "PDF oder Notiz als Kachel", "PDF or note as tile"),
+              tu: datei,
+            },
+            { name: uebersetze(sprache, "Bild / Whiteboard hinzufügen", "Add image / whiteboard"), symbol: "anhang", aus: !aendern, tu: bild },
+            { name: uebersetze(sprache, "Webseite / Link", "Website / Link"), symbol: "verbindung", aus: !aendern, tu: () => setEntwurf({ x, y, web: true }) },
+            { name: uebersetze(sprache, "Gruppe erstellen", "Create group"), symbol: "ordner", aus: !aendern, tu: () => schreibe(gruppeLegen(neueId(), [], x, y)) },
           ],
         },
         {
-          name: "Starten",
+          name: uebersetze(sprache, "Starten", "Start"),
           zeilen: [
-            { name: "Lektion erstellen", symbol: "buch", tu: () => void lektionFenster.oeffne({ cortex: stand.cortex }) },
-            { name: "Übung erstellen", symbol: "aufgaben", tu: () => void lektionFenster.oeffne({ uebung: true, cortex: stand.cortex }) },
+            { name: uebersetze(sprache, "Lektion erstellen", "Create lesson"), symbol: "buch", tu: () => void lektionFenster.oeffne({ cortex: stand.cortex }) },
+            { name: uebersetze(sprache, "Übung erstellen", "Create exercise"), symbol: "aufgaben", tu: () => void lektionFenster.oeffne({ uebung: true, cortex: stand.cortex }) },
           ],
         },
         {
-          name: "Bearbeiten",
+          name: uebersetze(sprache, "Bearbeiten", "Edit"),
           zeilen: [
-            { name: "Rückgängig", symbol: "zurueck", aus: !aendern || werkzeug.tiefe(stand.id) === 0, tu: () => void (aendern && werkzeug.zurueck(stand.id, aendern).catch((f) => setFehler(String(f)))) },
-            { name: "Einfügen", symbol: "ausschnitt", aus: !aendern, tu: () => einfuegenBei(x, y) },
+            { name: uebersetze(sprache, "Rückgängig", "Undo"), symbol: "zurueck", aus: !aendern || werkzeug.tiefe(stand.id) === 0, tu: () => void (aendern && werkzeug.zurueck(stand.id, aendern).catch((f) => setFehler(String(f)))) },
+            { name: uebersetze(sprache, "Einfügen", "Paste"), symbol: "ausschnitt", aus: !aendern, tu: () => einfuegenBei(x, y) },
           ],
         },
         {
-          name: "Ansicht",
+          name: uebersetze(sprache, "Ansicht", "View"),
           zeilen: [
-            { name: "Am Raster ausrichten", symbol: "uebersicht", haken: ausrichten.raster, tu: () => setAusrichten((a) => ({ ...a, raster: !a.raster })) },
-            { name: "An Objekten ausrichten", symbol: "griff", haken: ausrichten.objekte, tu: () => setAusrichten((a) => ({ ...a, objekte: !a.objekte })) },
-            { name: "Überlappen erlauben", symbol: "kopieren", haken: ueberlappen, tu: () => setUeberlappen(!ueberlappen) },
-            { name: "Schreib-Coach", symbol: "haken", haken: coachAn, tu: () => setCoachAn(!coachAn) },
-            { name: "Nur Leseansicht", symbol: "buch", haken: nurLesen, tu: () => setNurLesen((n) => !n) },
+            { name: uebersetze(sprache, "Am Raster ausrichten", "Snap to grid"), symbol: "uebersicht", haken: ausrichten.raster, tu: () => setAusrichten((a) => ({ ...a, raster: !a.raster })) },
+            { name: uebersetze(sprache, "An Objekten ausrichten", "Snap to objects"), symbol: "griff", haken: ausrichten.objekte, tu: () => setAusrichten((a) => ({ ...a, objekte: !a.objekte })) },
+            { name: uebersetze(sprache, "Überlappen erlauben", "Allow overlap"), symbol: "kopieren", haken: ueberlappen, tu: () => setUeberlappen(!ueberlappen) },
+            { name: uebersetze(sprache, "Schreib-Coach", "Writing Coach"), symbol: "haken", haken: coachAn, tu: () => setCoachAn(!coachAn) },
+            { name: uebersetze(sprache, "Nur Leseansicht", "Read-only view"), symbol: "buch", haken: nurLesen, tu: () => setNurLesen((n) => !n) },
           ],
         },
       ],
@@ -2801,24 +2838,27 @@ export function BrettFlaeche({
         art: "zeilen",
         gruppen: [
           {
-            name: "Kacheln",
+            name: uebersetze(sprache, "Kacheln", "Tiles"),
             zeilen: [
               {
-                name: um.length > 1 ? "Auswahl einpassen" : "Auf die Kachel zoomen",
+                name:
+                  um.length > 1
+                    ? uebersetze(sprache, "Auswahl einpassen", "Fit selection")
+                    : uebersetze(sprache, "Auf die Kachel zoomen", "Zoom to tile"),
                 symbol: "vergroessern",
                 tu: () => {
                   folge(false);
                   zeige(um, true, kisten, um.length === 1 ? passeKachel : rahme);
                 },
               },
-              { name: "Gruppe erstellen", symbol: "ordner", tu: () => schreibe(gruppeLegen(neueId(), auswahlKisten)) },
+              { name: uebersetze(sprache, "Gruppe erstellen", "Create group"), symbol: "ordner", tu: () => schreibe(gruppeLegen(neueId(), auswahlKisten)) },
               {
-                name: "Löschen",
+                name: uebersetze(sprache, "Löschen", "Delete"),
                 symbol: "papierkorb",
                 aus: eigene.length === 0,
-                titel: eigene.length === 0 ? NUR_EIGENES : undefined,
+                titel: eigene.length === 0 ? nurEigenes : undefined,
                 tu: () => {
-                  if (eigene.length < um.length) setHinweis(NUR_EIGENES);
+                  if (eigene.length < um.length) setHinweis(nurEigenes);
                   setWahl(null);
                   if (eigene.length === 1) schreibe({ art: "brett_weg", wer: "ich", id: eigene[0].id });
                   else if (eigene.length > 1) schreibeAlle(eigene.map((x) => ({ art: "brett_weg", wer: "ich", id: x.id })));
@@ -2845,7 +2885,7 @@ export function BrettFlaeche({
 
   // Which tiles get a frame, by value: a new state with the same frames renders no tile again (audit 0.6, finding 2).
   const haken = useContext(AbgehaktKontext);
-  const rahmenSchluessel = useMemo(() => JSON.stringify([...rahmenTitel(elemente, teile, haken, hilfe1.koepfe)]), [elemente, teile, haken, hilfe1]);
+  const rahmenSchluessel = useMemo(() => JSON.stringify([...rahmenTitel(elemente, teile, haken, hilfe1.koepfe, sprache)]), [elemente, teile, haken, hilfe1, sprache]);
   const rahmen = useMemo(() => new Map<string, string>(JSON.parse(rahmenSchluessel)), [rahmenSchluessel]);
   // Not on every frame of a pan: only when the tiles or their boxes change.
   const skizzenRahmen = useMemo(() => skizzen(anzeigeElemente, kisten), [anzeigeElemente, kisten]);
@@ -3052,8 +3092,13 @@ export function BrettFlaeche({
   };
   const steuerung = (
     // Captured, so "Zum Tutor" below can follow again after it.
-    <div className="brett-steuerung" role="toolbar" aria-label="Ansicht des Bretts" onClickCapture={() => folge(false)}>
-      <button type="button" aria-label="Verkleinern" title="Verkleinern" onClick={() => zoomMitte(0.8)}>
+    <div className="brett-steuerung" role="toolbar" aria-label={uebersetze(sprache, "Ansicht des Bretts", "Board view")} onClickCapture={() => folge(false)}>
+      <button
+        type="button"
+        aria-label={uebersetze(sprache, "Verkleinern", "Zoom out")}
+        title={uebersetze(sprache, "Verkleinern", "Zoom out")}
+        onClick={() => zoomMitte(0.8)}
+      >
         −
       </button>
       <span
@@ -3061,8 +3106,8 @@ export function BrettFlaeche({
         className="brett-zoom"
         role="button"
         tabIndex={0}
-        title="Auf 100 % zurücksetzen"
-        aria-label="Auf 100 % zurücksetzen"
+        title={uebersetze(sprache, "Auf 100 % zurücksetzen", "Reset to 100%")}
+        aria-label={uebersetze(sprache, "Auf 100 % zurücksetzen", "Reset to 100%")}
         onClick={zoomZurueck}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -3073,20 +3118,25 @@ export function BrettFlaeche({
       >
         {Math.round(kam.k * 100)} %
       </span>
-      <button type="button" aria-label="Vergrößern" title="Vergrößern" onClick={() => zoomMitte(1.25)}>
+      <button
+        type="button"
+        aria-label={uebersetze(sprache, "Vergrößern", "Zoom in")}
+        title={uebersetze(sprache, "Vergrößern", "Zoom in")}
+        onClick={() => zoomMitte(1.25)}
+      >
         +
       </button>
       {/* In the head of the page "Tutor" only the symbol shows, elsewhere only the words (tutor-seite.css). */}
-      <button type="button" title="Ganzes Brett (0)" onClick={() => zeige(null)}>
+      <button type="button" title={uebersetze(sprache, "Ganzes Brett (0)", "Whole board (0)")} onClick={() => zeige(null)}>
         <SymbolBild name="vergroessern" />
         <span className="brett-wort">
-          Ganzes Brett <kbd>0</kbd>
+          {uebersetze(sprache, "Ganzes Brett", "Whole board")} <kbd>0</kbd>
         </span>
       </button>
-      <button type="button" title="Zum Schritt (Z)" onClick={() => zumSchritt()}>
+      <button type="button" title={uebersetze(sprache, "Zum Schritt (Z)", "To current step (Z)")} onClick={() => zumSchritt()}>
         <SymbolBild name="ziel" />
         <span className="brett-wort">
-          Zum Schritt <kbd>Z</kbd>
+          {uebersetze(sprache, "Zum Schritt", "To step")} <kbd>Z</kbd>
         </span>
       </button>
       {elemente.some((el) => el.art === "notiz") && (
@@ -3094,23 +3144,31 @@ export function BrettFlaeche({
           <button
             type="button"
             className="brett-coach-schalter"
-            aria-label="Schreib-Coach"
+            aria-label={uebersetze(sprache, "Schreib-Coach", "Writing Coach")}
             aria-pressed={coachAn}
-            title={coachAn ? "Schreib-Coach in Markdown-Kacheln ausschalten" : "Schreib-Coach in Markdown-Kacheln einschalten"}
+            title={
+              coachAn
+                ? uebersetze(sprache, "Schreib-Coach in Markdown-Kacheln ausschalten", "Disable Writing Coach in Markdown tiles")
+                : uebersetze(sprache, "Schreib-Coach in Markdown-Kacheln einschalten", "Enable Writing Coach in Markdown tiles")
+            }
             data-testid="brett-coach-schalter"
             onClick={() => setCoachAn(!coachAn)}
           >
             <SymbolBild name="haken" />
-            <span className="brett-wort">Schreib-Coach</span>
+            <span className="brett-wort">{uebersetze(sprache, "Schreib-Coach", "Writing Coach")}</span>
           </button>
           <span className="coach-menue-anker">
             <button
               ref={coachMenueKnopfRef}
               type="button"
               className="brett-coach-menue-knopf"
-              aria-label="Schreib-Coach-Einstellungen"
+              aria-label={uebersetze(sprache, "Schreib-Coach-Einstellungen", "Writing Coach settings")}
               aria-expanded={coachMenueOffen}
-              title="Schreib-Coach-Einstellungen: Gründlichkeit und Standard-Stufe"
+              title={uebersetze(
+                sprache,
+                "Schreib-Coach-Einstellungen: Gründlichkeit und Standard-Stufe",
+                "Writing Coach settings: thoroughness and default level",
+              )}
               data-coach-menue-ausloeser=""
               data-testid="brett-coach-menue-knopf"
               onClick={() => setCoachMenueOffen((o) => !o)}
@@ -3132,25 +3190,33 @@ export function BrettFlaeche({
       <button
         type="button"
         className="brett-abdecken-schalter"
-        aria-label="Abdecken"
+        aria-label={uebersetze(sprache, "Abdecken", "Cover")}
         aria-pressed={abdecken.aktiv}
         disabled={abdecken.gesamt === 0 && !abdecken.aktiv}
         title={
           abdecken.gesamt === 0 && !abdecken.aktiv
-            ? "Keine abdeckbaren Kacheln auf diesem Brett"
+            ? uebersetze(sprache, "Keine abdeckbaren Kacheln auf diesem Brett", "No coverable tiles on this board")
             : abdecken.aktiv
-              ? "Abdeck-Modus beenden (Esc)"
-              : "Abdeck-Modus: Kacheln zum Selbstabfragen verdecken, einzeln aufdecken und mit Gewusst/Nochmal bewerten"
+              ? uebersetze(sprache, "Abdeck-Modus beenden (Esc)", "Exit cover mode (Esc)")
+              : uebersetze(
+                  sprache,
+                  "Abdeck-Modus: Kacheln zum Selbstabfragen verdecken, einzeln aufdecken und mit Gewusst/Nochmal bewerten",
+                  "Cover mode: hide tiles for self-testing, reveal one by one, and rate as Known/Again",
+                )
         }
         data-testid="brett-abdecken-schalter"
         onClick={abdecken.startenOderBeenden}
       >
         <SymbolBild name="liveblick" />
-        <span className="brett-wort">Abdecken</span>
+        <span className="brett-wort">{uebersetze(sprache, "Abdecken", "Cover")}</span>
       </button>
       <Hilfe
-        name="Abdeck-Modus"
-        text="Deckt Inhalts-Kacheln zum Selbstabfragen ab (Überschriften bleiben sichtbar). Klicke eine Kachel zum Aufdecken, markiere sie mit „Gewusst“ (G) oder „Nochmal“ (N) und wiederhole offene Punkte mit „Nur Nochmal“. Esc beendet den Modus."
+        name={uebersetze(sprache, "Abdeck-Modus", "Cover mode")}
+        text={uebersetze(
+          sprache,
+          "Deckt Inhalts-Kacheln zum Selbstabfragen ab (Überschriften bleiben sichtbar). Klicke eine Kachel zum Aufdecken, markiere sie mit „Gewusst“ (G) oder „Nochmal“ (N) und wiederhole offene Punkte mit „Nur Nochmal“. Esc beendet den Modus.",
+          "Covers content tiles for self-testing (headings stay visible). Click a tile to reveal it, mark it \"Known\" (G) or \"Again\" (N), and review open items with \"Only Again\". Press Esc to exit.",
+        )}
       />
       <button
         type="button"
@@ -3181,7 +3247,11 @@ export function BrettFlaeche({
         <button
           type="button"
           className="brett-zum-tutor"
-          title="Ansicht wieder auf den aktuellen Schritt des Tutors ausrichten und automatisch folgen"
+          title={uebersetze(
+            sprache,
+            "Ansicht wieder auf den aktuellen Schritt des Tutors ausrichten und automatisch folgen",
+            "Refocus view on the tutor's current step and follow automatically",
+          )}
           onClick={() => {
             if (kapitel.current.some((id) => kisten.has(id))) return zeigeKapitelJetzt.current();
             folge(true);
@@ -3195,7 +3265,7 @@ export function BrettFlaeche({
             setze((kam) => zumBlick(kam, gemessen.current), true);
           }}
         >
-          Zum Tutor
+          {uebersetze(sprache, "Zum Tutor", "To tutor")}
         </button>
       )}
     </div>
@@ -3214,8 +3284,8 @@ export function BrettFlaeche({
         data-werkzeug={wz}
         tabIndex={0}
         role="region"
-        aria-label={`Brett ${stand.titel}`}
-        aria-roledescription="Brett"
+        aria-label={uebersetze(sprache, `Brett ${stand.titel}`, `Board ${stand.titel}`)}
+        aria-roledescription={uebersetze(sprache, "Brett", "Board")}
         onPointerDown={runter}
         onPointerOver={beruehreKachel}
         onPointerLeave={() => setRandKachel(null)}
@@ -3251,7 +3321,15 @@ export function BrettFlaeche({
           {/* Under the tiles, measured like the connections: a sketch's frame takes what lies at it. */}
           {skizzenRahmen.map(({ id, kiste }) => {
             const k = umSkizze(kiste);
-            return <div key={id} className="brett-skizze" data-titel="Skizze" aria-hidden="true" style={{ left: k.x, top: k.y, width: k.b, height: k.h }} />;
+            return (
+              <div
+                key={id}
+                className="brett-skizze"
+                data-titel={uebersetze(sprache, "Skizze", "Sketch")}
+                aria-hidden="true"
+                style={{ left: k.x, top: k.y, width: k.b, height: k.h }}
+              />
+            );
           })}
           {/* Matrix-Raster frames (title outside above) and unified calculation frames (0.9, WBB1). */}
           {rasterRahmen.map(({ name, h }) => {
@@ -3272,7 +3350,7 @@ export function BrettFlaeche({
               <div
                 key={`rr-${name}`}
                 className="brett-rechenrahmen-box"
-                data-rechenrahmen-titel="Rechnung"
+                data-rechenrahmen-titel={uebersetze(sprache, "Rechnung", "Calculation")}
                 aria-hidden="true"
                 style={{ left: h.x - pad, top: h.y - pad, width: h.b + 2 * pad, height: h.h + 2 * pad }}
               />
@@ -3287,7 +3365,7 @@ export function BrettFlaeche({
                 <g key={v.id} data-verbindung={v.id} style={{ color: farbe(v.farbe) ?? (aktiv ? "var(--accent)" : undefined) }}
                   role={aendern && wz === "schieben" ? "button" : undefined}
                   tabIndex={aendern && wz === "schieben" ? 0 : undefined}
-                  aria-label={v.text || "Verbindung"}
+                  aria-label={v.text || uebersetze(sprache, "Verbindung", "Connection")}
                   aria-pressed={aendern && wz === "schieben" ? aktiv : undefined}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
@@ -3320,7 +3398,7 @@ export function BrettFlaeche({
           {strecken.map(({ v, ecke, zentrum }) => {
             if (v.id === verbindungsEntwurf?.id && aendern && wz === "schieben") {
               return (
-                <input key={v.id} className="brett-eigen" aria-label="Beschriftung der Verbindung"
+                <input key={v.id} className="brett-eigen" aria-label={uebersetze(sprache, "Beschriftung der Verbindung", "Connection label")}
                   autoFocus defaultValue={verbindungsEntwurf.text}
                   style={{ left: zentrum.x, top: zentrum.y, transform: "translate(-50%, -50%)" }}
                   onPointerDown={(e) => e.stopPropagation()}
@@ -3408,8 +3486,16 @@ export function BrettFlaeche({
                     key={`${el.id}-aufdecken`}
                     type="button"
                     className="brett-aufdecken-schleier"
-                    aria-label={mx.buchstabe ? `Kachel ${mx.buchstabe} aufdecken` : "Kachel aufdecken"}
-                    title={mx.buchstabe ? `Kachel ${mx.buchstabe} aufdecken` : "Kachel aufdecken"}
+                    aria-label={
+                      mx.buchstabe
+                        ? uebersetze(sprache, `Kachel ${mx.buchstabe} aufdecken`, `Reveal tile ${mx.buchstabe}`)
+                        : uebersetze(sprache, "Kachel aufdecken", "Reveal tile")
+                    }
+                    title={
+                      mx.buchstabe
+                        ? uebersetze(sprache, `Kachel ${mx.buchstabe} aufdecken`, `Reveal tile ${mx.buchstabe}`)
+                        : uebersetze(sprache, "Kachel aufdecken", "Reveal tile")
+                    }
                     style={{ left: k.x, top: k.y, width: k.b, height: k.h }}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
@@ -3419,7 +3505,7 @@ export function BrettFlaeche({
                       if (aendern) schreibe({ art: "brett_aendere", id: el.id, felder: { aufdecken: null } });
                     }}
                   >
-                    Klick zum Aufdecken
+                    {uebersetze(sprache, "Klick zum Aufdecken", "Click to reveal")}
                   </button>
                 ),
                 mx.buchstabe && (
@@ -3466,7 +3552,21 @@ export function BrettFlaeche({
               {anschluesse(randKiste).map(([cx, cy], i) => (
                 <circle key={i} data-verbinde-von={randBei} data-seite={ANSCHLUSS_SEITEN[i]} cx={cx} cy={cy} r={5 / kam.k} fill="var(--accent)"
                   stroke="var(--paper)" strokeWidth={2 / kam.k} style={{ pointerEvents: "all", cursor: "crosshair" }}>
-                  <title>{`Verbindung ${ANSCHLUSS_SEITEN[i]} ziehen`}</title>
+                  <title>
+                    {uebersetze(
+                      sprache,
+                      `Verbindung ${ANSCHLUSS_SEITEN[i]} ziehen`,
+                      `Drag connection from ${
+                        ANSCHLUSS_SEITEN[i] === "oben"
+                          ? "top"
+                          : ANSCHLUSS_SEITEN[i] === "rechts"
+                            ? "right"
+                            : ANSCHLUSS_SEITEN[i] === "unten"
+                              ? "bottom"
+                              : "left"
+                      }`,
+                    )}
+                  </title>
                 </circle>
               ))}
             </svg>
@@ -3493,7 +3593,13 @@ export function BrettFlaeche({
                       : eigenerText(text, entwurf.x, entwurf.y, neueId());
               // Never a LaTeX error on the whiteboard: his formula is checked before it appears, like the tutor's.
               if (!alt && entwurf.formel && ev && gesetzt("\\displaystyle " + (ev.element as { formel: string }).formel.slice(1, -1), "keins") === null) {
-                setFehler("Diese Formel lässt sich nicht setzen. Sieh das LaTeX noch einmal durch.");
+                setFehler(
+                  uebersetze(
+                    sprache,
+                    "Diese Formel lässt sich nicht setzen. Sieh das LaTeX noch einmal durch.",
+                    "This formula could not be rendered. Please check the LaTeX.",
+                  ),
+                );
                 setEntwurf({ ...entwurf, text });
                 if (vonEnter) feld.focus();
                 return;
@@ -3528,8 +3634,20 @@ export function BrettFlaeche({
             };
             const gemeinsam = {
               className: "brett-eigen",
-              "aria-label": entwurf.gruppe ? "Titel der Gruppe" : entwurf.formel ? "Eigene Formel in LaTeX" : "Eigener Text",
-              placeholder: entwurf.formel ? "LaTeX, Enter setzt die Formel" : entwurf.gruppe ? "Titel der Gruppe" : "Text, Enter legt ihn, Shift+Enter Zeilenumbruch",
+              "aria-label": entwurf.gruppe
+                ? uebersetze(sprache, "Titel der Gruppe", "Group title")
+                : entwurf.formel
+                  ? uebersetze(sprache, "Eigene Formel in LaTeX", "Custom LaTeX formula")
+                  : uebersetze(sprache, "Eigener Text", "Custom text"),
+              placeholder: entwurf.formel
+                ? uebersetze(sprache, "LaTeX, Enter setzt die Formel", "LaTeX, press Enter to render")
+                : entwurf.gruppe
+                  ? uebersetze(sprache, "Titel der Gruppe", "Group title")
+                  : uebersetze(
+                      sprache,
+                      "Text, Enter legt ihn, Shift+Enter Zeilenumbruch",
+                      "Text, Enter to place, Shift+Enter for new line",
+                    ),
               autoFocus: true,
               defaultValue: entwurf.text,
               style: { left: entwurf.x, top: entwurf.y },
@@ -3577,26 +3695,34 @@ export function BrettFlaeche({
               >
                 <button
                   type="button"
-                  aria-label="Beschriftung bearbeiten"
-                  title="Beschriftung bearbeiten"
+                  aria-label={uebersetze(sprache, "Beschriftung bearbeiten", "Edit label")}
+                  title={uebersetze(sprache, "Beschriftung bearbeiten", "Edit label")}
                   onClick={() => bearbeiteVerbindung(verbindung.id)}
                   disabled={verbindung.wer !== "ich"}
                 >
                   <SymbolBild name="stift" />
                 </button>
-                <select aria-label="Richtung" value={verbindung.richtung ?? "ziel"} disabled={verbindung.wer !== "ich"}
-                  onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { richtung: e.currentTarget.value } })}>
-                  <option value="ohne">Ohne Pfeil</option>
-                  <option value="ziel">Ein Pfeil</option>
-                  <option value="beide">Zwei Pfeile</option>
+                <select
+                  aria-label={uebersetze(sprache, "Richtung", "Direction")}
+                  value={verbindung.richtung ?? "ziel"}
+                  disabled={verbindung.wer !== "ich"}
+                  onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { richtung: e.currentTarget.value } })}
+                >
+                  <option value="ohne">{uebersetze(sprache, "Ohne Pfeil", "No arrow")}</option>
+                  <option value="ziel">{uebersetze(sprache, "Ein Pfeil", "One arrow")}</option>
+                  <option value="beide">{uebersetze(sprache, "Zwei Pfeile", "Two arrows")}</option>
                 </select>
-                <select aria-label="Andockpunkt" value={verbindung.seite ?? ""} disabled={verbindung.wer !== "ich"}
-                  onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { seite: e.currentTarget.value || null } })}>
-                  <option value="">Automatisch</option>
-                  <option value="oben">Oben</option>
-                  <option value="rechts">Rechts</option>
-                  <option value="unten">Unten</option>
-                  <option value="links">Links</option>
+                <select
+                  aria-label={uebersetze(sprache, "Andockpunkt", "Anchor point")}
+                  value={verbindung.seite ?? ""}
+                  disabled={verbindung.wer !== "ich"}
+                  onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { seite: e.currentTarget.value || null } })}
+                >
+                  <option value="">{uebersetze(sprache, "Automatisch", "Automatic")}</option>
+                  <option value="oben">{uebersetze(sprache, "Oben", "Top")}</option>
+                  <option value="rechts">{uebersetze(sprache, "Rechts", "Right")}</option>
+                  <option value="unten">{uebersetze(sprache, "Unten", "Bottom")}</option>
+                  <option value="links">{uebersetze(sprache, "Links", "Left")}</option>
                 </select>
               </KachelLeiste>
             );
@@ -3657,7 +3783,13 @@ export function BrettFlaeche({
             onWaehleUrl={(url) => {
               const ev = webKachel(url, entwurf.x, entwurf.y, neueId());
               if (!ev) {
-                setFehler("Bitte eine gültige http- oder https-Adresse eingeben.");
+                setFehler(
+                  uebersetze(
+                    sprache,
+                    "Bitte eine gültige http- oder https-Adresse eingeben.",
+                    "Please enter a valid http or https address.",
+                  ),
+                );
                 return;
               }
               setEntwurf(null);
@@ -3695,16 +3827,20 @@ export function BrettFlaeche({
         />
       )}
       {angabenDraussen.length > 0 && (
-        <aside className="uebung-angaben" aria-label="Angaben und Hinweis">
+        <aside className="uebung-angaben" aria-label={uebersetze(sprache, "Angaben und Hinweis", "Given values and hint")}>
           <div className="uebung-angaben-kopf">
-            <span>Angaben &amp; Hinweis</span>
+            <span>{uebersetze(sprache, "Angaben & Hinweis", "Given & Hint")}</span>
             <button
               type="button"
               aria-expanded={!angabenZu}
-              title={angabenZu ? "Angaben und Hinweise einblenden" : "Angaben und Hinweise einklappen"}
+              title={
+                angabenZu
+                  ? uebersetze(sprache, "Angaben und Hinweise einblenden", "Show given values and hints")
+                  : uebersetze(sprache, "Angaben und Hinweise einklappen", "Collapse given values and hints")
+              }
               onClick={() => setAngabenZu((z) => !z)}
             >
-              {angabenZu ? "Zeigen" : "Einklappen"}
+              {angabenZu ? uebersetze(sprache, "Zeigen", "Show") : uebersetze(sprache, "Einklappen", "Collapse")}
             </button>
           </div>
           {!angabenZu &&
@@ -3726,10 +3862,25 @@ export function BrettFlaeche({
           </p>
         )
       )}
-      {nurLesen && <p className="brett-hinweis gedaempft">Nur Leseansicht. Rechtsklick auf die Fläche schaltet sie aus.</p>}
+      {nurLesen && (
+        <p className="brett-hinweis gedaempft">
+          {uebersetze(
+            sprache,
+            "Nur Leseansicht. Rechtsklick auf die Fläche schaltet sie aus.",
+            "Read-only view. Right-click on the board to turn it off.",
+          )}
+        </p>
+      )}
       {fremde > 0 && (
         <p className="brett-hinweis gedaempft">
-          {fremde} {fremde === 1 ? "Element" : "Elemente"} kennt diese Version nicht
+          {pl(
+            sprache,
+            fremde,
+            `${fremde} Element kennt diese Version nicht`,
+            `${fremde} Elemente kennt diese Version nicht`,
+            "1 element not supported by this version",
+            `${fremde} elements not supported by this version`,
+          )}
         </p>
       )}
       {(hatAufgaben || splitAktiv) && (
@@ -3750,22 +3901,22 @@ export function BrettFlaeche({
             return null;
           }
           const stiftLeiste = (
-            <div className="brett-stift-leiste" role="toolbar" aria-label="Stift-Steuerung">
+            <div className="brett-stift-leiste" role="toolbar" aria-label={uebersetze(sprache, "Stift-Steuerung", "Pen controls")}>
               <button
                 type="button"
                 className="brett-nur-stift"
                 data-testid="brett-nur-stift"
                 aria-pressed={handballen.nurStift}
-                title={nurStiftTooltip(handballen)}
+                title={nurStiftTooltip(handballen, sprache)}
                 onClick={() => setzeNurStift(!handballen.nurStift)}
               >
                 <SymbolBild name="stift" />
-                <span>Nur Stift</span>
+                <span>{uebersetze(sprache, "Nur Stift", "Pen only")}</span>
               </button>
               <button
                 type="button"
-                aria-label="Rückgängig"
-                title="Rückgängig (Strg+Z)"
+                aria-label={uebersetze(sprache, "Rückgängig", "Undo")}
+                title={uebersetze(sprache, "Rückgängig (Strg+Z)", "Undo (Ctrl+Z)")}
                 disabled={undoTiefe === 0}
                 onClick={() => void werkzeug.zurueck(stand.id, aendern).catch((f) => setFehler(String(f)))}
               >
@@ -3773,8 +3924,8 @@ export function BrettFlaeche({
               </button>
               <button
                 type="button"
-                aria-label="Wiederherstellen"
-                title="Wiederherstellen (Strg+Y / Strg+Umschalt+Z)"
+                aria-label={uebersetze(sprache, "Wiederherstellen", "Redo")}
+                title={uebersetze(sprache, "Wiederherstellen (Strg+Y / Strg+Umschalt+Z)", "Redo (Ctrl+Y / Ctrl+Shift+Z)")}
                 disabled={redoTiefe === 0}
                 onClick={() => void werkzeug.vorwaerts(stand.id, aendern).catch((f) => setFehler(String(f)))}
               >

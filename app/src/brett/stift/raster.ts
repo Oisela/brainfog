@@ -3,11 +3,11 @@ import { lies, schreib } from "../../einstellungen/speicher";
 /** Available switchable writing-sheet paper grids. */
 export type SeitenRaster = "kariert" | "liniert" | "punktiert" | "blanko";
 
-export const SEITEN_RASTER: readonly { id: SeitenRaster; label: string }[] = [
-  { id: "kariert", label: "Kariert" },
-  { id: "liniert", label: "Liniert" },
-  { id: "punktiert", label: "Punktiert" },
-  { id: "blanko", label: "Blanko" },
+export const SEITEN_RASTER: readonly { id: SeitenRaster; label: string; labelEn: string }[] = [
+  { id: "kariert", label: "Kariert", labelEn: "Grid" },
+  { id: "liniert", label: "Liniert", labelEn: "Lined" },
+  { id: "punktiert", label: "Punktiert", labelEn: "Dotted" },
+  { id: "blanko", label: "Blanko", labelEn: "Blank" },
 ];
 
 export const STANDARD_RASTER: SeitenRaster = "kariert";

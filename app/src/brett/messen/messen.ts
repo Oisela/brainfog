@@ -5,6 +5,7 @@ import type { FeynmanPruefung } from "../../../../typen/FeynmanPruefung";
 import type { MessErgebnis } from "../../../../typen/MessErgebnis";
 import type { Messung } from "../../../../typen/Messung";
 import type { VorbereitungWas } from "../../../../typen/VorbereitungWas";
+import { leseAppSprache, pl, uebersetze, type AppSprache } from "../../einstellungen/appSprache";
 
 export interface FeynmanPunktEingabe {
   id: string;
@@ -77,29 +78,35 @@ export const SKIZZE_BILD_MAX_BYTES = 2 * 1024 * 1024;
 const SKIZZE_BILD_ENDUNG = /\.(png|jpe?g|webp)$/i;
 
 /** Validates file type (falls back to extension when the picker omits MIME) and byte limit. */
-export function pruefeSkizzeBild(datei: Pick<File, "name" | "type" | "size">): string | null {
+export function pruefeSkizzeBild(
+  datei: Pick<File, "name" | "type" | "size">,
+  sprache: AppSprache = leseAppSprache(),
+): string | null {
   const typOk = datei.type
     ? (SKIZZE_BILD_TYPEN as readonly string[]).includes(datei.type.toLowerCase())
     : SKIZZE_BILD_ENDUNG.test(datei.name);
-  if (!typOk) return "Nur PNG, JPEG oder WebP sind erlaubt.";
-  if (datei.size <= 0) return "Die Bilddatei ist leer.";
-  if (datei.size > SKIZZE_BILD_MAX_BYTES) return "Das Bild ist zu groß (höchstens 2 MB).";
+  if (!typOk) return uebersetze(sprache, "Nur PNG, JPEG oder WebP sind erlaubt.", "Only PNG, JPEG, or WebP are allowed.");
+  if (datei.size <= 0) return uebersetze(sprache, "Die Bilddatei ist leer.", "The image file is empty.");
+  if (datei.size > SKIZZE_BILD_MAX_BYTES) {
+    return uebersetze(sprache, "Das Bild ist zu groß (höchstens 2 MB).", "The image is too large (max. 2 MB).");
+  }
   return null;
 }
 
-export function leseSkizzeBildBase64(datei: File): Promise<string> {
+export function leseSkizzeBildBase64(datei: File, sprache: AppSprache = leseAppSprache()): Promise<string> {
   return new Promise((fertig, fehler) => {
     const leser = new FileReader();
+    const bildFehler = () => new Error(uebersetze(sprache, "Bild nicht lesbar.", "Image could not be read."));
     leser.onload = () => {
       const ergebnis = typeof leser.result === "string" ? leser.result : "";
       const komma = ergebnis.indexOf(",");
       if (komma < 0) {
-        fehler(new Error("Bild nicht lesbar."));
+        fehler(bildFehler());
         return;
       }
       fertig(ergebnis.slice(komma + 1));
     };
-    leser.onerror = () => fehler(new Error("Bild nicht lesbar."));
+    leser.onerror = () => fehler(bildFehler());
     leser.readAsDataURL(datei);
   });
 }
@@ -153,7 +160,7 @@ function saubererTitel(text: string): string | null {
   return `${sauber.slice(0, MAX_PUNKT_ZEICHEN - 1).trimEnd()}…`;
 }
 
-function verbinde(namen: string[]): string {
+function verbinde(namen: string[], sprache: AppSprache): string {
   const eindeutig = [...new Set(namen.map((n) => n.trim()).filter(Boolean))];
   const sichtbar = eindeutig.slice(0, 3);
   const rest = eindeutig.length - sichtbar.length;
@@ -161,29 +168,50 @@ function verbinde(namen: string[]): string {
     sichtbar.length <= 1
       ? (sichtbar[0] ?? "")
       : `${sichtbar.slice(0, -1).join(", ")} & ${sichtbar.at(-1)}`;
-  return rest > 0 ? `${basis} (+${rest} weitere)` : basis;
+  return rest > 0 ? `${basis} (+${rest} ${uebersetze(sprache, "weitere", "more")})` : basis;
 }
 
-function zaehlZusammenfassung(fehltZahl: number, sitztZahl: number): string {
-  const fehlt = fehltZahl === 1 ? "1 Thema wird" : `${fehltZahl} Themen werden`;
-  const sitztKurz = sitztZahl === 1 ? "1 Thema" : `${sitztZahl} Themen`;
+function zaehlZusammenfassung(fehltZahl: number, sitztZahl: number, sprache: AppSprache): string {
+  const fehlt = pl(sprache, fehltZahl, "1 Thema wird", `${fehltZahl} Themen werden`, "1 topic will be", `${fehltZahl} topics will be`);
+  const sitztKurz = pl(sprache, sitztZahl, "1 Thema", `${sitztZahl} Themen`, "1 topic", `${sitztZahl} topics`);
   if (fehltZahl > 0 && sitztZahl > 0) {
-    return `Vorwissen übernommen: ${fehlt} zuerst erklärt, ${sitztKurz} kürzer.`;
+    return uebersetze(
+      sprache,
+      `Vorwissen übernommen: ${fehlt} zuerst erklärt, ${sitztKurz} kürzer.`,
+      `Prior knowledge applied: ${fehlt} explained first, ${sitztKurz} kept brief.`,
+    );
   }
   if (fehltZahl > 0) {
-    return `Vorwissen übernommen: ${fehlt} zuerst erklärt.`;
+    return uebersetze(
+      sprache,
+      `Vorwissen übernommen: ${fehlt} zuerst erklärt.`,
+      `Prior knowledge applied: ${fehlt} explained first.`,
+    );
   }
   if (sitztZahl > 0) {
-    return `Vorwissen übernommen: ${sitztZahl === 1 ? "1 Thema sitzt" : `${sitztZahl} Themen sitzen`} – wird kürzer gehalten.`;
+    const sitztVoll = pl(sprache, sitztZahl, "1 Thema sitzt", `${sitztZahl} Themen sitzen`, "1 topic is solid", `${sitztZahl} topics are solid`);
+    return uebersetze(
+      sprache,
+      `Vorwissen übernommen: ${sitztVoll} – wird kürzer gehalten.`,
+      `Prior knowledge applied: ${sitztVoll} — will be kept brief.`,
+    );
   }
-  return "Übernommen: Antworten fließen in die Lektion ein.";
+  return uebersetze(
+    sprache,
+    "Übernommen: Antworten fließen in die Lektion ein.",
+    "Applied: answers will shape the lesson.",
+  );
 }
 
 /**
  * UG1828 / #2022: short, concrete plain-text summary of what Messen took over from the learner's
  * answers (clean concept titles when available, otherwise clean topic counts — never raw LaTeX question text).
  */
-export function messenZusammenfassung(_messung: Messung, ergebnis: MessErgebnis): string {
+export function messenZusammenfassung(
+  _messung: Messung,
+  ergebnis: MessErgebnis,
+  sprache: AppSprache = leseAppSprache(),
+): string {
   const fehltNamen = ergebnis.fehlt.map((k) => saubererTitel(k.titel));
   const sitztNamen = ergebnis.sitzt.map((k) => saubererTitel(k.titel));
   const alleNamenSauber =
@@ -191,21 +219,33 @@ export function messenZusammenfassung(_messung: Messung, ergebnis: MessErgebnis)
     fehltNamen.every((n): n is string => n !== null) &&
     sitztNamen.every((n): n is string => n !== null);
   if (alleNamenSauber) {
-    const fehltText = verbinde(fehltNamen);
-    const sitztText = verbinde(sitztNamen);
+    const fehltText = verbinde(fehltNamen, sprache);
+    const sitztText = verbinde(sitztNamen, sprache);
     if (fehltText && sitztText) {
-      return `Übernommen: ${fehltText} zuerst erklären; ${sitztText} kürzer.`;
+      return uebersetze(
+        sprache,
+        `Übernommen: ${fehltText} zuerst erklären; ${sitztText} kürzer.`,
+        `Applied: explain ${fehltText} first; keep ${sitztText} brief.`,
+      );
     }
     if (fehltText) {
-      return `Übernommen: ${fehltText} zuerst erklären.`;
+      return uebersetze(
+        sprache,
+        `Übernommen: ${fehltText} zuerst erklären.`,
+        `Applied: explain ${fehltText} first.`,
+      );
     }
     if (sitztText) {
-      return `Übernommen: ${sitztText} sitzt – wird kürzer gehalten.`;
+      return uebersetze(
+        sprache,
+        `Übernommen: ${sitztText} sitzt – wird kürzer gehalten.`,
+        `Applied: ${sitztText} already solid — will be kept brief.`,
+      );
     }
   }
   const fehltZahl = ergebnis.fehlt.length || ergebnis.fragen.filter((f) => !f.richtig).length;
   const sitztZahl = ergebnis.sitzt.length || ergebnis.fragen.filter((f) => f.richtig).length;
-  return zaehlZusammenfassung(fehltZahl, sitztZahl);
+  return zaehlZusammenfassung(fehltZahl, sitztZahl, sprache);
 }
 
 let offene: OffeneMessung[] = [];

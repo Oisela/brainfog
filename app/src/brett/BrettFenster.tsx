@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { aufgeraeumt, mindmap, raeumeAuf } from "./abschluss";
 import { tauriBrettApi, useBrett, type BrettApi, type BrettEreignis } from "./api";
 import { abgehakt, letzterBlock, offeneFrage, teileDerKacheln } from "./block";
@@ -27,6 +28,7 @@ function blattZuletzt(v: BrettEreignis[]): boolean {
  * A block the tutor prepared plays in the tempo (A2); once confirmed it stays, done, until the next comes.
  */
 export function BrettFenster({ id, api = tauriBrettApi }: { id: string; api?: BrettApi }) {
+  const [sprache] = useAppSprache();
   const { stand: gelesen, fehler } = useBrett(api, id);
   // What `anhaengen` gives back is shown at once (audit finding 5); the watch's echo of the same
   // state keeps the object, so the board does not paint anew.
@@ -135,6 +137,6 @@ export function BrettFenster({ id, api = tauriBrettApi }: { id: string; api?: Br
       <BrettAbspielen stand={gezeigt} block={lage.block} bestaetigt={lage.bestaetigt} aufBlatt={lage.aufBlatt} aendern={karte ? undefined : aendern} teile={lage.teile} />
     </AbgehaktKontext.Provider>
   ) : (
-    <p className="gedaempft">Brett lädt …</p>
+    <p className="gedaempft">{uebersetze(sprache, "Brett lädt …", "Loading board …")}</p>
   );
 }

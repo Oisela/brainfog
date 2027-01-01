@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import type { Kiste } from "../geometrie";
 import {
   abdeckBox,
@@ -188,6 +189,7 @@ export function AbdeckLeiste({
   onAlleAufdecken: () => void;
   onBeenden: () => void;
 }) {
+  const [sprache] = useAppSprache();
   const kontext = ABDECK_KONTEXT.get(onAlleAbdecken)?.current;
   const gewusst = gewusstProp ?? kontext?.anzahlGewusst ?? 0;
   const nochmal = nochmalProp ?? kontext?.anzahlNochmal ?? 0;
@@ -214,57 +216,69 @@ export function AbdeckLeiste({
       ref={wurzel}
       className="brett-abdeck-leiste"
       role="toolbar"
-      aria-label="Abdeck-Modus"
+      aria-label={uebersetze(sprache, "Abdeck-Modus", "Cover mode")}
       data-testid="brett-abdeck-leiste"
     >
       <span className="brett-abdeck-zaehler" aria-live="polite" data-testid="brett-abdeck-zaehler">
-        {aufgedeckt} / {gesamt} offen
+        {aufgedeckt} / {gesamt} {uebersetze(sprache, "offen", "revealed")}
       </span>
       <span
         className="brett-abdeck-bewertung-zaehler"
         aria-live="polite"
         data-testid="brett-abdeck-bewertung-zaehler"
       >
-        Gewusst: {gewusst} · Nochmal: {nochmal}
+        {uebersetze(sprache, `Gewusst: ${gewusst} · Nochmal: ${nochmal}`, `Known: ${gewusst} · Again: ${nochmal}`)}
       </span>
       <button
         type="button"
-        aria-label="Nur als Nochmal markierte Kacheln abdecken"
-        title="Nur als Nochmal markierte Kacheln für eine Wiederhol-Runde wieder abdecken"
+        aria-label={uebersetze(sprache, "Nur als Nochmal markierte Kacheln abdecken", "Cover only tiles marked Again")}
+        title={uebersetze(
+          sprache,
+          "Nur als Nochmal markierte Kacheln für eine Wiederhol-Runde wieder abdecken",
+          "Re-cover only tiles marked Again for a repeat round",
+        )}
         data-testid="brett-abdeck-nur-nochmal"
         disabled={nochmal === 0 || !nurNochmal}
         onClick={nurNochmal}
       >
-        Nur Nochmal
+        {uebersetze(sprache, "Nur Nochmal", "Only Again")}
       </button>
       <button
         type="button"
-        aria-label="Alle Kacheln abdecken"
-        title="Alle Kacheln wieder abdecken (Bewertungen zurücksetzen)"
+        aria-label={uebersetze(sprache, "Alle Kacheln abdecken", "Cover all tiles")}
+        title={uebersetze(
+          sprache,
+          "Alle Kacheln wieder abdecken (Bewertungen zurücksetzen)",
+          "Cover all tiles again (reset ratings)",
+        )}
         data-testid="brett-abdeck-alle-zu"
         disabled={aufgedeckt === 0}
         onClick={onAlleAbdecken}
       >
-        Alle zu
+        {uebersetze(sprache, "Alle zu", "Cover all")}
       </button>
       <button
         type="button"
-        aria-label="Alle Kacheln aufdecken"
-        title="Alle verdeckten Kacheln aufdecken"
+        aria-label={uebersetze(sprache, "Alle Kacheln aufdecken", "Reveal all tiles")}
+        title={uebersetze(sprache, "Alle verdeckten Kacheln aufdecken", "Reveal all covered tiles")}
         data-testid="brett-abdeck-alle-auf"
         disabled={gesamt === 0 || aufgedeckt >= gesamt}
         onClick={onAlleAufdecken}
       >
-        Alle auf
+        {uebersetze(sprache, "Alle auf", "Reveal all")}
       </button>
       <button
         type="button"
-        aria-label="Abdeck-Modus beenden"
-        title="Abdeck-Modus beenden und alle Kacheln normal anzeigen (Esc)"
+        aria-label={uebersetze(sprache, "Abdeck-Modus beenden", "Exit cover mode")}
+        title={uebersetze(
+          sprache,
+          "Abdeck-Modus beenden und alle Kacheln normal anzeigen (Esc)",
+          "Exit cover mode and show all tiles normally (Esc)",
+        )}
         data-testid="brett-abdeck-beenden"
         onClick={onBeenden}
       >
-        Beenden
+        {uebersetze(sprache, "Beenden", "Exit")}
       </button>
     </div>
   );
@@ -356,6 +370,7 @@ export function AbdeckEbene({
   onUmschalten: (id: string) => void;
   onBewerten?: (id: string, wert: SelbstBewertung) => void;
 }) {
+  const [sprache] = useAppSprache();
   const kontext = ABDECK_KONTEXT.get(onUmschalten)?.current;
   const bewertungen = bewertungenProp ?? kontext?.bewertungen ?? LEER_BEWERTUNGEN;
   const bewerten = onBewerten ?? kontext?.bewerten;
@@ -369,7 +384,7 @@ export function AbdeckEbene({
         const k = abdeckBox(el, kisten.get(el.id));
         const istAuf = aufgedeckt.has(el.id);
         const bewertung = istAuf ? bewertungen.get(el.id) : undefined;
-        const name = kachelBezeichnung(el);
+        const name = kachelBezeichnung(el, sprache);
         return (
           <div
             key={el.id}
@@ -403,8 +418,8 @@ export function AbdeckEbene({
                   data-bewerten-fuer={el.id}
                   data-bewertung="gewusst"
                   aria-pressed={bewertung === "gewusst"}
-                  aria-label={`${name} als Gewusst markieren`}
-                  title={`${name} als Gewusst markieren (Taste G)`}
+                  aria-label={uebersetze(sprache, `${name} als Gewusst markieren`, `Mark ${name} as Known`)}
+                  title={uebersetze(sprache, `${name} als Gewusst markieren (Taste G)`, `Mark ${name} as Known (key G)`)}
                   onClick={(e) => {
                     e.stopPropagation();
                     bewerten(el.id, "gewusst");
@@ -417,7 +432,7 @@ export function AbdeckEbene({
                     }
                   }}
                 >
-                  <span aria-hidden="true">✓</span> <span className="brett-abdeckung-wort">Gewusst</span>
+                  <span aria-hidden="true">✓</span> <span className="brett-abdeckung-wort">{uebersetze(sprache, "Gewusst", "Known")}</span>
                 </button>
                 <button
                   type="button"
@@ -425,8 +440,8 @@ export function AbdeckEbene({
                   data-bewerten-fuer={el.id}
                   data-bewertung="nochmal"
                   aria-pressed={bewertung === "nochmal"}
-                  aria-label={`${name} als Nochmal markieren`}
-                  title={`${name} als Nochmal markieren (Taste N)`}
+                  aria-label={uebersetze(sprache, `${name} als Nochmal markieren`, `Mark ${name} as Again`)}
+                  title={uebersetze(sprache, `${name} als Nochmal markieren (Taste N)`, `Mark ${name} as Again (key N)`)}
                   onClick={(e) => {
                     e.stopPropagation();
                     bewerten(el.id, "nochmal");
@@ -439,7 +454,7 @@ export function AbdeckEbene({
                     }
                   }}
                 >
-                  <span aria-hidden="true">↺</span> <span className="brett-abdeckung-wort">Nochmal</span>
+                  <span aria-hidden="true">↺</span> <span className="brett-abdeckung-wort">{uebersetze(sprache, "Nochmal", "Again")}</span>
                 </button>
               </>
             )}
@@ -449,11 +464,23 @@ export function AbdeckEbene({
               data-abdeckung-fuer={el.id}
               data-aufgedeckt={istAuf ? "true" : "false"}
               aria-pressed={istAuf}
-              aria-label={istAuf ? `${name} wieder abdecken` : `${name} aufdecken`}
+              aria-label={
+                istAuf
+                  ? uebersetze(sprache, `${name} wieder abdecken`, `Cover ${name} again`)
+                  : uebersetze(sprache, `${name} aufdecken`, `Reveal ${name}`)
+              }
               title={
                 istAuf
-                  ? `${name} wieder abdecken (G: Gewusst, N: Nochmal)`
-                  : `${name} aufdecken (Klick, Enter oder Leertaste) – danach mit Gewusst (G) oder Nochmal (N) bewerten`
+                  ? uebersetze(
+                      sprache,
+                      `${name} wieder abdecken (G: Gewusst, N: Nochmal)`,
+                      `Cover ${name} again (G: Known, N: Again)`,
+                    )
+                  : uebersetze(
+                      sprache,
+                      `${name} aufdecken (Klick, Enter oder Leertaste) – danach mit Gewusst (G) oder Nochmal (N) bewerten`,
+                      `Reveal ${name} (click, Enter, or Space) — then rate Known (G) or Again (N)`,
+                    )
               }
               onClick={(e) => {
                 e.stopPropagation();
@@ -469,7 +496,7 @@ export function AbdeckEbene({
             >
               {istAuf && <AbdeckSymbol />}
               <span className={istAuf ? "brett-abdeckung-wort" : "brett-abdeckung-hinweis"}>
-                {istAuf ? "Abdecken" : `${name} aufdecken`}
+                {istAuf ? uebersetze(sprache, "Abdecken", "Cover") : uebersetze(sprache, `${name} aufdecken`, `Reveal ${name}`)}
               </span>
             </button>
           </div>
