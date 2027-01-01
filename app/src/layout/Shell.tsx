@@ -47,7 +47,9 @@ import { ReiterLinks } from "./ReiterLinks";
 import { TESTVAULT_TAG_EVENT } from "./TestvaultRahmen";
 import { RundgangDialog } from "../einfuehrung/RundgangDialog";
 import { TastaturHilfe } from "../tastatur/TastaturHilfe";
-import { aktionFuer, wendeAn, type ShellZustand } from "./tastatur";
+import { Befehlspalette } from "./Befehlspalette";
+import { standardBefehle, type BefehlEintrag } from "./befehlspalette";
+import { aktionFuer, istImeKomposition, wendeAn, type ShellZustand } from "./tastatur";
 
 interface Props {
   inhalt: (ansicht: AnsichtId) => ReactNode;
@@ -91,6 +93,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
   const [leistenKlick, setLeistenKlick] = useState(0);
   const [fachOffen, setFachOffen] = useState<FachOffen | null>(null);
   const [rundgangOffen, setRundgangOffen] = useState(false);
+  const [befehlspaletteOffen, setBefehlspaletteOffen] = useState(false);
   const vaultRoot = useContext(VaultContext)?.vault.root;
   const notizNavigation: NotizNavigation = useMemo(
     () => ({
@@ -224,7 +227,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
       // A view that consumed the key (e.g. Esc in a text field) has the last word.
       // Held keys would toggle focus mode back and forth. Modal dialogs own global shortcuts (#1765),
       // except Feedback which is handled above in capture phase (#1807, #2402).
-      if (e.defaultPrevented || e.repeat) return;
+      if (e.defaultPrevented || e.repeat || istImeKomposition(e)) return;
       const aktion = aktionFuer(e);
       if (!aktion || aktion.art === "feedback") return;
       if (obersterDialog()) return;
@@ -232,6 +235,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
       if (!neu) return;
       e.preventDefault();
       if (aktion.art === "wechsler") notizWechsler.oeffne();
+      else if (aktion.art === "befehlspalette") setBefehlspaletteOffen(true);
       else setZ(neu);
     }
     window.addEventListener("keydown", onFeedbackKey, { capture: true });
@@ -274,6 +278,29 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
     setFachZiel(null);
     setLeistenKlick((n) => n + 1);
     setZ((s) => ({ ...s, ansicht: id }));
+  };
+
+  const palettenBefehle = useMemo(
+    () => standardBefehle({ fokus: true, rundgang: true, feedback: true }),
+    [],
+  );
+
+  const fuehreBefehlAus = (befehl: BefehlEintrag) => {
+    if (befehl.id.startsWith("ansicht:")) {
+      waehle(befehl.id.slice("ansicht:".length) as AnsichtId);
+      return;
+    }
+    if (befehl.id === "aktion:fokus") {
+      setZ((s) => ({ ...s, fokus: !s.fokus }));
+      return;
+    }
+    if (befehl.id === "aktion:feedback") {
+      setZ((s) => ({ ...s, feedback: true }));
+      return;
+    }
+    if (befehl.id === "hilfe:rundgang") {
+      setRundgangOffen(true);
+    }
   };
 
   return (
@@ -363,6 +390,13 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
         offen={rundgangOffen}
         onSchliessen={() => setRundgangOffen(false)}
         onOeffneBereich={waehle}
+        fallbackFokus={() => hauptRef.current}
+      />
+      <Befehlspalette
+        offen={befehlspaletteOffen}
+        befehle={palettenBefehle}
+        onAusfuehren={fuehreBefehlAus}
+        onSchliessen={() => setBefehlspaletteOffen(false)}
         fallbackFokus={() => hauptRef.current}
       />
     </div>

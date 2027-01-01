@@ -691,4 +691,34 @@ describe("address #einstellungen/<seite>", () => {
       act(() => setzeAppSprache("de"));
     }
   });
+
+  it("opens and toggles the global command palette with Ctrl+K and switches views via Enter", async () => {
+    await zeige();
+    expect(document.body.querySelector('[data-testid="befehlspalette"]')).toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(document.body.querySelector('[data-testid="befehlspalette"]')).not.toBeNull();
+
+    // Pressing Ctrl+K again toggles the palette closed.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(document.body.querySelector('[data-testid="befehlspalette"]')).toBeNull();
+
+    // Reopen, move to second entry ("Tutor") and press Enter to switch view.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    const feld = document.body.querySelector<HTMLInputElement>('[data-testid="befehlspalette-feld"]')!;
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(document.body.querySelector('[data-testid="befehlspalette"]')).toBeNull();
+    expect(ziel.querySelector(".shell")?.getAttribute("data-ansicht")).toBe("tutor");
+  });
 });
