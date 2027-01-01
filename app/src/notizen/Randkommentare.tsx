@@ -9,6 +9,7 @@ import {
   type VorschlagEintrag,
   type VorschlagListe,
 } from "../api";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { Formeltext } from "../markdown/Formeltext";
 import { istKommentarKuerzel, type VorschlagSteuerung } from "./editor/vorschlaege";
 import { ABFRAGE_MS, markierungen, wer } from "./Vorschlaege";
@@ -100,6 +101,8 @@ export interface RandkommentareOptionen {
 }
 
 export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: RandkommentareOptionen) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [liste, setListe] = useState<VorschlagListe | null>(null);
   const [aktivId, setAktivId] = useState<string | null>(null);
   const [entwurf, setEntwurf] = useState<Entwurf | null>(null);
@@ -372,22 +375,22 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
         type="button"
         className="klein"
         data-testid="kommentieren-knopf"
-        title="Markierten Text kommentieren (Alt+C)"
+        title={tr("Markierten Text kommentieren (Alt+C)", "Comment on selected text (Alt+C)")}
         onMouseDown={(e) => e.preventDefault()}
         onClick={starteKommentar}
       >
-        Kommentieren
+        {tr("Kommentieren", "Comment")}
       </button>
       {schmal && (offene.length > 0 || erledigte.length > 0 || veraltete.length > 0) && (
         <button
           type="button"
           className="klein kommentar-schmal-knopf"
           data-testid="kommentare-schmal-knopf"
-          title="Kommentare ein- oder ausblenden"
+          title={tr("Kommentare ein- oder ausblenden", "Toggle comments")}
           aria-expanded={schmalOffen}
           onClick={() => setSchmalOffen((o) => !o)}
         >
-          Kommentare ({offene.length})
+          {tr("Kommentare", "Comments")} ({offene.length})
         </button>
       )}
     </span>
@@ -411,27 +414,35 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
         onClick={() => karteWaehlen(e.id)}
       >
         <header className="kommentar-karte-kopf">
-          <span className="klein gedaempft">{wer(e.von, e.client)}</span>
-          {e.stelle && <span className="klein gedaempft">Zeile {e.stelle.zeile}</span>}
+          <span className="klein gedaempft">{wer(e.von, e.client, sprache)}</span>
+          {e.stelle && <span className="klein gedaempft">{tr(`Zeile ${e.stelle.zeile}`, `Line ${e.stelle.zeile}`)}</span>}
           {istOffen && (
             <button
               type="button"
               className="klein kommentar-erledigen"
               data-testid="kommentar-erledigen"
-              title="Kommentar erledigen"
+              title={tr("Kommentar erledigen", "Resolve comment")}
               disabled={arbeitet}
               onClick={(ev) => {
                 ev.stopPropagation();
                 void erledigen(e.id);
               }}
             >
-              ✓ Erledigen
+              {tr("✓ Erledigen", "✓ Resolve")}
             </button>
           )}
         </header>
         {e.anker && (
           <p className="kommentar-zitat klein gedaempft">
-            „<Formeltext text={e.anker.text} />“
+            {sprache === "en" ? (
+              <>
+                "<Formeltext text={e.anker.text} />"
+              </>
+            ) : (
+              <>
+                „<Formeltext text={e.anker.text} />“
+              </>
+            )}
           </p>
         )}
         <p className="kommentar-text">
@@ -441,7 +452,7 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
           <ul className="kommentar-antworten">
             {e.antworten.map((a, i) => (
               <li key={i} className="klein kommentar-antwort">
-                <strong>{wer(a.von)}:</strong> <Formeltext text={a.text} />
+                <strong>{wer(a.von, null, sprache)}:</strong> <Formeltext text={a.text} />
               </li>
             ))}
           </ul>
@@ -449,12 +460,12 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
         <div className="kommentar-aktionen" onClick={(ev) => ev.stopPropagation()}>
           {e.status === "veraltet" && (
             <button type="button" className="klein" disabled={arbeitet} onClick={() => void erledigen(e.id)}>
-              Erledigen
+              {tr("Erledigen", "Resolve")}
             </button>
           )}
           {e.status === "erledigt" && (
             <button type="button" className="klein" disabled={arbeitet} onClick={() => void wiederOeffnen(e.id)}>
-              Wieder öffnen
+              {tr("Wieder öffnen", "Reopen")}
             </button>
           )}
           <button
@@ -466,7 +477,7 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
               setAntwortText("");
             }}
           >
-            Antworten
+            {tr("Antworten", "Reply")}
           </button>
         </div>
         {antwortFuer === e.id && (
@@ -476,10 +487,10 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
             onSubmit={(ev) => void antwortSenden(ev, e.id)}
           >
             <textarea
-              aria-label="Antwort"
+              aria-label={tr("Antwort", "Reply")}
               data-testid="kommentar-antwort-eingabe"
               rows={2}
-              placeholder="Antwort schreiben …"
+              placeholder={tr("Antwort schreiben …", "Write a reply …")}
               value={antwortText}
               autoFocus
               onChange={(ev) => setAntwortText(ev.target.value)}
@@ -495,7 +506,7 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
             />
             <div className="kommentar-form-knoepfe">
               <button type="button" className="klein" onClick={() => setAntwortFuer(null)}>
-                Abbrechen
+                {tr("Abbrechen", "Cancel")}
               </button>
               <button
                 type="submit"
@@ -503,7 +514,7 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
                 data-testid="kommentar-antwort-senden"
                 disabled={arbeitet || !antwortText.trim()}
               >
-                Senden
+                {tr("Senden", "Send")}
               </button>
             </div>
           </form>
@@ -523,13 +534,15 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
         onSubmit={(ev) => void speichern(ev)}
       >
         <p className="kommentar-zitat klein gedaempft">
-          {entwurf.anker ? `„${entwurf.anker.text}“` : "Kommentar zum Dokument"}
+          {entwurf.anker
+            ? tr(`„${entwurf.anker.text}“`, `"${entwurf.anker.text}"`)
+            : tr("Kommentar zum Dokument", "Comment on document")}
         </p>
         <textarea
-          aria-label="Kommentar"
+          aria-label={tr("Kommentar", "Comment")}
           data-testid="kommentar-eingabe"
           rows={3}
-          placeholder="Kommentar schreiben …"
+          placeholder={tr("Kommentar schreiben …", "Write a comment …")}
           value={entwurfText}
           autoFocus
           onChange={(ev) => setEntwurfText(ev.target.value)}
@@ -545,7 +558,7 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
         />
         <div className="kommentar-form-knoepfe">
           <button type="button" className="klein" data-testid="kommentar-abbrechen" onClick={abbrechen}>
-            Abbrechen
+            {tr("Abbrechen", "Cancel")}
           </button>
           <button
             type="submit"
@@ -553,7 +566,7 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
             data-testid="kommentar-speichern"
             disabled={arbeitet || !entwurfText.trim()}
           >
-            Kommentar speichern
+            {tr("Kommentar speichern", "Save comment")}
           </button>
         </div>
       </form>
@@ -564,13 +577,17 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
     <>
       {veraltete.length > 0 && (
         <details className="kommentar-gruppe">
-          <summary className="klein gedaempft">Stelle geändert ({veraltete.length})</summary>
+          <summary className="klein gedaempft">
+            {tr("Stelle geändert", "Passage changed")} ({veraltete.length})
+          </summary>
           <div className="kommentar-stapel">{veraltete.map((e) => renderKarte(e, false))}</div>
         </details>
       )}
       {erledigte.length > 0 && (
         <details className="kommentar-gruppe">
-          <summary className="klein gedaempft">Erledigt ({erledigte.length})</summary>
+          <summary className="klein gedaempft">
+            {tr("Erledigt", "Resolved")} ({erledigte.length})
+          </summary>
           <div className="kommentar-stapel">{erledigte.map((e) => renderKarte(e, false))}</div>
         </details>
       )}
@@ -581,13 +598,13 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
     schmalOffen ? (
       <aside
         className="kommentar-rand-panel"
-        aria-label="Kommentare"
+        aria-label={tr("Kommentare", "Comments")}
         data-testid="kommentar-rand-panel"
       >
         <div className="kommentar-panel-kopf">
-          <h3>Kommentare</h3>
+          <h3>{tr("Kommentare", "Comments")}</h3>
           <button type="button" className="klein" onClick={() => setSchmalOffen(false)}>
-            Schließen
+            {tr("Schließen", "Close")}
           </button>
         </div>
         {fehler && (
@@ -603,7 +620,7 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
       </aside>
     ) : null
   ) : (
-    <aside className="kommentar-rand" aria-label="Randkommentare" data-testid="kommentar-rand">
+    <aside className="kommentar-rand" aria-label={tr("Randkommentare", "Margin comments")} data-testid="kommentar-rand">
       {fehler && (
         <p className="klein fehler" role="alert">
           {fehler}

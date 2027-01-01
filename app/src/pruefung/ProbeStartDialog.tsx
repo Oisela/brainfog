@@ -3,6 +3,7 @@ import { altpruefungen, faecherUebersicht, probeAufgaben, type FachZeile, type T
 import { lektionFenster } from "../brett/lektion";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
+import { leseAppSprache, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { useNavigation } from "../layout/navigation";
 import { MuendlichDialog } from "./MuendlichDialog";
 import { hatErlaubteHilfsmittel, type SchreibModus } from "./PruefKopfLeiste";
@@ -143,6 +144,8 @@ export function ProbeStartDialog({
   initialOffen?: boolean;
   initialDetail?: ProbeStartDetail;
 }) {
+  const [sprache] = useAppSprache();
+  const tx = (de: string, en: string) => uebersetze(sprache, de, en);
   const { geheZu } = useNavigation();
   const [offen, setOffen] = useState(initialOffen);
   const [detail, setDetail] = useState<ProbeStartDetail>(initialDetail ?? {});
@@ -192,14 +195,16 @@ export function ProbeStartDialog({
     const onFortsetzen = (ev: Event) => {
       const p = (ev as CustomEvent<AktiveSchriftlicheProbe | undefined>).detail;
       if (!p) return;
-      const fachLabel = p.fach_name && !istUlid(p.fach_name) ? p.fach_name : "Allgemein";
+      const aktSprache = leseAppSprache();
+      const fachLabel =
+        p.fach_name && !istUlid(p.fach_name) ? p.fach_name : uebersetze(aktSprache, "Allgemein", "General");
       setOffen(false);
       setStartFehler(null);
       setAktiv({
         art: "schriftlich",
         probeId: p.probe_id,
         hatBackendProbe: true,
-        titel: `Probeprüfung · ${fachLabel}`,
+        titel: uebersetze(aktSprache, `Probeprüfung · ${fachLabel}`, `Mock exam · ${fachLabel}`),
         cortex: fachLabel,
         quelleLabel: p.titel || null,
         aufgespart: p.aufgespart,
@@ -303,10 +308,11 @@ export function ProbeStartDialog({
     ? detail.hilfsmittelText
     : erlaubt
       ? hilfsmittel.join(", ")
-      : "Keine Hilfsmittel erlaubt";
+      : tx("Keine Hilfsmittel erlaubt", "No aids allowed");
 
+  const allgemeinLabel = tx("Allgemein", "General");
   const rawCortex = detail.cortex?.trim() ?? "";
-  const fachName = aufgeloesterFachName || (rawCortex && !istUlid(rawCortex) ? rawCortex : "Allgemein");
+  const fachName = aufgeloesterFachName || (rawCortex && !istUlid(rawCortex) ? rawCortex : allgemeinLabel);
   const quelleName = detail.pfad?.trim() || detail.datei?.trim() || null;
   const hatAufgaben = Boolean(detail.aufgaben && detail.aufgaben.length > 0);
   const effektivePruefungId = detail.pruefungId?.trim() || gewaehltePruefungId.trim();
@@ -344,7 +350,12 @@ export function ProbeStartDialog({
       }
 
       if (!kannSchriftlichStarten) {
-        setStartFehler("Bitte zuerst eine Altprüfung mit Aufgaben auswählen oder auf „Mündlich“ wechseln.");
+        setStartFehler(
+          tx(
+            "Bitte zuerst eine Altprüfung mit Aufgaben auswählen oder auf „Mündlich“ wechseln.",
+            "Please select a past exam with tasks first or switch to “Oral”.",
+          ),
+        );
         return;
       }
 
@@ -375,16 +386,16 @@ export function ProbeStartDialog({
         }
       }
       if (teile.length === 0) {
-        setStartFehler("Für diese Prüfung sind keine Aufgaben hinterlegt.");
+        setStartFehler(tx("Für diese Prüfung sind keine Aufgaben hinterlegt.", "No tasks are stored for this exam."));
         return;
       }
-      const effektiverFachName = fachName !== "Allgemein" ? fachName : gewaehltePruefung?.fachTitel || "Allgemein";
+      const effektiverFachName = fachName !== allgemeinLabel ? fachName : gewaehltePruefung?.fachTitel || allgemeinLabel;
       setOffen(false);
       setAktiv({
         art: "schriftlich",
         probeId,
         hatBackendProbe,
-        titel: `Probeprüfung · ${effektiverFachName}`,
+        titel: tx(`Probeprüfung · ${effektiverFachName}`, `Mock exam · ${effektiverFachName}`),
         cortex: effektiverFachName,
         quelleLabel: quelleName || gewaehltePruefung?.titel || null,
         hilfsmittel,
@@ -404,42 +415,42 @@ export function ProbeStartDialog({
       {offen && (
         <Dialog
           className="dialog-fenster"
-          label="Probeprüfung vorbereiten"
+          label={tx("Probeprüfung vorbereiten", "Prepare mock exam")}
           onSchliessen={() => setOffen(false)}
         >
           <div className="stapel probe-start-dialog" data-testid="probe-start-dialog">
-            <h2>Probeprüfung vorbereiten</h2>
+            <h2>{tx("Probeprüfung vorbereiten", "Prepare mock exam")}</h2>
             <div className="probe-start-kontext klein gedaempft">
               <span>
-                <strong>Fach / Cortex:</strong> {fachName}
+                <strong>{tx("Fach / Cortex:", "Subject / Cortex:")}</strong> {fachName}
               </span>
               {quelleName && (
                 <span>
-                  <strong>Quelle:</strong> {quelleName}
+                  <strong>{tx("Quelle:", "Source:")}</strong> {quelleName}
                 </span>
               )}
             </div>
 
-            <div className="pruef-umschalter" role="group" aria-label="Prüfungsart">
+            <div className="pruef-umschalter" role="group" aria-label={tx("Prüfungsart", "Exam type")}>
               <button
                 type="button"
                 className="pruef-kopf-knopf"
                 aria-pressed={art === "schriftlich"}
-                title="Schriftliche Probeprüfung auf dem Whiteboard"
-                aria-label="Schriftliche Probeprüfung"
+                title={tx("Schriftliche Probeprüfung auf dem Whiteboard", "Written mock exam on the whiteboard")}
+                aria-label={tx("Schriftliche Probeprüfung", "Written mock exam")}
                 onClick={() => setArt("schriftlich")}
               >
-                Schriftlich
+                {tx("Schriftlich", "Written")}
               </button>
               <button
                 type="button"
                 className="pruef-kopf-knopf"
                 aria-pressed={art === "muendlich"}
-                title="Mündliche Probeprüfung im Feynman-Prüfer-Modus"
-                aria-label="Mündliche Probeprüfung"
+                title={tx("Mündliche Probeprüfung im Feynman-Prüfer-Modus", "Oral mock exam in Feynman examiner mode")}
+                aria-label={tx("Mündliche Probeprüfung", "Oral mock exam")}
                 onClick={() => setArt("muendlich")}
               >
-                Mündlich
+                {tx("Mündlich", "Oral")}
               </button>
             </div>
 
@@ -449,17 +460,20 @@ export function ProbeStartDialog({
                   <>
                     {zeigePruefungLaden && (
                       <p className="gedaempft klein" role="status">
-                        Altprüfungen werden geladen …
+                        {tx("Altprüfungen werden geladen …", "Loading past exams …")}
                       </p>
                     )}
                     {pruefungLadeFehler && (
                       <p className="fehler klein" role="alert">
-                        Altprüfungen konnten nicht geladen werden: {pruefungLadeFehler}
+                        {tx(
+                          `Altprüfungen konnten nicht geladen werden: ${pruefungLadeFehler}`,
+                          `Could not load past exams: ${pruefungLadeFehler}`,
+                        )}
                       </p>
                     )}
                     {verfuegbarePruefungen.length > 0 && (
                       <label className="pruefung-feld">
-                        <span>Altprüfung</span>
+                        <span>{tx("Altprüfung", "Past exam")}</span>
                         <select
                           data-testid="probe-altpruefung-auswahl"
                           value={gewaehltePruefungId}
@@ -489,15 +503,15 @@ export function ProbeStartDialog({
                   <Schalter
                     an={zeitAktiv}
                     onWechsel={setZeitAktiv}
-                    title={zeitAktiv ? "Zeitlimit ausschalten" : "Zeitlimit einschalten"}
+                    title={zeitAktiv ? tx("Zeitlimit ausschalten", "Disable time limit") : tx("Zeitlimit einschalten", "Enable time limit")}
                   >
-                    Zeitlimit (Countdown)
+                    {tx("Zeitlimit (Countdown)", "Time limit (countdown)")}
                   </Schalter>
                 </div>
 
                 {zeitAktiv && (
                   <label className="pruefung-feld">
-                    <span>Dauer (Minuten)</span>
+                    <span>{tx("Dauer (Minuten)", "Duration (minutes)")}</span>
                     <input
                       type="number"
                       min={1}
@@ -509,27 +523,27 @@ export function ProbeStartDialog({
                 )}
 
                 <div className="probe-start-zeile">
-                  <span>Schreibmodus</span>
-                  <div className="pruef-umschalter" role="group" aria-label="Schreibmodus wählen">
+                  <span>{tx("Schreibmodus", "Writing mode")}</span>
+                  <div className="pruef-umschalter" role="group" aria-label={tx("Schreibmodus wählen", "Select writing mode")}>
                     <button
                       type="button"
                       className="pruef-kopf-knopf"
                       aria-pressed={schreibModus === "app"}
-                      title="Direkt auf dem A4-Lösungsblatt in der App schreiben"
-                      aria-label="In der App schreiben"
+                      title={tx("Direkt auf dem A4-Lösungsblatt in der App schreiben", "Write directly on the A4 answer sheet in the app")}
+                      aria-label={tx("In der App schreiben", "Write in the app")}
                       onClick={() => setSchreibModus("app")}
                     >
-                      In der App
+                      {tx("In der App", "In the app")}
                     </button>
                     <button
                       type="button"
                       className="pruef-kopf-knopf"
                       aria-pressed={schreibModus === "papier"}
-                      title="Auf Papier oder externem Gerät rechnen"
-                      aria-label="Auf Papier rechnen"
+                      title={tx("Auf Papier oder externem Gerät rechnen", "Work on paper or an external device")}
+                      aria-label={tx("Auf Papier rechnen", "Work on paper")}
                       onClick={() => setSchreibModus("papier")}
                     >
-                      Auf Papier
+                      {tx("Auf Papier", "On paper")}
                     </button>
                   </div>
                 </div>
@@ -538,36 +552,38 @@ export function ProbeStartDialog({
                   <Schalter
                     an={zwischenKorrektur}
                     onWechsel={setZwischenKorrektur}
-                    title="Freiwillige Zwischenprüfung pro Aufgabe aktivieren"
+                    title={tx("Freiwillige Zwischenprüfung pro Aufgabe aktivieren", "Enable optional intermediate check per task")}
                   >
-                    Zwischen-Korrektur (optional, ohne Spoiler)
+                    {tx("Zwischen-Korrektur (optional, ohne Spoiler)", "Intermediate check (optional, no spoilers)")}
                   </Schalter>
                 </div>
 
                 <div className="probe-start-hilfsmittel" data-testid="probe-start-hilfsmittel">
-                  <strong className="klein">Hilfsmittel (aus Cortex-Regeln, fest)</strong>
+                  <strong className="klein">{tx("Hilfsmittel (aus Cortex-Regeln, fest)", "Aids (from Cortex rules, fixed)")}</strong>
                   <p className="klein gedaempft">{hilfsmittelAnzeige}</p>
                 </div>
 
                 {!laedtPruefungen && !kannSchriftlichStarten && (
                   <div className="pruefung-hinweis" role="status" data-testid="probe-keine-aufgaben">
-                    Für eine schriftliche Probeprüfung sind noch keine Aufgaben gewählt. Wähle zuerst eine
-                    Altprüfung im Fach oder wechsle auf „Mündlich“.
+                    {tx(
+                      "Für eine schriftliche Probeprüfung sind noch keine Aufgaben gewählt. Wähle zuerst eine Altprüfung im Fach oder wechsle auf „Mündlich“.",
+                      "No tasks are selected for a written mock exam yet. Choose a past exam in the subject first or switch to “Oral”.",
+                    )}
                   </div>
                 )}
               </div>
             ) : (
               <div className="stapel">
                 <label className="pruefung-feld">
-                  <span>Prüfer-Stil</span>
+                  <span>{tx("Prüfer-Stil", "Examiner style")}</span>
                   <select value={prueferStil} onChange={(e) => setPrueferStil(e.target.value as PrueferStil)}>
-                    <option value="wohlwollend">Wohlwollend</option>
-                    <option value="nachbohrend">Nachbohrend</option>
-                    <option value="streng">Streng</option>
+                    <option value="wohlwollend">{tx("Wohlwollend", "Supportive")}</option>
+                    <option value="nachbohrend">{tx("Nachbohrend", "Probing")}</option>
+                    <option value="streng">{tx("Streng", "Strict")}</option>
                   </select>
                 </label>
                 <label className="pruefung-feld">
-                  <span>Dauer (Minuten, leer = offen)</span>
+                  <span>{tx("Dauer (Minuten, leer = offen)", "Duration (minutes, empty = open)")}</span>
                   <input
                     type="number"
                     min={1}
@@ -577,10 +593,10 @@ export function ProbeStartDialog({
                   />
                 </label>
                 <label className="pruefung-feld">
-                  <span>Themen-Fokus (optional, kommasepariert)</span>
+                  <span>{tx("Themen-Fokus (optional, kommasepariert)", "Topic focus (optional, comma-separated)")}</span>
                   <input
                     type="text"
-                    placeholder="z. B. Gaußsches Gesetz, Potential, Kondensator"
+                    placeholder={tx("z. B. Gaußsches Gesetz, Potential, Kondensator", "e.g. Gauss's law, potential, capacitor")}
                     value={themenText}
                     onChange={(e) => setThemenText(e.target.value)}
                   />
@@ -597,11 +613,11 @@ export function ProbeStartDialog({
             <div className="zeile pruef-dialog-knoepfe">
               <button
                 type="button"
-                title="Vorbereitung abbrechen"
-                aria-label="Abbrechen"
+                title={tx("Vorbereitung abbrechen", "Cancel setup")}
+                aria-label={tx("Abbrechen", "Cancel")}
                 onClick={() => setOffen(false)}
               >
-                Abbrechen
+                {tx("Abbrechen", "Cancel")}
               </button>
               <button
                 type="button"
@@ -610,13 +626,13 @@ export function ProbeStartDialog({
                 disabled={art === "schriftlich" && !kannSchriftlichStarten}
                 title={
                   art === "schriftlich" && !kannSchriftlichStarten
-                    ? "Für eine schriftliche Probeprüfung bitte zuerst eine Prüfung mit Aufgaben wählen"
-                    : "Probeprüfung jetzt starten"
+                    ? tx("Für eine schriftliche Probeprüfung bitte zuerst eine Prüfung mit Aufgaben wählen", "Please select an exam with tasks first for a written mock exam")
+                    : tx("Probeprüfung jetzt starten", "Start mock exam now")
                 }
-                aria-label="Probeprüfung starten"
+                aria-label={tx("Probeprüfung starten", "Start mock exam")}
                 onClick={starten}
               >
-                Probeprüfung starten
+                {tx("Probeprüfung starten", "Start mock exam")}
               </button>
             </div>
           </div>

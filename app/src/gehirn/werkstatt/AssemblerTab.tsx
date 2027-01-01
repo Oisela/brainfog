@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { modellwahlApi, type FreiModell, type FreiWahl } from "../../tutor/frei/modellwahl.platz";
 import { ModellAuswahl } from "../../tutor/ModellAuswahl";
 import {
@@ -36,18 +37,25 @@ import { renderVorlagenKachelB } from "./kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "./kacheln/VorlagenKachelnErweitert";
 import { geruestAlsText } from "./vorlagenGeruest";
 
-const MODI: readonly { id: Exclude<Modus, "alle">; name: string }[] = [
-  { id: "lektion", name: "Lektion" },
-  { id: "uebung", name: "Übung" },
-  { id: "vorlesung", name: "Vorlesung aufarbeiten" },
-  { id: "zwischenfrage", name: "Zwischenfrage („hä?“)" },
+const MODI: readonly { id: Exclude<Modus, "alle">; de: string; en: string }[] = [
+  { id: "lektion", de: "Lektion", en: "Lesson" },
+  { id: "uebung", de: "Übung", en: "Exercise" },
+  { id: "vorlesung", de: "Vorlesung aufarbeiten", en: "Review lecture" },
+  { id: "zwischenfrage", de: "Zwischenfrage („hä?“)", en: 'Follow-up ("huh?")' },
 ];
 
-const REDEMENGEN: readonly { id: RedemengeWahl; name: string }[] = [
-  { id: "knapp", name: REDEMENGE_TEXT.knapp },
-  { id: "normal", name: REDEMENGE_TEXT.normal },
-  { id: "ausfuehrlich", name: REDEMENGE_TEXT.ausfuehrlich },
-];
+const REDEMENGE_EN: Record<RedemengeWahl, string> = {
+  knapp: "Concise",
+  normal: "Normal",
+  ausfuehrlich: "Detailed",
+};
+
+const MODUS_EN: Record<Exclude<Modus, "alle">, string> = {
+  lektion: "Lesson",
+  uebung: "Exercise",
+  vorlesung: "Lecture",
+  zwischenfrage: "Follow-up",
+};
 
 type MinitestErgebnis =
   | {
@@ -89,6 +97,7 @@ export function AssemblerTab({
   katalog: readonly VorlageGrundtyp[];
   themen: readonly CortexThemaStand[];
 }) {
+  const [sprache] = useAppSprache();
   const [vaultDaten, setVaultDaten] = useState<AssemblerVaultDaten>(() => demoVaultFallback(themen));
   const [freiWahl, setFreiWahl] = useState<FreiWahl | null>(null);
   const [minitestLaedt, setMinitestLaedt] = useState(false);
@@ -167,17 +176,20 @@ export function AssemblerTab({
   );
 
   const briefing = useMemo(
-    () => assembleCortexBriefing(effektiverAuftrag, bausteine, katalog, aktiveThemen),
-    [effektiverAuftrag, bausteine, katalog, aktiveThemen],
+    () => assembleCortexBriefing(effektiverAuftrag, bausteine, katalog, aktiveThemen, sprache),
+    [effektiverAuftrag, bausteine, katalog, aktiveThemen, sprache],
   );
   const denkSchritte = useMemo(
-    () => baue5FragenCheck(briefing, effektiverAuftrag.modus),
-    [briefing, effektiverAuftrag.modus],
+    () => baue5FragenCheck(briefing, effektiverAuftrag.modus, sprache),
+    [briefing, effektiverAuftrag.modus, sprache],
   );
 
   const aktRedemenge: RedemengeWahl = effektiverAuftrag.redemenge ?? "normal";
-  const skriptLabel = effektiverAuftrag.skriptumDatei?.trim() || "Kein Skriptum (frei)";
-  const minitestZusammenfassung = `${briefing.thema.fachName} · ${briefing.thema.titel} · ${MODUS_TEXT[effektiverAuftrag.modus]} · ${REDEMENGE_TEXT[aktRedemenge]}${effektiverAuftrag.skriptumDatei ? ` · ${effektiverAuftrag.skriptumDatei}` : ""}`;
+  const modusLabel = sprache === "en" ? MODUS_EN[effektiverAuftrag.modus] : MODUS_TEXT[effektiverAuftrag.modus];
+  const redemengeLabel = sprache === "en" ? REDEMENGE_EN[aktRedemenge] : REDEMENGE_TEXT[aktRedemenge];
+  const skriptLabel =
+    effektiverAuftrag.skriptumDatei?.trim() || uebersetze(sprache, "Kein Skriptum (frei)", "No notes (free)");
+  const minitestZusammenfassung = `${briefing.thema.fachName} · ${briefing.thema.titel} · ${modusLabel} · ${redemengeLabel}${effektiverAuftrag.skriptumDatei ? ` · ${effektiverAuftrag.skriptumDatei}` : ""}`;
 
   function renderLokaleVorschau() {
     setMinitestFehler(null);
@@ -222,7 +234,11 @@ export function AssemblerTab({
               {
                 vorlage: routerVorlage,
                 score: Math.round(routerWahl!.konfidenz * 100),
-                treffer: [routerWahl!.quelle === "decision" ? "Decision-Router" : "Heuristik"],
+                treffer: [
+                  routerWahl!.quelle === "decision"
+                    ? "Decision-Router"
+                    : uebersetze(sprache, "Heuristik", "Heuristic"),
+                ],
               },
               ...briefing.top3.filter((r) => r.vorlage.key !== routerVorlage.key).slice(0, 2),
             ],
@@ -244,20 +260,22 @@ export function AssemblerTab({
         kacheln: [res.variante_a, res.variante_b],
       });
     } catch (err) {
-      setMinitestFehler(`Minitest fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`);
+      setMinitestFehler(
+        `${uebersetze(sprache, "Minitest fehlgeschlagen", "Mini-test failed")}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setMinitestLaedt(false);
     }
   }
 
   const tokenBalken = [
-    { name: "G1 Gold-Kern", wert: briefing.tokens.gold, klasse: "cw-balken-gold" },
-    { name: "Modus", wert: briefing.tokens.modus, klasse: "cw-balken-modus" },
-    { name: `G4 Fach (${briefing.thema.fachName})`, wert: briefing.tokens.fach, klasse: "cw-balken-fach" },
-    { name: "G3 Persönlich", wert: briefing.tokens.persoenlich, klasse: "cw-balken-pers" },
-    { name: `Modell (${aktModell.name})`, wert: briefing.tokens.modell, klasse: "cw-balken-mod" },
-    { name: "G5 Themen-Stand", wert: briefing.tokens.themenStand, klasse: "cw-balken-stand" },
-    { name: "G2 Top-3-Index", wert: briefing.tokens.top3Index, klasse: "cw-balken-top3" },
+    { name: uebersetze(sprache, "G1 Gold-Kern", "G1 Gold Core"), wert: briefing.tokens.gold, klasse: "cw-balken-gold" },
+    { name: uebersetze(sprache, "Modus", "Mode"), wert: briefing.tokens.modus, klasse: "cw-balken-modus" },
+    { name: `${uebersetze(sprache, "G4 Fach", "G4 Subject")} (${briefing.thema.fachName})`, wert: briefing.tokens.fach, klasse: "cw-balken-fach" },
+    { name: uebersetze(sprache, "G3 Persönlich", "G3 Personal"), wert: briefing.tokens.persoenlich, klasse: "cw-balken-pers" },
+    { name: `${uebersetze(sprache, "Modell", "Model")} (${aktModell.name})`, wert: briefing.tokens.modell, klasse: "cw-balken-mod" },
+    { name: uebersetze(sprache, "G5 Themen-Stand", "G5 Topic state"), wert: briefing.tokens.themenStand, klasse: "cw-balken-stand" },
+    { name: uebersetze(sprache, "G2 Top-3-Index", "G2 Top-3 index"), wert: briefing.tokens.top3Index, klasse: "cw-balken-top3" },
   ];
 
   const maxTokenBudget = 3000;
@@ -268,29 +286,39 @@ export function AssemblerTab({
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
-            <h3>Live-Cortex-Assembler &amp; Kachel-Minitest</h3>
+            <h3>
+              {uebersetze(
+                sprache,
+                "Live-Cortex-Assembler & Kachel-Minitest",
+                "Live Cortex Assembler & Tile Mini-Test",
+              )}
+            </h3>
             <p className="cw-klein cw-muted">
-              Wähle einen echten Vault-Cortex, gib ein freies Wunsch-Thema, Modus, Modell, Redemenge und optional ein
-              Skriptum an — und teste in Sekunden echte, fachlich passende Kacheln.
+              {uebersetze(
+                sprache,
+                "Wähle einen echten Vault-Cortex, gib ein freies Wunsch-Thema, Modus, Modell, Redemenge und optional ein Skriptum an — und teste in Sekunden echte, fachlich passende Kacheln.",
+                "Pick a real Vault Cortex, enter a free topic, mode, model, verbosity, and optional notes — and test real, subject-matched tiles in seconds.",
+              )}
             </p>
           </div>
           <div className="cw-metrik-gruppe">
             <span className={`cw-pille ${vaultDaten.quelle === "vault" ? "cw-pille-ok" : "cw-pille-neutral"}`}>
               {vaultDaten.quelle === "vault"
-                ? `Vault · ${aktiveThemen.length} ${aktiveThemen.length === 1 ? "Cortex" : "Cortexe"}`
-                : `Demo-Fallback · ${aktiveThemen.length} Themen`}
+                ? `Vault · ${aktiveThemen.length} ${aktiveThemen.length === 1 ? "Cortex" : uebersetze(sprache, "Cortexe", "Cortices")}`
+                : `${uebersetze(sprache, "Demo-Fallback", "Demo fallback")} · ${aktiveThemen.length} ${uebersetze(sprache, "Themen", "topics")}`}
             </span>
             <span className="cw-pille cw-pille-ok">
-              Gesamt: ~{briefing.tokens.gesamt} / {maxTokenBudget} Token ({auslastung} %)
+              {uebersetze(sprache, "Gesamt", "Total")}: ~{briefing.tokens.gesamt} / {maxTokenBudget}{" "}
+              {uebersetze(sprache, "Token", "tokens")} ({auslastung} %)
             </span>
           </div>
         </div>
 
         <div className="cw-assembler-form">
           <label className="cw-feld">
-            <span className="cw-klein cw-muted">Cortex / Fach (G4 + G5)</span>
+            <span className="cw-klein cw-muted">{uebersetze(sprache, "Cortex / Fach (G4 + G5)", "Cortex / Subject (G4 + G5)")}</span>
             <select
-              aria-label="Cortex / Fach"
+              aria-label={uebersetze(sprache, "Cortex / Fach", "Cortex / Subject")}
               value={gewaehlterCortex.id}
               onChange={(e) => {
                 const id = e.target.value;
@@ -312,10 +340,10 @@ export function AssemblerTab({
           </label>
 
           <label className="cw-feld">
-            <span className="cw-klein cw-muted">Freies Wunsch-Thema</span>
+            <span className="cw-klein cw-muted">{uebersetze(sprache, "Freies Wunsch-Thema", "Custom topic")}</span>
             <input
               type="text"
-              aria-label="Freies Wunsch-Thema"
+              aria-label={uebersetze(sprache, "Freies Wunsch-Thema", "Custom topic")}
               value={auftrag.freiesThema ?? ""}
               onChange={(e) => {
                 const wert = e.target.value;
@@ -326,14 +354,18 @@ export function AssemblerTab({
                   ...(wert.trim() && istDemoWunsch ? { wunsch: "" } : {}),
                 });
               }}
-              placeholder={`z. B. Hilbertraum, Kurvenintegrale, Fock-Zustände (Standard: ${gewaehlterCortex.titel})`}
+              placeholder={
+                sprache === "en"
+                  ? `e.g. Hilbert space, line integrals, Fock states (Default: ${gewaehlterCortex.titel})`
+                  : `z. B. Hilbertraum, Kurvenintegrale, Fock-Zustände (Standard: ${gewaehlterCortex.titel})`
+              }
             />
           </label>
 
           <label className="cw-feld">
-            <span className="cw-klein cw-muted">Modus</span>
+            <span className="cw-klein cw-muted">{uebersetze(sprache, "Modus", "Mode")}</span>
             <select
-              aria-label="Modus"
+              aria-label={uebersetze(sprache, "Modus", "Mode")}
               value={effektiverAuftrag.modus}
               onChange={(e) =>
                 onAuftrag({ ...effektiverAuftrag, modus: e.target.value as AssemblerAuftrag["modus"] })
@@ -341,16 +373,16 @@ export function AssemblerTab({
             >
               {MODI.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.name}
+                  {uebersetze(sprache, m.de, m.en)}
                 </option>
               ))}
             </select>
           </label>
 
           <label className="cw-feld">
-            <span className="cw-klein cw-muted">Modell</span>
+            <span className="cw-klein cw-muted">{uebersetze(sprache, "Modell", "Model")}</span>
             <ModellAuswahl
-              ariaLabel="Modell"
+              ariaLabel={uebersetze(sprache, "Modell", "Model")}
               modelle={verfuegbareModelle}
               wert={modellSchluessel(aktModell)}
               onWahl={(gefunden) => {
@@ -366,32 +398,34 @@ export function AssemblerTab({
           </label>
 
           <label className="cw-feld">
-            <span className="cw-klein cw-muted">Redemenge</span>
+            <span className="cw-klein cw-muted">{uebersetze(sprache, "Redemenge", "Verbosity")}</span>
             <select
-              aria-label="Redemenge"
+              aria-label={uebersetze(sprache, "Redemenge", "Verbosity")}
               value={aktRedemenge}
               onChange={(e) =>
                 onAuftrag({ ...effektiverAuftrag, redemenge: e.target.value as RedemengeWahl })
               }
             >
-              {REDEMENGEN.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
+              {(["knapp", "normal", "ausfuehrlich"] as const).map((id) => (
+                <option key={id} value={id}>
+                  {sprache === "en" ? REDEMENGE_EN[id] : REDEMENGE_TEXT[id]}
                 </option>
               ))}
             </select>
           </label>
 
           <label className="cw-feld">
-            <span className="cw-klein cw-muted">Eigenes Skriptum (PDF / Quelle)</span>
+            <span className="cw-klein cw-muted">
+              {uebersetze(sprache, "Eigenes Skriptum (PDF / Quelle)", "Custom notes (PDF / source)")}
+            </span>
             <select
-              aria-label="Eigenes Skriptum"
+              aria-label={uebersetze(sprache, "Eigenes Skriptum", "Custom notes")}
               value={auftrag.skriptumDatei ?? ""}
               onChange={(e) => onAuftrag({ ...effektiverAuftrag, skriptumDatei: e.target.value })}
             >
-              <option value="">Kein Skriptum (frei)</option>
+              <option value="">{uebersetze(sprache, "Kein Skriptum (frei)", "No notes (free)")}</option>
               {cortexSkripte.length > 0 && (
-                <optgroup label={`Quellen in ${gewaehlterCortex.fachName}`}>
+                <optgroup label={`${uebersetze(sprache, "Quellen in", "Sources in")} ${gewaehlterCortex.fachName}`}>
                   {cortexSkripte.map((s) => (
                     <option key={s.id} value={s.pfad}>
                       {s.name}
@@ -400,7 +434,7 @@ export function AssemblerTab({
                 </optgroup>
               )}
               {andereSkripte.length > 0 && (
-                <optgroup label="Weitere Quellen im Vault">
+                <optgroup label={uebersetze(sprache, "Weitere Quellen im Vault", "Other sources in vault")}>
                   {andereSkripte.map((s) => (
                     <option key={s.id} value={s.pfad}>
                       {s.pfad}
@@ -412,45 +446,55 @@ export function AssemblerTab({
           </label>
 
           <label className="cw-feld">
-            <span className="cw-klein cw-muted">Lektions-Tiefe (Sitzung)</span>
+            <span className="cw-klein cw-muted">{uebersetze(sprache, "Lektions-Tiefe (Sitzung)", "Lesson depth (session)")}</span>
             <select
-              aria-label="Lektions-Tiefe"
+              aria-label={uebersetze(sprache, "Lektions-Tiefe", "Lesson depth")}
               value={auftrag.tiefe ?? "auto"}
               onChange={(e) =>
                 onAuftrag({ ...effektiverAuftrag, tiefe: e.target.value as AssemblerAuftrag["tiefe"] })
               }
             >
-              <option value="auto">Auto (Standard · aus G5)</option>
-              <option value="knapp">Knapp (Override)</option>
-              <option value="standard">Standard (Override)</option>
-              <option value="ausfuehrlich">Ausführlich (Override)</option>
+              <option value="auto">{uebersetze(sprache, "Auto (Standard · aus G5)", "Auto (Default · from G5)")}</option>
+              <option value="knapp">{uebersetze(sprache, "Knapp (Override)", "Concise (Override)")}</option>
+              <option value="standard">{uebersetze(sprache, "Standard (Override)", "Standard (Override)")}</option>
+              <option value="ausfuehrlich">{uebersetze(sprache, "Ausführlich (Override)", "Detailed (Override)")}</option>
             </select>
           </label>
 
           <label className="cw-feld">
-            <span className="cw-klein cw-muted">Skriptum-Niveau (Sitzung)</span>
+            <span className="cw-klein cw-muted">{uebersetze(sprache, "Skriptum-Niveau (Sitzung)", "Notes level (session)")}</span>
             <select
-              aria-label="Skriptum-Niveau"
+              aria-label={uebersetze(sprache, "Skriptum-Niveau", "Notes level")}
               value={auftrag.skriptum ?? "auto"}
               onChange={(e) =>
                 onAuftrag({ ...effektiverAuftrag, skriptum: e.target.value as AssemblerAuftrag["skriptum"] })
               }
             >
-              <option value="auto">Auto (Standard · G4 + G5)</option>
-              <option value="unter">Unter Skriptum (Intuition)</option>
-              <option value="genau">Genau Skriptum</option>
-              <option value="ueber">Über Skriptum (Vertiefung)</option>
+              <option value="auto">{uebersetze(sprache, "Auto (Standard · G4 + G5)", "Auto (Default · G4 + G5)")}</option>
+              <option value="unter">{uebersetze(sprache, "Unter Skriptum (Intuition)", "Below notes (intuition)")}</option>
+              <option value="genau">{uebersetze(sprache, "Genau Skriptum", "Match notes")}</option>
+              <option value="ueber">{uebersetze(sprache, "Über Skriptum (Vertiefung)", "Above notes (deep dive)")}</option>
             </select>
           </label>
 
           <label className="cw-feld cw-feld-breit">
-            <span className="cw-klein cw-muted">Erklärwunsch / Aufgabe (füttert Top-3-Router &amp; Minitest)</span>
+            <span className="cw-klein cw-muted">
+              {uebersetze(
+                sprache,
+                "Erklärwunsch / Aufgabe (füttert Top-3-Router & Minitest)",
+                "Explanation request / task (feeds Top-3 router & mini-test)",
+              )}
+            </span>
             <input
               type="text"
-              aria-label="Erklärwunsch"
+              aria-label={uebersetze(sprache, "Erklärwunsch", "Explanation request")}
               value={auftrag.wunsch}
               onChange={(e) => onAuftrag({ ...effektiverAuftrag, wunsch: e.target.value })}
-              placeholder="z. B. Zeige mir Konturintegral, Strahlengang oder Hilbertraum-Projektion …"
+              placeholder={uebersetze(
+                sprache,
+                "z. B. Zeige mir Konturintegral, Strahlengang oder Hilbertraum-Projektion …",
+                "e.g. Show me contour integral, ray path, or Hilbert space projection …",
+              )}
             />
           </label>
         </div>
@@ -459,9 +503,9 @@ export function AssemblerTab({
         <div className="cw-subkarte cw-minitest-leiste">
           <div className="cw-zeile-abstand">
             <div className="cw-minitest-meta">
-              <strong className="cw-klein">Schneller Kachel-Minitest</strong>
+              <strong className="cw-klein">{uebersetze(sprache, "Schneller Kachel-Minitest", "Quick Tile Mini-Test")}</strong>
               <span className="cw-klein cw-muted">
-                {minitestZusammenfassung} · Modell: {aktModell.name}
+                {minitestZusammenfassung} · {uebersetze(sprache, "Modell", "Model")}: {aktModell.name}
               </span>
             </div>
             <div className="cw-aktionen">
@@ -471,7 +515,9 @@ export function AssemblerTab({
                 disabled={minitestLaedt}
                 onClick={() => void starteMinitest()}
               >
-                {minitestLaedt ? "Minitest läuft …" : "Minitest starten"}
+                {minitestLaedt
+                  ? uebersetze(sprache, "Minitest läuft …", "Running mini-test …")
+                  : uebersetze(sprache, "Minitest starten", "Start mini-test")}
               </button>
               {minitestErgebnis && !minitestLaedt && (
                 <button
@@ -479,7 +525,7 @@ export function AssemblerTab({
                   className="cw-knopf"
                   onClick={() => setMinitestErgebnis(null)}
                 >
-                  Zurücksetzen
+                  {uebersetze(sprache, "Zurücksetzen", "Reset")}
                 </button>
               )}
             </div>
@@ -488,7 +534,9 @@ export function AssemblerTab({
           {minitestLaedt && (
             <div className="cw-subkarte cw-subkarte-fokus" role="status">
               <span className="cw-klein">
-                {aktModell.name} erzeugt Kacheln für „{briefing.thema.titel}“ ({briefing.thema.fachName}) …
+                {sprache === "en"
+                  ? `${aktModell.name} is generating tiles for "${briefing.thema.titel}" (${briefing.thema.fachName}) …`
+                  : `${aktModell.name} erzeugt Kacheln für „${briefing.thema.titel}“ (${briefing.thema.fachName}) …`}
               </span>
             </div>
           )}
@@ -498,10 +546,10 @@ export function AssemblerTab({
               <span>{minitestFehler}</span>
               <div className="cw-aktionen">
                 <button type="button" className="cw-knopf" onClick={() => void starteMinitest()}>
-                  Erneut versuchen
+                  {uebersetze(sprache, "Erneut versuchen", "Try again")}
                 </button>
                 <button type="button" className="cw-knopf" onClick={renderLokaleVorschau}>
-                  Lokale Kachel-Vorschau rendern
+                  {uebersetze(sprache, "Lokale Kachel-Vorschau rendern", "Render local tile preview")}
                 </button>
               </div>
             </div>
@@ -509,8 +557,11 @@ export function AssemblerTab({
 
           {!minitestLaedt && !minitestFehler && !minitestErgebnis && (
             <p className="cw-klein cw-muted">
-              Starte den Minitest, um ohne komplette Übung direkt echte, interaktive Kacheln für dieses Fach und Thema zu
-              rendern.
+              {uebersetze(
+                sprache,
+                "Starte den Minitest, um ohne komplette Übung direkt echte, interaktive Kacheln für dieses Fach und Thema zu rendern.",
+                "Start the mini-test to render real interactive tiles for this subject and topic without running a full exercise.",
+              )}
             </p>
           )}
         </div>
@@ -521,14 +572,14 @@ export function AssemblerTab({
             <div className="cw-zeile-abstand">
               <strong className="cw-klein">
                 {minitestErgebnis.art === "live"
-                  ? "Erzeugte Live-Kacheln (Minitest)"
-                  : "Lokale Kachel-Vorschau (Minitest)"}
+                  ? uebersetze(sprache, "Erzeugte Live-Kacheln (Minitest)", "Generated Live Tiles (Mini-Test)")
+                  : uebersetze(sprache, "Lokale Kachel-Vorschau (Minitest)", "Local Tile Preview (Mini-Test)")}
               </strong>
               <div className="cw-tags">
                 <span className="cw-pille cw-pille-info">{minitestErgebnis.modell}</span>
                 {minitestErgebnis.art === "live" && (
                   <span className="cw-pille cw-pille-ok">
-                    Vorlage: {minitestErgebnis.vorlageKey}
+                    {uebersetze(sprache, "Vorlage", "Template")}: {minitestErgebnis.vorlageKey}
                     {minitestErgebnis.kostenUsd > 0 ? ` · $${minitestErgebnis.kostenUsd.toFixed(4)}` : ""}
                   </span>
                 )}
@@ -541,7 +592,9 @@ export function AssemblerTab({
                   <article key={`${idx}-${kachel.titel}`} className="cw-subkarte">
                     <div className="cw-zeile-abstand">
                       <strong>{kachel.titel}</strong>
-                      <span className="cw-pille cw-pille-neutral">Kachel {idx === 0 ? "A" : "B"}</span>
+                      <span className="cw-pille cw-pille-neutral">
+                        {uebersetze(sprache, "Kachel", "Tile")} {idx === 0 ? "A" : "B"}
+                      </span>
                     </div>
                     <LiveKachelFrame html={kachel.html} titel={kachel.titel} />
                     {kachel.kommentar && <p className="cw-klein cw-muted">{kachel.kommentar}</p>}
@@ -579,25 +632,31 @@ export function AssemblerTab({
         <div className="cw-subkarte">
           <div className="cw-zeile-abstand">
             <span className="cw-klein">
-              <strong>Stoff-Grenze:</strong> {briefing.skriptGrenze} · <strong>Redemenge:</strong>{" "}
-              {REDEMENGE_TEXT[aktRedemenge]} · <strong>Skriptum:</strong> {skriptLabel}
+              <strong>{uebersetze(sprache, "Stoff-Grenze:", "Scope:")}</strong> {briefing.skriptGrenze} ·{" "}
+              <strong>{uebersetze(sprache, "Redemenge:", "Verbosity:")}</strong> {redemengeLabel} ·{" "}
+              <strong>{uebersetze(sprache, "Skriptum:", "Notes:")}</strong> {skriptLabel}
             </span>
             <span className={`cw-pille ${briefing.istOverride ? "cw-pille-warn" : "cw-pille-ok"}`}>
-              {briefing.istOverride ? "Sitzungs-Override (G1/G3/G5 bleiben unberührt)" : "Auto aktiv (G5/G4 steuern)"}
+              {briefing.istOverride
+                ? uebersetze(sprache, "Sitzungs-Override (G1/G3/G5 bleiben unberührt)", "Session override (G1/G3/G5 untouched)")
+                : uebersetze(sprache, "Auto aktiv (G5/G4 steuern)", "Auto active (G5/G4 drive)")}
             </span>
           </div>
         </div>
 
         {/* Token-Aufteilung */}
         <div className="cw-token-box">
-          <div className="cw-token-leiste" aria-label="Token-Verteilung je Schicht">
+          <div
+            className="cw-token-leiste"
+            aria-label={uebersetze(sprache, "Token-Verteilung je Schicht", "Token distribution per layer")}
+          >
             {tokenBalken.map((b) =>
               b.wert > 0 ? (
                 <div
                   key={b.name}
                   className={`cw-token-seg ${b.klasse}`}
                   style={{ flexGrow: b.wert }}
-                  title={`${b.name}: ~${b.wert} Token`}
+                  title={`${b.name}: ~${b.wert} ${uebersetze(sprache, "Token", "tokens")}`}
                 />
               ) : null,
             )}
@@ -616,10 +675,25 @@ export function AssemblerTab({
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
-            <h3>5-Fragen-Denkschleife des Tutors (bevor er die erste Kachel zeichnet)</h3>
+            <h3>
+              {uebersetze(
+                sprache,
+                "5-Fragen-Denkschleife des Tutors (bevor er die erste Kachel zeichnet)",
+                "Tutor's 5-Question Thinking Loop (before drawing the first tile)",
+              )}
+            </h3>
             <p className="cw-klein cw-muted">
-              Schließt die „Diagnostic Gap“ (Macina 2025 / MRBench): genau diese 5 Fragen klärt der Tutor vorab aus dem
-              Cortex-Paket, damit er wirklich versteht, <em>was</em> er wie erklären soll.
+              {sprache === "en" ? (
+                <>
+                  Closes the "Diagnostic Gap" (Macina 2025 / MRBench): the tutor resolves these exact 5 questions upfront
+                  from the Cortex package so it truly understands <em>what</em> and how to explain.
+                </>
+              ) : (
+                <>
+                  Schließt die „Diagnostic Gap“ (Macina 2025 / MRBench): genau diese 5 Fragen klärt der Tutor vorab aus dem
+                  Cortex-Paket, damit er wirklich versteht, <em>was</em> er wie erklären soll.
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -642,10 +716,22 @@ export function AssemblerTab({
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
-            <h3>Top-3-Vorlagen vom Code-Router (statt alle {katalog.length} HTML-Seiten im Prompt)</h3>
+            <h3>
+              {sprache === "en"
+                ? `Top-3 Templates from Code Router (instead of all ${katalog.length} HTML pages in the prompt)`
+                : `Top-3-Vorlagen vom Code-Router (statt alle ${katalog.length} HTML-Seiten im Prompt)`}
+            </h3>
             <p className="cw-klein cw-muted">
-              Der Tutor sieht nur diese 3 Treffer + Kopplungs-Hinweis und ruft erst für seine Wahl{" "}
-              <code>erklaer_vorlagen(key)</code> auf.
+              {sprache === "en" ? (
+                <>
+                  The tutor only sees these 3 hits + coupling hint and calls <code>erklaer_vorlagen(key)</code> only for its choice.
+                </>
+              ) : (
+                <>
+                  Der Tutor sieht nur diese 3 Treffer + Kopplungs-Hinweis und ruft erst für seine Wahl{" "}
+                  <code>erklaer_vorlagen(key)</code> auf.
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -663,11 +749,13 @@ export function AssemblerTab({
                 {r.treffer.length > 0 ? (
                   r.treffer.map((t) => (
                     <span key={t} className="cw-pille cw-pille-ok">
-                      Treffer: {t}
+                      {uebersetze(sprache, "Treffer", "Match")}: {t}
                     </span>
                   ))
                 ) : (
-                  <span className="cw-pille cw-pille-neutral">Qualitäts-Fallback</span>
+                  <span className="cw-pille cw-pille-neutral">
+                    {uebersetze(sprache, "Qualitäts-Fallback", "Quality fallback")}
+                  </span>
                 )}
               </div>
             </div>
@@ -679,38 +767,52 @@ export function AssemblerTab({
       <section className="cw-karte">
         <div className="cw-kopf">
           <div>
-            <h3>Zusammengebautes Tutor-Briefing (Live-Vorschau)</h3>
+            <h3>{uebersetze(sprache, "Zusammengebautes Tutor-Briefing (Live-Vorschau)", "Assembled Tutor Briefing (Live Preview)")}</h3>
             <p className="cw-klein cw-muted">
-              Genau diese Bausteine gehen jetzt an <strong>{aktModell.name}</strong> im Modus{" "}
-              <strong>{MODUS_TEXT[effektiverAuftrag.modus]}</strong> (Redemenge:{" "}
-              <strong>{REDEMENGE_TEXT[aktRedemenge]}</strong>). Alle anderen Fächer und inaktive Bausteine bleiben draußen.
+              {sprache === "en" ? (
+                <>
+                  These exact blocks go to <strong>{aktModell.name}</strong> in <strong>{modusLabel}</strong> mode
+                  (verbosity: <strong>{redemengeLabel}</strong>). All other subjects and inactive blocks stay out.
+                </>
+              ) : (
+                <>
+                  Genau diese Bausteine gehen jetzt an <strong>{aktModell.name}</strong> im Modus{" "}
+                  <strong>{modusLabel}</strong> (Redemenge: <strong>{redemengeLabel}</strong>). Alle anderen Fächer und inaktive Bausteine bleiben draußen.
+                </>
+              )}
             </p>
           </div>
-          <span className="cw-pille cw-pille-warn">Führung: {briefing.fuehrung.titel}</span>
+          <span className="cw-pille cw-pille-warn">
+            {uebersetze(sprache, "Führung", "Guidance")}: {briefing.fuehrung.titel}
+          </span>
         </div>
 
         <div className="cw-spalten-2">
           <div className="cw-subkarte">
-            <h4>Eingezogene Delta-Bausteine ({
-              briefing.schichten.gold.length +
-              briefing.schichten.modus.length +
-              briefing.schichten.fach.length +
-              briefing.schichten.persoenlich.length +
-              briefing.schichten.modell.length
-            })</h4>
+            <h4>
+              {uebersetze(sprache, "Eingezogene Delta-Bausteine", "Included Delta Blocks")} (
+              {briefing.schichten.gold.length +
+                briefing.schichten.modus.length +
+                briefing.schichten.fach.length +
+                briefing.schichten.persoenlich.length +
+                briefing.schichten.modell.length}
+              )
+            </h4>
             {(
               [
-                ["G1 · Gold-Kern (fest)", briefing.schichten.gold],
-                ["G1 · Modus-Bausteine", briefing.schichten.modus],
-                [`G4 · Fach (${briefing.thema.fachName})`, briefing.schichten.fach],
-                ["G3 · Persönlicher Stil", briefing.schichten.persoenlich],
-                [`G3 · Modell-Zusatz (${aktModell.name})`, briefing.schichten.modell],
+                [uebersetze(sprache, "G1 · Gold-Kern (fest)", "G1 · Gold Core (locked)"), briefing.schichten.gold],
+                [uebersetze(sprache, "G1 · Modus-Bausteine", "G1 · Mode blocks"), briefing.schichten.modus],
+                [`${uebersetze(sprache, "G4 · Fach", "G4 · Subject")} (${briefing.thema.fachName})`, briefing.schichten.fach],
+                [uebersetze(sprache, "G3 · Persönlicher Stil", "G3 · Personal style"), briefing.schichten.persoenlich],
+                [`${uebersetze(sprache, "G3 · Modell-Zusatz", "G3 · Model addendum")} (${aktModell.name})`, briefing.schichten.modell],
               ] as const
             ).map(([label, liste]) => (
               <div key={label} className="cw-briefing-gruppe">
                 <div className="cw-klein cw-muted"><strong>{label} ({liste.length})</strong></div>
                 {liste.length === 0 ? (
-                  <p className="cw-klein cw-muted">— Keine aktiven Bausteine für diese Kombination —</p>
+                  <p className="cw-klein cw-muted">
+                    {uebersetze(sprache, "— Keine aktiven Bausteine für diese Kombination —", "— No active blocks for this combination —")}
+                  </p>
                 ) : (
                   <ul className="cw-liste">
                     {liste.map((b) => (
@@ -725,29 +827,35 @@ export function AssemblerTab({
           </div>
 
           <div className="cw-subkarte">
-            <h4>G5 · Dynamischer Themen-Zettel (an den Tutor)</h4>
+            <h4>
+              {uebersetze(
+                sprache,
+                "G5 · Dynamischer Themen-Zettel (an den Tutor)",
+                "G5 · Dynamic Topic Sheet (to Tutor)",
+              )}
+            </h4>
             <pre className="cw-pre">
-{`[CORTEX-BRIEFING · ${briefing.thema.fachName} · ${MODUS_TEXT[effektiverAuftrag.modus].toUpperCase()}]
-Thema: ${briefing.thema.titel}
-Redemenge: ${REDEMENGE_TEXT[aktRedemenge]} | Modell: ${aktModell.name}
-Anker: ${briefing.thema.hauptskript} | Prüfer: ${briefing.thema.pruefer}
-Hilfsmittel: ${briefing.thema.hilfsmittel}
-Prüfung: ${briefing.thema.altpruefungenText}
+{`[CORTEX-BRIEFING · ${briefing.thema.fachName} · ${modusLabel.toUpperCase()}]
+${uebersetze(sprache, "Thema", "Topic")}: ${briefing.thema.titel}
+${uebersetze(sprache, "Redemenge", "Verbosity")}: ${redemengeLabel} | ${uebersetze(sprache, "Modell", "Model")}: ${aktModell.name}
+${uebersetze(sprache, "Anker", "Anchor")}: ${briefing.thema.hauptskript} | ${uebersetze(sprache, "Prüfer", "Examiner")}: ${briefing.thema.pruefer}
+${uebersetze(sprache, "Hilfsmittel", "Allowed aids")}: ${briefing.thema.hilfsmittel}
+${uebersetze(sprache, "Prüfung", "Exam")}: ${briefing.thema.altpruefungenText}
 
-FÜHRUNGS-GRAD (Sweller): ${briefing.fuehrung.titel}
+${uebersetze(sprache, "FÜHRUNGS-GRAD (Sweller)", "GUIDANCE LEVEL (Sweller)")}: ${briefing.fuehrung.titel}
 → ${briefing.fuehrung.begruendung}
 
-KÜRZEN / STREICHEN:
-${briefing.thema.kuerzenStreichen.length > 0 ? briefing.thema.kuerzenStreichen.map((k) => `- ${k}`).join("\n") : "- Keine"}
+${uebersetze(sprache, "KÜRZEN / STREICHEN", "TRIM / SKIP")}:
+${briefing.thema.kuerzenStreichen.length > 0 ? briefing.thema.kuerzenStreichen.map((k) => `- ${k}`).join("\n") : uebersetze(sprache, "- Keine", "- None")}
 
-AKTUELLE HÄNGER & URSACHE:
-${briefing.thema.haenger.length > 0 ? briefing.thema.haenger.map((h) => `- ${h.text} (${h.anzahl}×)`).join("\n") : "- Keine"}
-${briefing.thema.ursache ? `Ursache: ${briefing.thema.ursache}` : ""}
+${uebersetze(sprache, "AKTUELLE HÄNGER & URSACHE", "CURRENT BLOCKERS & CAUSE")}:
+${briefing.thema.haenger.length > 0 ? briefing.thema.haenger.map((h) => `- ${h.text} (${h.anzahl}×)`).join("\n") : uebersetze(sprache, "- Keine", "- None")}
+${briefing.thema.ursache ? `${uebersetze(sprache, "Ursache", "Cause")}: ${briefing.thema.ursache}` : ""}
 
-WAS WIRKT:
+${uebersetze(sprache, "WAS WIRKT", "WHAT WORKS")}:
 - ${briefing.thema.langzeit.wasWirkt}
 
-TOP-3-VORLAGEN (Code-Router):
+${uebersetze(sprache, "TOP-3-VORLAGEN (Code-Router)", "TOP-3 TEMPLATES (Code Router)")}:
 ${briefing.top3.map((r, i) => `${i + 1}. ${r.vorlage.key} — ${r.vorlage.kopplung}`).join("\n")}${briefing.top3[0] ? `\n\n${geruestAlsText(briefing.top3[0].vorlage.key)}` : ""}`}
             </pre>
           </div>

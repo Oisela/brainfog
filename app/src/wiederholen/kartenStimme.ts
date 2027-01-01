@@ -1,4 +1,5 @@
 import type { SitzungsWirkung } from "../../../typen/SitzungsWirkung";
+import { leseAppSprache, uebersetze } from "../einstellungen/appSprache";
 import { gemerkteRegeln, liveModus, tauriLiveApi, type LiveApi, type LiveMeldung } from "../sprache/live";
 import { invoke } from "@tauri-apps/api/core";
 import { wirkungSatz } from "./ablauf";
@@ -52,7 +53,12 @@ export interface KartenStimmeZustand {
 }
 
 const AUS: KartenStimmeZustand = { an: false, phase: "aus", frage: null, teil: null, hinweis: null, fehler: null, gemacht: 0 };
-const NOTE_FRAGE = "Wie war es? Nochmal, schwer, gut oder leicht?";
+const noteFrage = () =>
+  uebersetze(
+    leseAppSprache(),
+    "Wie war es? Nochmal, schwer, gut oder leicht?",
+    "How was it? Again, hard, good, or easy?",
+  );
 /** Unread grade words in a row before the round ends instead of asking for ever. */
 const MAX_UNVERSTANDEN = 3;
 
@@ -99,7 +105,13 @@ export function neueKartenStimme(
         }
         break;
       case "aus":
-        setze({ hinweis: "Karten mit Stimme aus: lange nichts gehört." });
+        setze({
+          hinweis: uebersetze(
+            leseAppSprache(),
+            "Karten mit Stimme aus: lange nichts gehört.",
+            "Voice cards off: nothing heard for a while.",
+          ),
+        });
         freigeben();
         break;
       case "fehler":
@@ -130,7 +142,14 @@ export function neueKartenStimme(
         const r = await api.naechste(sitzung, false);
         sitzung = r.sitzung ?? sitzung;
         if (!r.karte) {
-          grund = gemacht === 0 ? "Keine Karte, die sich sprechen lässt." : null;
+          grund =
+            gemacht === 0
+              ? uebersetze(
+                  leseAppSprache(),
+                  "Keine Karte, die sich sprechen lässt.",
+                  "No card suitable for voice mode.",
+                )
+              : null;
           break;
         }
         const k = r.karte;
@@ -142,7 +161,15 @@ export function neueKartenStimme(
         if (!gilt() || antwort === null) break;
         if ((await api.wort(antwort, true)).art === "ende") break;
         setze({ phase: "note" });
-        await ohr.sprich(`Die Karte sagt: ${k.antwort} ${NOTE_FRAGE}`).catch(() => {});
+        await ohr
+          .sprich(
+            uebersetze(
+              leseAppSprache(),
+              `Die Karte sagt: ${k.antwort} ${noteFrage()}`,
+              `The card says: ${k.antwort} ${noteFrage()}`,
+            ),
+          )
+          .catch(() => {});
         let note: 1 | 2 | 3 | 4 | null = null;
         let ende = false;
         for (let i = 0; i < MAX_UNVERSTANDEN && gilt(); i++) {
@@ -152,7 +179,15 @@ export function neueKartenStimme(
           if (w.art === "note") note = w.note;
           if (w.art === "ende") ende = true;
           if (note !== null || ende) break;
-          await ohr.sprich("Das habe ich nicht verstanden. Nochmal, schwer, gut oder leicht?").catch(() => {});
+          await ohr
+            .sprich(
+              uebersetze(
+                leseAppSprache(),
+                "Das habe ich nicht verstanden. Nochmal, schwer, gut oder leicht?",
+                "I didn't catch that. Again, hard, good, or easy?",
+              ),
+            )
+            .catch(() => {});
         }
         if (!gilt() || note === null || ende || sitzung === null) break;
         await api.bewerten(sitzung, k.id, note);

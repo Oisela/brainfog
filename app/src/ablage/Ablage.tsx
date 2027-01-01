@@ -6,16 +6,18 @@ import { zeigeImTutor } from "../buehne/lokal";
 import { obersterDialog } from "../design/Dialog";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Hilfe } from "../design/Hilfe";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { useNavigation } from "../layout/navigation";
 import { istTextfeld } from "../layout/tastatur";
 import { tauriAblageApi, type AblageApi } from "./api";
 import {
   alleDinge,
   filtereRegal,
-  KEINE_DATEN,
+  keineDatenText,
   regal,
   REGAL,
-  SPROSSEN,
+  regalNamenFuer,
+  sprossenFuer,
   type Ding,
   type FachDaten,
   type RegalFilter,
@@ -47,20 +49,27 @@ function pfeil(e: KeyboardEvent<HTMLElement>) {
 
 /** The ladder of a topic. The core does not report its four rungs yet, so none is guessed. */
 function Leiter() {
+  const [sprache] = useAppSprache();
+  const sprossen = sprossenFuer(sprache);
+  const keineDaten = keineDatenText(sprache);
   return (
     <div className="ablage-leiter">
-      <ul aria-label="Lernstand">
-        {SPROSSEN.map((s) => (
-          <li key={s} aria-label={`${s}: ${KEINE_DATEN}`}>
+      <ul aria-label={uebersetze(sprache, "Lernstand", "Progress")}>
+        {sprossen.map((s) => (
+          <li key={s} aria-label={`${s}: ${keineDaten}`}>
             {s}
           </li>
         ))}
       </ul>
       <Hilfe
-        name="Lernstand"
-        text="Die vier Sprossen zeigen, wie weit du ein Thema kannst; die letzte heißt: du rechnest die Aufgabe selbst. Der Kern liefert sie noch nicht, darum steht hier nichts Geschätztes."
+        name={uebersetze(sprache, "Lernstand", "Progress")}
+        text={uebersetze(
+          sprache,
+          "Die vier Sprossen zeigen, wie weit du ein Thema kannst; die letzte heißt: du rechnest die Aufgabe selbst. Der Kern liefert sie noch nicht, darum steht hier nichts Geschätztes.",
+          "The four rungs show how far you have mastered a topic; the last one means you solve the task on your own. The core does not report them yet, so nothing is guessed here.",
+        )}
       >
-        <span className="klein gedaempft">{KEINE_DATEN}</span>
+        <span className="klein gedaempft">{keineDaten}</span>
       </Hilfe>
     </div>
   );
@@ -76,6 +85,7 @@ interface Props {
  * there. Everything shown comes from core commands; nothing here computes a state.
  */
 export function Ablage({ api = tauriAblageApi }: Props) {
+  const [sprache] = useAppSprache();
   const { geheZu } = useNavigation();
   const [uebersicht, setUebersicht] = useState<Uebersicht | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -147,7 +157,7 @@ export function Ablage({ api = tauriAblageApi }: Props) {
     };
   }, [api, fach?.id]);
 
-  const faecher = useMemo(() => (daten ? regal(daten, thema) : null), [daten, thema]);
+  const faecher = useMemo(() => (daten ? regal(daten, thema, sprache) : null), [daten, thema, sprache]);
   const suchFaecher = useMemo(() => (faecher ? filtereRegal(faecher, suche) : null), [faecher, suche]);
   const filterAktiv = typFilter !== "alle" || suche.trim().length > 0;
   const sichtbareIndizes = useMemo(() => {
@@ -238,7 +248,7 @@ export function Ablage({ api = tauriAblageApi }: Props) {
             {fehler}
           </p>
         ) : (
-          <p className="gedaempft">Die Ablage lädt …</p>
+          <p className="gedaempft">{uebersetze(sprache, "Die Ablage lädt …", "Loading library …")}</p>
         )}
       </section>
     );
@@ -246,15 +256,22 @@ export function Ablage({ api = tauriAblageApi }: Props) {
   if (!fach) {
     return (
       <section className="ansicht">
-        <h1>Ablage</h1>
-        <p>Noch kein Fach im Vault. Leg eines an, dann liegt hier, was der Tutor dazu baut.</p>
+        <h1>{uebersetze(sprache, "Ablage", "Library")}</h1>
+        <p>
+          {uebersetze(
+            sprache,
+            "Noch kein Fach im Vault. Leg eines an, dann liegt hier, was der Tutor dazu baut.",
+            "No subject in the vault yet. Create one, and everything the tutor builds for it will appear here.",
+          )}
+        </p>
         <button className="primaer" onClick={() => geheZu("faecher")}>
-          Zu den Fächern
+          {uebersetze(sprache, "Zu den Fächern", "Go to subjects")}
         </button>
       </section>
     );
   }
 
+  const regalNamen = regalNamenFuer(sprache);
   const themaZeile = fach.themen.find((t) => t.id === thema) ?? null;
   const gesamtAnzahl = faecher ? faecher.reduce((n, f) => n + f.length, 0) : 0;
   const suchGesamt = suchFaecher ? suchFaecher.reduce((n, f) => n + f.length, 0) : 0;
@@ -264,6 +281,8 @@ export function Ablage({ api = tauriAblageApi }: Props) {
     setSuche("");
     sucheRef.current?.focus();
   };
+  const aktiverFilterLabel =
+    typFilter === "alle" ? undefined : regalNamen[REGAL.indexOf(typFilter)];
 
   function dingZeile(d: Ding) {
     const an = d.id === wahl;
@@ -280,10 +299,14 @@ export function Ablage({ api = tauriAblageApi }: Props) {
           <div className="ablage-taten">
             {d.ziel ? (
               <button className="primaer" disabled={oeffnetId !== null} onClick={() => void oeffne(d)}>
-                Im Tutor öffnen <kbd>T</kbd>
+                {uebersetze(sprache, "Im Tutor öffnen", "Open in Tutor")} <kbd>T</kbd>
               </button>
             ) : (
-              <span className="klein gedaempft">{d.status.klasse === "fehler" ? "Lässt sich nicht öffnen." : "Hier gibt es nichts zu öffnen."}</span>
+              <span className="klein gedaempft">
+                {d.status.klasse === "fehler"
+                  ? uebersetze(sprache, "Lässt sich nicht öffnen.", "Cannot be opened.")
+                  : uebersetze(sprache, "Hier gibt es nichts zu öffnen.", "Nothing to open here.")}
+              </span>
             )}
             {meldung?.id === d.id && (
               <span className="klein fehler" role="alert">
@@ -299,18 +322,18 @@ export function Ablage({ api = tauriAblageApi }: Props) {
 
   return (
     <section className="ablage" data-spalte={spalte ?? undefined} onKeyDown={pfeil}>
-      <aside className="ablage-spalte" aria-label="Fächer und Themen">
-        <div className="auswahl" role="group" aria-label="Fach">
-            {uebersicht.faecher.map((f) => (
-              <button key={f.id} aria-pressed={f.id === fach.id} title={f.titel} onClick={() => waehleOrt(f.id, startThema(f))}>
-                {f.kurz ?? f.titel}
-              </button>
-            ))}
+      <aside className="ablage-spalte" aria-label={uebersetze(sprache, "Fächer und Themen", "Subjects and topics")}>
+        <div className="auswahl" role="group" aria-label={uebersetze(sprache, "Fach", "Subject")}>
+          {uebersicht.faecher.map((f) => (
+            <button key={f.id} aria-pressed={f.id === fach.id} title={f.titel} onClick={() => waehleOrt(f.id, startThema(f))}>
+              {f.kurz ?? f.titel}
+            </button>
+          ))}
         </div>
         <ul className="ablage-liste" data-liste>
           <li>
             <button className="pf" aria-current={thema === null ? "true" : undefined} onClick={() => waehleOrt(fach.id, null)}>
-              <span className="t">Ganzes Fach</span>
+              <span className="t">{uebersetze(sprache, "Ganzes Fach", "Entire subject")}</span>
             </button>
           </li>
           {kapitel.map((k) => (
@@ -330,25 +353,41 @@ export function Ablage({ api = tauriAblageApi }: Props) {
             </li>
           ))}
         </ul>
-        {fach.themen.length === 0 && <p className="klein gedaempft">In diesem Fach gibt es noch keine Themen.</p>}
+        {fach.themen.length === 0 && (
+          <p className="klein gedaempft">
+            {uebersetze(sprache, "In diesem Fach gibt es noch keine Themen.", "No topics in this subject yet.")}
+          </p>
+        )}
       </aside>
       <div className="ablage-platz">
         <article className="ablage-blatt">
           <div className="ablage-kopf">
             <button className="ablage-themen-knopf" aria-expanded={spalte === "auf"} onClick={spalteUm}>
-              Themen <kbd>U</kbd>
+              {uebersetze(sprache, "Themen", "Topics")} <kbd>U</kbd>
             </button>
-            <h1>{themaZeile ? `${themaNummer(themaZeile)} ${themaZeile.titel}`.trim() : thema === null ? "Ganzes Fach" : fach.titel}</h1>
+            <h1>
+              {themaZeile
+                ? `${themaNummer(themaZeile)} ${themaZeile.titel}`.trim()
+                : thema === null
+                  ? uebersetze(sprache, "Ganzes Fach", "Entire subject")
+                  : fach.titel}
+            </h1>
             {themaZeile && <Leiter />}
           </div>
           {!faecher || !suchFaecher ? (
-            <p className="gedaempft">Das Fach lädt …</p>
+            <p className="gedaempft">{uebersetze(sprache, "Das Fach lädt …", "Loading subject …")}</p>
           ) : leer ? (
             <>
-              <p>Hier liegt noch nichts. Bring dem Tutor ein Skript oder ein Blatt, dann legt er Lernpfade, Tafeln und Abschnitte hier ab.</p>
+              <p>
+                {uebersetze(
+                  sprache,
+                  "Hier liegt noch nichts. Bring dem Tutor ein Skript oder ein Blatt, dann legt er Lernpfade, Tafeln und Abschnitte hier ab.",
+                  "Nothing here yet. Bring a script or exercise sheet to the tutor, and it will store learning paths, boards, and sections here.",
+                )}
+              </p>
               <p>
                 <button className="primaer" onClick={() => geheZu("tutor")}>
-                  Zum Tutor
+                  {uebersetze(sprache, "Zum Tutor", "Go to Tutor")}
                 </button>
               </p>
             </>
@@ -358,34 +397,38 @@ export function Ablage({ api = tauriAblageApi }: Props) {
                 <FilterLeiste
                   name="ablage"
                   optionen={[
-                    { wert: "alle" as RegalFilter, label: "Alle", anzahl: suchGesamt },
-                    ...REGAL.map((name, i) => ({ wert: name as RegalFilter, label: name, anzahl: suchFaecher[i].length })),
+                    { wert: "alle" as RegalFilter, label: uebersetze(sprache, "Alle", "All"), anzahl: suchGesamt },
+                    ...REGAL.map((name, i) => ({
+                      wert: name as RegalFilter,
+                      label: regalNamen[i],
+                      anzahl: suchFaecher[i].length,
+                    })),
                   ]}
                   wahl={typFilter}
                   onWahl={setTypFilter}
-                  wahlLabel="Typ filtern"
+                  wahlLabel={uebersetze(sprache, "Typ filtern", "Filter type")}
                   suche={suche}
                   onSuche={setSuche}
-                  sucheLabel="Ablage durchsuchen"
-                  platzhalter="Ablage durchsuchen …"
+                  sucheLabel={uebersetze(sprache, "Ablage durchsuchen", "Search library")}
+                  platzhalter={uebersetze(sprache, "Ablage durchsuchen …", "Search library …")}
                   sucheRef={sucheRef}
                 />
               )}
               {filterAktiv && sichtbareIndizes.length === 0 ? (
                 <FilterLeerZustand
                   name="ablage"
-                  was="Einträge"
+                  was={uebersetze(sprache, "Einträge", "items")}
                   suche={suche}
-                  filter={typFilter === "alle" ? undefined : typFilter}
+                  filter={aktiverFilterLabel}
                   onZuruecksetzen={filterZuruecksetzen}
                 />
               ) : (
                 <div className={sichtbareIndizes.length === 1 ? "ablage-regal ablage-regal--einzel" : "ablage-regal"}>
                   {sichtbareIndizes.map((i) => {
-                    const name = REGAL[i];
+                    const name = regalNamen[i];
                     const liste = suchFaecher[i];
                     return (
-                      <section key={name} className="ablage-fach" aria-label={name}>
+                      <section key={REGAL[i]} className="ablage-fach" aria-label={name}>
                         <h2>
                           {name}
                           {liste.length > 0 && <span className="klein gedaempft">{liste.length}</span>}
@@ -395,7 +438,7 @@ export function Ablage({ api = tauriAblageApi }: Props) {
                             {liste.map(dingZeile)}
                           </ul>
                         ) : (
-                          <p className="klein gedaempft">Noch nichts.</p>
+                          <p className="klein gedaempft">{uebersetze(sprache, "Noch nichts.", "Nothing yet.")}</p>
                         )}
                       </section>
                     );
@@ -406,7 +449,8 @@ export function Ablage({ api = tauriAblageApi }: Props) {
           )}
           {daten && daten.fehler.length > 0 && (
             <p className="klein fehler" role="alert">
-              Nicht alles ließ sich lesen: {daten.fehler.join(" · ")}
+              {uebersetze(sprache, "Nicht alles ließ sich lesen", "Not everything could be read")}:{" "}
+              {daten.fehler.join(" · ")}
             </p>
           )}
         </article>

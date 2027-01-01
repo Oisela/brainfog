@@ -30,14 +30,63 @@ import {
   type SteckbriefSchritt,
 } from "./steckbrief";
 import { WasFehltNochBanner } from "./WasFehltNochBanner";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 
-const SCHRITT_TITEL: readonly { nr: SteckbriefSchritt; kurz: string; lang: string }[] = [
-  { nr: 1, kurz: "Fach & Ordner", lang: "Fach anlegen & Ordner wählen" },
-  { nr: 2, kurz: "Quellen", lang: "Quellen & Altprüfungen klassifizieren" },
-  { nr: 3, kurz: "Prüfung", lang: "Prüfungsregeln & Hilfsmittel (WF3)" },
-  { nr: 4, kurz: "Notation", lang: "KaTeX-Notation, Vorwissen & Lücken" },
-  { nr: 5, kurz: "Abschluss", lang: "Prüfen, speichern & loslegen" },
-];
+function schrittTitel(sprache: AppSprache): readonly { nr: SteckbriefSchritt; kurz: string; lang: string }[] {
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  return [
+    { nr: 1, kurz: tr("Fach & Ordner", "Subject & folder"), lang: tr("Fach anlegen & Ordner wählen", "Create subject & choose folder") },
+    { nr: 2, kurz: tr("Quellen", "Sources"), lang: tr("Quellen & Altprüfungen klassifizieren", "Classify sources & past exams") },
+    { nr: 3, kurz: tr("Prüfung", "Exam"), lang: tr("Prüfungsregeln & Hilfsmittel (WF3)", "Exam rules & aids (WF3)") },
+    { nr: 4, kurz: tr("Notation", "Notation"), lang: tr("KaTeX-Notation, Vorwissen & Lücken", "KaTeX notation, prior knowledge & gaps") },
+    { nr: 5, kurz: tr("Abschluss", "Finish"), lang: tr("Prüfen, speichern & loslegen", "Review, save & start") },
+  ];
+}
+
+const ART_EN: Record<string, string> = {
+  fach: "Subject (exam)",
+  projekt: "Project",
+  forschung: "Research area",
+};
+
+const TIEFE_EN: Record<string, string> = {
+  verstehen: "Understand",
+  rechnen: "Calculate",
+  beweisen: "Prove",
+  pruefung: "Exam-ready",
+  ueberblick: "Overview",
+};
+
+const FORM_EN: Record<string, string> = {
+  schriftlich: "Written",
+  muendlich: "Oral",
+  beides: "Written & oral",
+  abgabe: "Submission",
+};
+
+const ROLLEN_EN: Record<string, string> = {
+  hauptskriptum: "Main script",
+  zweitskript: "Secondary script",
+  uebungsblatt: "Exercise sheet",
+  loesung: "Solution",
+  altpruefung_prof: "Past exam (prof)",
+  altpruefung_fremd: "Past exam (other)",
+  relevant: "Relevant",
+  ignorieren: "Ignore",
+};
+
+const HILFSMITTEL_EN: Record<string, string> = {
+  keine: "None",
+  formelsammlung: "Formula sheet",
+  taschenrechner: "Calculator",
+  notizen: "Notes",
+  open_book: "Open book",
+  computer: "Computer",
+};
+
+function optLabel(sprache: AppSprache, map: Record<string, string>, code: string, de: string): string {
+  return sprache === "en" ? (map[code] ?? de) : de;
+}
 
 const STANDARD_ANGABEN: CortexAngaben = {
   art: "fach",
@@ -101,6 +150,9 @@ export function SteckbriefAssistent({
   onFertig,
   onDirektStart,
 }: SteckbriefAssistentProps) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const schritte = schrittTitel(sprache);
   const [vault, setVault] = useState(startVault ?? "");
   const [ordner, setOrdner] = useState(startOrdner ?? "");
   const [name, setName] = useState(startName || startOrdner || "");
@@ -184,32 +236,56 @@ export function SteckbriefAssistent({
 
   // Live Info-Balken message per step (WF6 §2).
   const infoText = (() => {
-    if (laedtOrdner) return "Ordner wird gescannt …";
+    if (laedtOrdner) return tr("Ordner wird gescannt …", "Scanning folder …");
     if (auffrischMeldung) return auffrischMeldung;
     if (schritt === 1) {
       if (ordner && durch) {
-        return `Ordner gelesen: ${dateien.length} Dateien (${alte.length} Altprüfungen erkannt).`;
+        return tr(
+          `Ordner gelesen: ${dateien.length} Dateien (${alte.length} Altprüfungen erkannt).`,
+          `Folder loaded: ${dateien.length} files (${alte.length} past exams detected).`,
+        );
       }
-      return "Lege Fachname & Art fest oder wähle einen Vault-Ordner.";
+      return tr(
+        "Lege Fachname & Art fest oder wähle einen Vault-Ordner.",
+        "Set subject name & type or choose a vault folder.",
+      );
     }
     if (schritt === 2) {
       const haupt = a.hauptskriptum
         ? dateiName(dateien.find((d) => d.kennung === a.hauptskriptum)?.pfad ?? a.hauptskriptum)
         : null;
       return haupt
-        ? `Hauptskriptum: ${haupt} · ${alte.length} Altprüfungen (${aufgespartSet.size} aufgespart).`
-        : `${dateien.length} Dateien · Wähle ein Hauptskriptum für einheitliche Notation.`;
+        ? tr(
+            `Hauptskriptum: ${haupt} · ${alte.length} Altprüfungen (${aufgespartSet.size} aufgespart).`,
+            `Main script: ${haupt} · ${alte.length} past exams (${aufgespartSet.size} reserved).`,
+          )
+        : tr(
+            `${dateien.length} Dateien · Wähle ein Hauptskriptum für einheitliche Notation.`,
+            `${dateien.length} files · Choose a main script for consistent notation.`,
+          );
     }
     if (schritt === 3) {
       return hilfsmittelText
-        ? `Hilfsmittel (gilt direkt für WF3 Probeprüfung): ${hilfsmittelText}.`
-        : "Prüfungsregeln & Hilfsmittel festlegen – du kannst offene Felder jederzeit nachpflegen.";
+        ? tr(
+            `Hilfsmittel (gilt direkt für WF3 Probeprüfung): ${hilfsmittelText}.`,
+            `Aids (applies directly to WF3 mock exam): ${hilfsmittelText}.`,
+          )
+        : tr(
+            "Prüfungsregeln & Hilfsmittel festlegen – du kannst offene Felder jederzeit nachpflegen.",
+            "Set exam rules & aids — you can fill in open fields anytime.",
+          );
     }
     if (schritt === 4) {
       const nCount = a.notation?.length ?? 0;
-      return `Notation: ${nCount} ${nCount === 1 ? "Zeichen" : "Zeichen"} · Was fehlt noch: ${luecken.length} ${luecken.length === 1 ? "Lücke" : "Lücken"}.`;
+      return tr(
+        `Notation: ${nCount} ${nCount === 1 ? "Zeichen" : "Zeichen"} · Was fehlt noch: ${luecken.length} ${luecken.length === 1 ? "Lücke" : "Lücken"}.`,
+        `Notation: ${nCount} ${nCount === 1 ? "symbol" : "symbols"} · Missing: ${luecken.length} ${luecken.length === 1 ? "gap" : "gaps"}.`,
+      );
     }
-    return `Steckbrief bereit: ${name.trim() || ordner || "Neuer Cortex"} · ${aufgespartSet.size} aufgesparte Altprüfungen · ${luecken.length} offene Lücken.`;
+    return tr(
+      `Steckbrief bereit: ${name.trim() || ordner || "Neuer Cortex"} · ${aufgespartSet.size} aufgesparte Altprüfungen · ${luecken.length} offene Lücken.`,
+      `Profile ready: ${name.trim() || ordner || "New Cortex"} · ${aufgespartSet.size} reserved past exams · ${luecken.length} open gaps.`,
+    );
   })();
 
   async function auffrischen() {
@@ -235,10 +311,17 @@ export function SteckbriefAssistent({
         setA((alt) => mergeNeueDateienInAngaben(alt, ergebnis.neueDateien));
       }
       const n = ergebnis.neueDateien.length;
+      const namen = ergebnis.neueDateien.map((d) => dateiName(d.pfad)).join(", ");
       setAuffrischMeldung(
         n === 0
-          ? "Ordner neu geprüft: keine neuen Dateien gefunden. Bestehende Rollen bleiben erhalten."
-          : `Ordner neu geprüft: ${n} neue ${n === 1 ? "Datei" : "Dateien"} ergänzt (${ergebnis.neueDateien.map((d) => dateiName(d.pfad)).join(", ")}). Bestehende Rollen blieben unverändert.`,
+          ? tr(
+              "Ordner neu geprüft: keine neuen Dateien gefunden. Bestehende Rollen bleiben erhalten.",
+              "Folder re-checked: no new files found. Existing roles were preserved.",
+            )
+          : tr(
+              `Ordner neu geprüft: ${n} neue ${n === 1 ? "Datei" : "Dateien"} ergänzt (${namen}). Bestehende Rollen blieben unverändert.`,
+              `Folder re-checked: added ${n} new ${n === 1 ? "file" : "files"} (${namen}). Existing roles stayed unchanged.`,
+            ),
       );
     } catch (e) {
       if (lebtRef.current) setFehler(String(e));
@@ -262,7 +345,9 @@ export function SteckbriefAssistent({
         await api.cortexEinrichten(vault, ordner, bereinigt);
       } else if (!alsEntwurf && !zielFachId) {
         // Minimal-Cortex without a file-vault folder: create subject only when none exists yet.
-        const titel = name.trim() || (bereinigt.art === "fach" ? "Neues Fach" : "Neuer Bereich");
+        const titel =
+          name.trim() ||
+          (bereinigt.art === "fach" ? tr("Neues Fach", "New subject") : tr("Neuer Bereich", "New area"));
         zielFachId = await tauriAnlegenApi.fachAnlegen(titel, bereinigt.art === "fach");
       }
 
@@ -278,7 +363,12 @@ export function SteckbriefAssistent({
 
       if (!lebtRef.current) return;
       if (alsEntwurf) {
-        setAuffrischMeldung("Entwurf gespeichert – du kannst jederzeit genau hier weitermachen.");
+        setAuffrischMeldung(
+          tr(
+            "Entwurf gespeichert – du kannst jederzeit genau hier weitermachen.",
+            "Draft saved — you can continue right here anytime.",
+          ),
+        );
         setLaeuft(false);
       } else {
         onFertig({ fachId: zielFachId, ordner: ordner || undefined, angaben: bereinigt });
@@ -300,22 +390,24 @@ export function SteckbriefAssistent({
     setze({ notenschluessel: zahlen.length === 4 ? zahlen : null });
   }
 
-  const anzeigeName = name.trim() || ordner || "Neuer Cortex";
+  const anzeigeName = name.trim() || ordner || tr("Neuer Cortex", "New Cortex");
+  const artEintrag = ART_OPTIONEN.find(([w]) => w === a.art);
+  const artAnzeige = artEintrag ? optLabel(sprache, ART_EN, artEintrag[0], artEintrag[1]) : a.art;
 
   return (
     <div className="steckbrief-assistent" data-testid="steckbrief-assistent">
       <header className="steckbrief-kopf">
         <div>
           <p className="steckbrief-marke klein gedaempft">
-            <span>Cortex-Steckbrief</span> · Schritt {schritt} / 5
+            <span>{tr("Cortex-Steckbrief", "Cortex profile")}</span> · {tr(`Schritt ${schritt} / 5`, `Step ${schritt} / 5`)}
           </p>
-          <h2>{ordner ? `${ordner} einrichten` : anzeigeName}</h2>
+          <h2>{ordner ? tr(`${ordner} einrichten`, `Set up ${ordner}`) : anzeigeName}</h2>
         </div>
         <button
           type="button"
           className="ende-zu"
-          aria-label="Steckbrief schließen"
-          title="Steckbrief schließen"
+          aria-label={tr("Steckbrief schließen", "Close profile")}
+          title={tr("Steckbrief schließen", "Close profile")}
           onClick={onSchliessen}
         >
           <SymbolBild name="schliessen" />
@@ -323,15 +415,15 @@ export function SteckbriefAssistent({
       </header>
 
       {/* Step progress navigation (1..5) */}
-      <nav className="steckbrief-schritte" aria-label="Steckbrief-Schritte">
-        {SCHRITT_TITEL.map((s) => (
+      <nav className="steckbrief-schritte" aria-label={tr("Steckbrief-Schritte", "Profile steps")}>
+        {schritte.map((s) => (
           <button
             key={s.nr}
             type="button"
             className={s.nr === schritt ? "steckbrief-schritt aktiv" : "steckbrief-schritt"}
             aria-current={s.nr === schritt ? "step" : undefined}
-            aria-label={`Schritt ${s.nr}: ${s.lang}`}
-            title={`Schritt ${s.nr}: ${s.lang}`}
+            aria-label={tr(`Schritt ${s.nr}: ${s.lang}`, `Step ${s.nr}: ${s.lang}`)}
+            title={tr(`Schritt ${s.nr}: ${s.lang}`, `Step ${s.nr}: ${s.lang}`)}
             onClick={() => setSchritt(s.nr)}
           >
             <span className="steckbrief-nr">{s.nr}</span>
@@ -346,8 +438,8 @@ export function SteckbriefAssistent({
         <button
           type="button"
           className="verweis klein steckbrief-info-knopf"
-          aria-label="Erklärung zum aktuellen Schritt anzeigen"
-          title="Warum ist dieser Schritt wichtig?"
+          aria-label={tr("Erklärung zum aktuellen Schritt anzeigen", "Show explanation for current step")}
+          title={tr("Warum ist dieser Schritt wichtig?", "Why is this step important?")}
           aria-expanded={infoOffen}
           onClick={() => setInfoOffen((alt) => !alt)}
         >
@@ -356,8 +448,10 @@ export function SteckbriefAssistent({
       </div>
       {infoOffen && (
         <p className="klein gedaempft steckbrief-info-detail">
-          Das Hauptskript bestimmt die verbindliche Formel-Notation. Aufgesparte Altprüfungen werden im Code hart für
-          normale Lektionen &amp; Übungen gesperrt, und erlaubte Hilfsmittel gelten direkt in jeder Probeprüfung (WF3).
+          {tr(
+            "Das Hauptskript bestimmt die verbindliche Formel-Notation. Aufgesparte Altprüfungen werden im Code hart für normale Lektionen & Übungen gesperrt, und erlaubte Hilfsmittel gelten direkt in jeder Probeprüfung (WF3).",
+            "The main script defines the binding formula notation. Reserved past exams are strictly locked in code for regular lessons & exercises, and allowed aids apply directly in every mock exam (WF3).",
+          )}
         </p>
       )}
 
@@ -369,62 +463,68 @@ export function SteckbriefAssistent({
 
       {/* SCHRITT 1: Fach & Ordner */}
       {schritt === 1 && (
-        <section className="steckbrief-teil" aria-label="Schritt 1: Fach und Ordner">
+        <section className="steckbrief-teil" aria-label={tr("Schritt 1: Fach und Ordner", "Step 1: Subject and folder")}>
           <h3>
-            <SymbolBild name="gehirn" /> 1. Fach &amp; Ordner
+            <SymbolBild name="gehirn" /> {tr("1. Fach & Ordner", "1. Subject & folder")}
           </h3>
           {!ordner && (
             <label className="cortex-start-feld">
-              Name des Fachs / Cortex
+              {tr("Name des Fachs / Cortex", "Name of subject / Cortex")}
               <input
-                aria-label="Name des Fachs"
-                placeholder="z. B. Elektrostatik"
+                aria-label={tr("Name des Fachs", "Subject name")}
+                placeholder={tr("z. B. Elektrostatik", "e.g. Electrostatics")}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
           )}
           <div className="cortex-start-feld">
-            Was ist das?
-            <div className="cortex-start-chips" role="radiogroup" aria-label="Art des Cortex">
-              {ART_OPTIONEN.map(([wert, titel]) => (
-                <button
-                  key={wert}
-                  type="button"
-                  role="radio"
-                  aria-checked={a.art === wert}
-                  aria-label={`Art: ${titel}`}
-                  title={`Art auf ${titel} setzen`}
-                  onClick={() => setze({ art: wert })}
-                >
-                  {titel}
-                </button>
-              ))}
+            {tr("Was ist das?", "What is this?")}
+            <div className="cortex-start-chips" role="radiogroup" aria-label={tr("Art des Cortex", "Type of Cortex")}>
+              {ART_OPTIONEN.map(([wert, titel]) => {
+                const label = optLabel(sprache, ART_EN, wert, titel);
+                return (
+                  <button
+                    key={wert}
+                    type="button"
+                    role="radio"
+                    aria-checked={a.art === wert}
+                    aria-label={tr(`Art: ${label}`, `Type: ${label}`)}
+                    title={tr(`Art auf ${label} setzen`, `Set type to ${label}`)}
+                    onClick={() => setze({ art: wert })}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           </div>
           <div className="cortex-start-feld">
-            Wie musst du es können?
-            <div className="cortex-start-chips" role="radiogroup" aria-label="Lerntiefe">
-              {TIEFE_OPTIONEN.map(([wert, titel]) => (
-                <button
-                  key={wert}
-                  type="button"
-                  role="radio"
-                  aria-checked={a.tiefe === wert}
-                  aria-label={`Tiefe: ${titel}`}
-                  title={`Lerntiefe: ${titel}`}
-                  onClick={() => setze({ tiefe: wert })}
-                >
-                  {titel}
-                </button>
-              ))}
+            {tr("Wie musst du es können?", "How well do you need to know it?")}
+            <div className="cortex-start-chips" role="radiogroup" aria-label={tr("Lerntiefe", "Learning depth")}>
+              {TIEFE_OPTIONEN.map(([wert, titel]) => {
+                const label = optLabel(sprache, TIEFE_EN, wert, titel);
+                return (
+                  <button
+                    key={wert}
+                    type="button"
+                    role="radio"
+                    aria-checked={a.tiefe === wert}
+                    aria-label={tr(`Tiefe: ${label}`, `Depth: ${label}`)}
+                    title={tr(`Lerntiefe: ${label}`, `Learning depth: ${label}`)}
+                    onClick={() => setze({ tiefe: wert })}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           </div>
           {ordnerOptionen.length > 0 && !startOrdner && (
             <label className="cortex-start-feld">
-              Vault-Ordner verknüpfen (optional)
+              {tr("Vault-Ordner verknüpfen (optional)", "Link vault folder (optional)")}
               <select
-                aria-label="Vault-Ordner wählen"
+                aria-label={tr("Vault-Ordner wählen", "Choose vault folder")}
                 value={ordner ? `${vault}::${ordner}` : ""}
                 onChange={(e) => {
                   const raw = e.target.value;
@@ -441,7 +541,7 @@ export function SteckbriefAssistent({
                   if (!name.trim()) setName(o);
                 }}
               >
-                <option value="">Ohne Dateien starten (Minimal-Cortex)</option>
+                <option value="">{tr("Ohne Dateien starten (Minimal-Cortex)", "Start without files (minimal Cortex)")}</option>
                 {ordnerOptionen.map((opt) => (
                   <option key={`${opt.vaultId}::${opt.ordner}`} value={`${opt.vaultId}::${opt.ordner}`}>
                     {opt.ordner}
@@ -453,10 +553,13 @@ export function SteckbriefAssistent({
           {durch && (
             <ul className="cortex-start-lauf">
               <li data-stand="fertig">
-                <SymbolBild name="haken" groesse={14} /> Ordner gelesen: {dateien.length} Dateien
+                <SymbolBild name="haken" groesse={14} />{" "}
+                {tr(`Ordner gelesen: ${dateien.length} Dateien`, `Folder loaded: ${dateien.length} files`)}
               </li>
               {durch.gespeichert && (
-                <li className="klein gedaempft">Deine Angaben von früher sind bereits eingetragen.</li>
+                <li className="klein gedaempft">
+                  {tr("Deine Angaben von früher sind bereits eingetragen.", "Your previous settings are already filled in.")}
+                </li>
               )}
               {durch.hinweise.map((h) => (
                 <li key={h} className="klein fehler">
@@ -470,23 +573,25 @@ export function SteckbriefAssistent({
 
       {/* SCHRITT 2: Quellen & Altprüfungen */}
       {schritt === 2 && (
-        <section className="steckbrief-teil" aria-label="Schritt 2: Quellen und Altprüfungen">
+        <section className="steckbrief-teil" aria-label={tr("Schritt 2: Quellen und Altprüfungen", "Step 2: Sources and past exams")}>
           <h3>
-            <SymbolBild name="buch" /> 2. Quellen &amp; Altprüfungen
+            <SymbolBild name="buch" /> {tr("2. Quellen & Altprüfungen", "2. Sources & past exams")}
           </h3>
           {dateien.length === 0 ? (
             <p className="klein gedaempft">
-              Noch keine Dateien im Ordner. Du kannst trotzdem weitergehen und später über „Auffrischen“ Dateien
-              ergänzen.
+              {tr(
+                "Noch keine Dateien im Ordner. Du kannst trotzdem weitergehen und später über „Auffrischen“ Dateien ergänzen.",
+                "No files in this folder yet. You can continue anyway and add files later via “Refresh”.",
+              )}
             </p>
           ) : (
             <div className="cortex-tabelle-rahmen">
               <table className="cortex-tabelle" data-testid="steckbrief-quellen-tabelle">
                 <thead>
                   <tr>
-                    <th scope="col">Datei</th>
-                    <th scope="col">Rolle</th>
-                    <th scope="col">Schutz / Bezug</th>
+                    <th scope="col">{tr("Datei", "File")}</th>
+                    <th scope="col">{tr("Rolle", "Role")}</th>
+                    <th scope="col">{tr("Schutz / Bezug", "Protection / link")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -504,8 +609,8 @@ export function SteckbriefAssistent({
                             <div className="cortex-alt-meta">
                               <input
                                 className="cortex-start-jahr"
-                                aria-label={`Jahr von ${kurz}`}
-                                placeholder="Jahr"
+                                aria-label={tr(`Jahr von ${kurz}`, `Year of ${kurz}`)}
+                                placeholder={tr("Jahr", "Year")}
                                 inputMode="numeric"
                                 maxLength={4}
                                 value={
@@ -521,7 +626,7 @@ export function SteckbriefAssistent({
                                 }}
                               />
                               <input
-                                aria-label={`Prof von ${kurz}`}
+                                aria-label={tr(`Prof von ${kurz}`, `Professor of ${kurz}`)}
                                 placeholder="Prof"
                                 value={altEintrag.pruefer ?? ""}
                                 onChange={(e) => setzeAlt(d.kennung, { pruefer: e.target.value || undefined })}
@@ -531,13 +636,13 @@ export function SteckbriefAssistent({
                         </td>
                         <td>
                           <select
-                            aria-label={`Rolle für ${kurz}`}
+                            aria-label={tr(`Rolle für ${kurz}`, `Role for ${kurz}`)}
                             value={rolle}
                             onChange={(e) => setA((alt) => dateiRolleSetzen(alt, d.kennung, e.target.value as DateiRolle))}
                           >
                             {DATEI_ROLLEN_OPTIONEN.map(([wert, titel]) => (
                               <option key={wert} value={wert}>
-                                {titel}
+                                {optLabel(sprache, ROLLEN_EN, wert, titel)}
                               </option>
                             ))}
                           </select>
@@ -549,28 +654,31 @@ export function SteckbriefAssistent({
                                 type="button"
                                 role="switch"
                                 aria-checked={istAufgespart}
-                                aria-label={`Aufgespart für ${kurz}`}
+                                aria-label={tr(`Aufgespart für ${kurz}`, `Reserved for ${kurz}`)}
                                 title={
                                   istAufgespart
-                                    ? "Aufgespart aktiv: für Lektionen & Übungen gesperrt"
-                                    : "Für echte Probeprüfung aufsparen"
+                                    ? tr("Aufgespart aktiv: für Lektionen & Übungen gesperrt", "Reserved active: locked for lessons & exercises")
+                                    : tr("Für echte Probeprüfung aufsparen", "Reserve for real mock exam")
                                 }
                                 className={istAufgespart ? "cortex-aufgespart-btn aktiv" : "cortex-aufgespart-btn"}
                                 data-testid={`aufgespart-${d.kennung}`}
                                 onClick={() => setA((alt) => aufgespartUmschalten(alt, d.kennung, !istAufgespart))}
                               >
-                                {istAufgespart ? "Aufgespart (gesperrt)" : "Aufsparen"}
+                                {istAufgespart ? tr("Aufgespart (gesperrt)", "Reserved (locked)") : tr("Aufsparen", "Reserve")}
                               </button>
                               {istAufgespart && (
                                 <span className="klein gedaempft">
-                                  Geschützt: Aufgabentexte werden in Lektionen &amp; Übungen nie verraten.
+                                  {tr(
+                                    "Geschützt: Aufgabentexte werden in Lektionen & Übungen nie verraten.",
+                                    "Protected: problem texts are never revealed in lessons & exercises.",
+                                  )}
                                 </span>
                               )}
                             </div>
                           )}
                           {rolle === "loesung" && (
                             <select
-                              aria-label={`Lösung gehört zu Blatt (${kurz})`}
+                              aria-label={tr(`Lösung gehört zu Blatt (${kurz})`, `Solution belongs to sheet (${kurz})`)}
                               value={a.loesung_zu?.[d.kennung] ?? ""}
                               onChange={(e) =>
                                 setze({
@@ -578,7 +686,7 @@ export function SteckbriefAssistent({
                                 })
                               }
                             >
-                              <option value="">Blatt wählen …</option>
+                              <option value="">{tr("Blatt wählen …", "Choose sheet …")}</option>
                               {uebungsblaetter.map((b) => (
                                 <option key={b.kennung} value={b.kennung}>
                                   {dateiName(b.pfad)}
@@ -587,7 +695,7 @@ export function SteckbriefAssistent({
                             </select>
                           )}
                           {rolle === "hauptskriptum" && (
-                            <span className="klein gedaempft">Verbindlich für Notation</span>
+                            <span className="klein gedaempft">{tr("Verbindlich für Notation", "Binding for notation")}</span>
                           )}
                         </td>
                       </tr>
@@ -602,52 +710,58 @@ export function SteckbriefAssistent({
 
       {/* SCHRITT 3: Prüfungsregeln & Hilfsmittel (WF3) */}
       {schritt === 3 && (
-        <section className="steckbrief-teil" aria-label="Schritt 3: Prüfungsregeln und Hilfsmittel">
+        <section className="steckbrief-teil" aria-label={tr("Schritt 3: Prüfungsregeln und Hilfsmittel", "Step 3: Exam rules and aids")}>
           <h3>
-            <SymbolBild name="uhr" /> 3. Prüfungsregeln &amp; Hilfsmittel
+            <SymbolBild name="uhr" /> {tr("3. Prüfungsregeln & Hilfsmittel", "3. Exam rules & aids")}
           </h3>
           {!istFach ? (
             <p className="klein gedaempft">
-              Für Projekte und Research Areas sind keine Prüfungsregeln nötig. Du kannst direkt zu Schritt 4 weitergehen.
+              {tr(
+                "Für Projekte und Research Areas sind keine Prüfungsregeln nötig. Du kannst direkt zu Schritt 4 weitergehen.",
+                "No exam rules are needed for projects and research areas. You can go straight to step 4.",
+              )}
             </p>
           ) : (
             <>
               <div className="cortex-start-feld">
-                Prüfungsform
-                <div className="cortex-start-chips" role="radiogroup" aria-label="Prüfungsform">
-                  {FORM_OPTIONEN.map(([wert, titel]) => (
-                    <button
-                      key={wert}
-                      type="button"
-                      role="radio"
-                      aria-checked={a.form === wert}
-                      aria-label={`Prüfungsform: ${titel}`}
-                      title={`Prüfungsform: ${titel}`}
-                      onClick={() => setze({ form: wert })}
-                    >
-                      {titel}
-                    </button>
-                  ))}
+                {tr("Prüfungsform", "Exam format")}
+                <div className="cortex-start-chips" role="radiogroup" aria-label={tr("Prüfungsform", "Exam format")}>
+                  {FORM_OPTIONEN.map(([wert, titel]) => {
+                    const label = optLabel(sprache, FORM_EN, wert, titel);
+                    return (
+                      <button
+                        key={wert}
+                        type="button"
+                        role="radio"
+                        aria-checked={a.form === wert}
+                        aria-label={tr(`Prüfungsform: ${label}`, `Exam format: ${label}`)}
+                        title={tr(`Prüfungsform: ${label}`, `Exam format: ${label}`)}
+                        onClick={() => setze({ form: wert })}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
               <div className="steckbrief-zeile-2">
                 <label className="cortex-start-feld">
-                  Prüfungsdatum
+                  {tr("Prüfungsdatum", "Exam date")}
                   <input
                     type="date"
-                    aria-label="Prüfungsdatum"
+                    aria-label={tr("Prüfungsdatum", "Exam date")}
                     value={a.termin ?? ""}
                     onChange={(e) => setze({ termin: e.target.value || null })}
                   />
                 </label>
                 <label className="cortex-start-feld">
-                  Dauer (Minuten)
+                  {tr("Dauer (Minuten)", "Duration (minutes)")}
                   <input
                     type="number"
                     min={5}
                     max={600}
-                    aria-label="Prüfungsdauer in Minuten"
-                    placeholder="z. B. 90"
+                    aria-label={tr("Prüfungsdauer in Minuten", "Exam duration in minutes")}
+                    placeholder={tr("z. B. 90", "e.g. 90")}
                     value={a.dauer_min ?? ""}
                     onChange={(e) => {
                       const n = Number(e.target.value);
@@ -658,50 +772,54 @@ export function SteckbriefAssistent({
               </div>
               <div className="steckbrief-zeile-2">
                 <label className="cortex-start-feld">
-                  Prüferin / Prüfer
+                  {tr("Prüferin / Prüfer", "Examiner")}
                   <input
-                    aria-label="Prüferin oder Prüfer"
-                    placeholder="Name der Prüferin oder des Prüfers"
+                    aria-label={tr("Prüferin oder Prüfer", "Examiner")}
+                    placeholder={tr("Name der Prüferin oder des Prüfers", "Name of examiner")}
                     value={a.pruefer ?? ""}
                     onChange={(e) => setze({ pruefer: e.target.value || null })}
                   />
                 </label>
                 <label className="cortex-start-feld">
-                  Notenschlüssel (1–4 in %, optional)
+                  {tr("Notenschlüssel (1–4 in %, optional)", "Grading scale (1–4 in %, optional)")}
                   <input
-                    aria-label="Notenschlüssel in Prozent"
-                    placeholder="z. B. 88, 75, 63, 50"
+                    aria-label={tr("Notenschlüssel in Prozent", "Grading scale in percent")}
+                    placeholder={tr("z. B. 88, 75, 63, 50", "e.g. 88, 75, 63, 50")}
                     value={notenText}
                     onChange={(e) => notenschluesselAendern(e.target.value)}
                   />
                 </label>
               </div>
               <label className="cortex-start-feld">
-                Prüfungsstil
+                {tr("Prüfungsstil", "Exam style")}
                 <input
-                  aria-label="Prüfungsstil"
-                  placeholder="z. B. viel Rechnen, kurze Verständnisfragen"
+                  aria-label={tr("Prüfungsstil", "Exam style")}
+                  placeholder={tr("z. B. viel Rechnen, kurze Verständnisfragen", "e.g. heavy calculations, short conceptual questions")}
                   value={a.pruefungsstil ?? ""}
                   onChange={(e) => setze({ pruefungsstil: e.target.value || null })}
                 />
               </label>
               <div className="cortex-start-feld">
-                Erlaubte Hilfsmittel (gilt direkt für jede Probeprüfung in WF3 &amp; Übungen)
-                <div className="cortex-start-chips" role="group" aria-label="Erlaubte Hilfsmittel">
+                {tr(
+                  "Erlaubte Hilfsmittel (gilt direkt für jede Probeprüfung in WF3 & Übungen)",
+                  "Allowed aids (applies directly to every mock exam in WF3 & exercises)",
+                )}
+                <div className="cortex-start-chips" role="group" aria-label={tr("Erlaubte Hilfsmittel", "Allowed aids")}>
                   {HILFSMITTEL_OPTIONEN.map(([code, titel]) => {
                     const an = (a.hilfsmittel ?? []).includes(code);
+                    const label = optLabel(sprache, HILFSMITTEL_EN, code, titel);
                     return (
                       <button
                         key={code}
                         type="button"
                         role="checkbox"
                         aria-checked={an}
-                        aria-label={`Hilfsmittel: ${titel}`}
-                        title={`Hilfsmittel ${titel} umschalten`}
+                        aria-label={tr(`Hilfsmittel: ${label}`, `Aid: ${label}`)}
+                        title={tr(`Hilfsmittel ${label} umschalten`, `Toggle aid ${label}`)}
                         data-testid={`hilfsmittel-${code}`}
                         onClick={() => setze({ hilfsmittel: toggleHilfsmittel(a.hilfsmittel, code) })}
                       >
-                        {titel}
+                        {label}
                       </button>
                     );
                   })}
@@ -714,21 +832,24 @@ export function SteckbriefAssistent({
 
       {/* SCHRITT 4: Notation, Vorwissen & Was fehlt noch */}
       {schritt === 4 && (
-        <section className="steckbrief-teil" aria-label="Schritt 4: Notation, Vorwissen und Lücken">
+        <section className="steckbrief-teil" aria-label={tr("Schritt 4: Notation, Vorwissen und Lücken", "Step 4: Notation, prior knowledge and gaps")}>
           <div className="steckbrief-zeile-kopf">
             <h3>
-              <SymbolBild name="aufgaben" /> 4. KaTeX-Notation &amp; Vorwissen
+              <SymbolBild name="aufgaben" /> {tr("4. KaTeX-Notation & Vorwissen", "4. KaTeX notation & prior knowledge")}
             </h3>
             {api && vault && ordner && (
               <button
                 type="button"
                 disabled={auffrischt}
-                aria-label="Cortex-Ordner auffrischen"
-                title="Ordner nach neuen Dateien durchsuchen, ohne manuelle Rollen zu überschreiben"
+                aria-label={tr("Cortex-Ordner auffrischen", "Refresh Cortex folder")}
+                title={tr(
+                  "Ordner nach neuen Dateien durchsuchen, ohne manuelle Rollen zu überschreiben",
+                  "Scan folder for new files without overwriting manual roles",
+                )}
                 data-testid="steckbrief-auffrischen"
                 onClick={() => void auffrischen()}
               >
-                {auffrischt ? "Frischt auf …" : "Auffrischen"}
+                {auffrischt ? tr("Frischt auf …", "Refreshing …") : tr("Auffrischen", "Refresh")}
               </button>
             )}
           </div>
@@ -739,10 +860,10 @@ export function SteckbriefAssistent({
           />
 
           <label className="cortex-start-feld">
-            Vorwissen
+            {tr("Vorwissen", "Prior knowledge")}
             <input
-              aria-label="Vorwissen"
-              placeholder="z. B. Mathe 1–2 sicher, Integralsätze wiederholen"
+              aria-label={tr("Vorwissen", "Prior knowledge")}
+              placeholder={tr("z. B. Mathe 1–2 sicher, Integralsätze wiederholen", "e.g. Math 1–2 solid, review integral theorems")}
               value={a.vorwissen ?? ""}
               onChange={(e) => setze({ vorwissen: e.target.value || null })}
             />
@@ -750,8 +871,8 @@ export function SteckbriefAssistent({
 
           {(durch?.andere_cortexe?.length ?? 0) > 0 && (
             <div className="cortex-start-feld">
-              Verknüpfte Cortexe
-              <div className="cortex-start-chips" role="group" aria-label="Verknüpfte Cortexe">
+              {tr("Verknüpfte Cortexe", "Linked Cortices")}
+              <div className="cortex-start-chips" role="group" aria-label={tr("Verknüpfte Cortexe", "Linked Cortices")}>
                 {durch!.andere_cortexe!.map((c) => {
                   const an = (a.verknuepft ?? []).includes(c);
                   return (
@@ -760,8 +881,8 @@ export function SteckbriefAssistent({
                       type="button"
                       role="checkbox"
                       aria-checked={an}
-                      aria-label={`Verknüpfter Cortex: ${c}`}
-                      title={`Verknüpfung mit ${c} umschalten`}
+                      aria-label={tr(`Verknüpfter Cortex: ${c}`, `Linked Cortex: ${c}`)}
+                      title={tr(`Verknüpfung mit ${c} umschalten`, `Toggle link to ${c}`)}
                       onClick={() =>
                         setze({
                           verknuepft: an
@@ -784,32 +905,41 @@ export function SteckbriefAssistent({
 
       {/* SCHRITT 5: Abschluss & Direktstart */}
       {schritt === 5 && (
-        <section className="steckbrief-teil" aria-label="Schritt 5: Abschluss und Direktstart">
+        <section className="steckbrief-teil" aria-label={tr("Schritt 5: Abschluss und Direktstart", "Step 5: Finish and quick start")}>
           <h3>
-            <SymbolBild name="haken" /> 5. Zusammenfassung &amp; Abschluss
+            <SymbolBild name="haken" /> {tr("5. Zusammenfassung & Abschluss", "5. Summary & finish")}
           </h3>
           <dl className="steckbrief-zusammenfassung">
             <dt>Cortex</dt>
             <dd>
-              <strong>{anzeigeName}</strong> ({ART_OPTIONEN.find(([w]) => w === a.art)?.[1] ?? a.art})
+              <strong>{anzeigeName}</strong> ({artAnzeige})
             </dd>
-            <dt>Quellen</dt>
+            <dt>{tr("Quellen", "Sources")}</dt>
             <dd>
-              {dateien.length} Dateien · {alte.length} Altprüfungen ({aufgespartSet.size} aufgespart)
+              {tr(
+                `${dateien.length} Dateien · ${alte.length} Altprüfungen (${aufgespartSet.size} aufgespart)`,
+                `${dateien.length} files · ${alte.length} past exams (${aufgespartSet.size} reserved)`,
+              )}
             </dd>
             {istFach && (
               <>
-                <dt>Prüfung</dt>
+                <dt>{tr("Prüfung", "Exam")}</dt>
                 <dd>
-                  {[a.form, a.dauer_min ? `${a.dauer_min} Min.` : null, a.termin].filter(Boolean).join(" · ") ||
-                    "Noch offen"}
+                  {[a.form, a.dauer_min ? tr(`${a.dauer_min} Min.`, `${a.dauer_min} min`) : null, a.termin]
+                    .filter(Boolean)
+                    .join(" · ") || tr("Noch offen", "Not set yet")}
                 </dd>
-                <dt>Hilfsmittel (WF3)</dt>
-                <dd>{hilfsmittelText ?? "Noch offen"}</dd>
+                <dt>{tr("Hilfsmittel (WF3)", "Aids (WF3)")}</dt>
+                <dd>{hilfsmittelText ?? tr("Noch offen", "Not set yet")}</dd>
               </>
             )}
-            <dt>Notation</dt>
-            <dd>{(a.notation ?? []).length} Formelzeichen hinterlegt</dd>
+            <dt>{tr("Notation", "Notation")}</dt>
+            <dd>
+              {tr(
+                `${(a.notation ?? []).length} Formelzeichen hinterlegt`,
+                `${(a.notation ?? []).length} symbols saved`,
+              )}
+            </dd>
           </dl>
 
           <WasFehltNochBanner luecken={luecken} onKlaeren={(ziel) => setSchritt(ziel)} />
@@ -818,28 +948,31 @@ export function SteckbriefAssistent({
             <div className="steckbrief-direktstarts">
               <button
                 type="button"
-                aria-label="Lektion starten"
-                title="Direkt eine Lektion in diesem Cortex starten"
+                aria-label={tr("Lektion starten", "Start lesson")}
+                title={tr("Direkt eine Lektion in diesem Cortex starten", "Start a lesson in this Cortex directly")}
                 onClick={() => onDirektStart("lektion", anzeigeName, a.hilfsmittel ?? [], hilfsmittelText)}
               >
-                Lektion starten
+                {tr("Lektion starten", "Start lesson")}
               </button>
               <button
                 type="button"
-                aria-label="Übung starten"
-                title="Direkt eine Übung in diesem Cortex starten"
+                aria-label={tr("Übung starten", "Start exercise")}
+                title={tr("Direkt eine Übung in diesem Cortex starten", "Start an exercise in this Cortex directly")}
                 onClick={() => onDirektStart("uebung", anzeigeName, a.hilfsmittel ?? [], hilfsmittelText)}
               >
-                Übung starten
+                {tr("Übung starten", "Start exercise")}
               </button>
               <button
                 type="button"
-                aria-label="Probeprüfung starten"
-                title="Direkt eine Probeprüfung mit den gewählten Hilfsmitteln starten"
+                aria-label={tr("Probeprüfung starten", "Start mock exam")}
+                title={tr(
+                  "Direkt eine Probeprüfung mit den gewählten Hilfsmitteln starten",
+                  "Start a mock exam directly with the selected aids",
+                )}
                 data-testid="steckbrief-direkt-probe"
                 onClick={() => onDirektStart("probe", anzeigeName, a.hilfsmittel ?? [], hilfsmittelText)}
               >
-                Probeprüfung
+                {tr("Probeprüfung", "Mock exam")}
               </button>
             </div>
           )}
@@ -853,11 +986,11 @@ export function SteckbriefAssistent({
               type="button"
               className="verweis klein"
               disabled={laeuft}
-              aria-label="Entwurf zwischenspeichern"
-              title="Aktuellen Zwischenstand als Entwurf sichern"
+              aria-label={tr("Entwurf zwischenspeichern", "Save draft")}
+              title={tr("Aktuellen Zwischenstand als Entwurf sichern", "Save current progress as a draft")}
               onClick={() => void speichern(true)}
             >
-              Entwurf sichern
+              {tr("Entwurf sichern", "Save draft")}
             </button>
           )}
         </div>
@@ -865,25 +998,37 @@ export function SteckbriefAssistent({
           {schritt > 1 && (
             <button
               type="button"
-              aria-label="Vorheriger Schritt"
-              title="Zurück zum vorherigen Schritt"
+              aria-label={tr("Vorheriger Schritt", "Previous step")}
+              title={tr("Zurück zum vorherigen Schritt", "Back to previous step")}
               onClick={() => setSchritt((s) => Math.max(1, s - 1) as SteckbriefSchritt)}
             >
-              Zurück
+              {tr("Zurück", "Back")}
             </button>
           )}
           <button
             type="button"
             className="primaer"
             disabled={laeuft || laedtOrdner}
-            aria-label={schritt === 5 ? "Cortex anlegen und speichern" : "Weiter zum nächsten Schritt"}
-            title={schritt === 5 ? "Steckbrief speichern und abschließen" : "Weiter zum nächsten Schritt"}
+            aria-label={
+              schritt === 5
+                ? tr("Cortex anlegen und speichern", "Create and save Cortex")
+                : tr("Weiter zum nächsten Schritt", "Next step")
+            }
+            title={
+              schritt === 5
+                ? tr("Steckbrief speichern und abschließen", "Save profile and finish")
+                : tr("Weiter zum nächsten Schritt", "Next step")
+            }
             data-testid="steckbrief-weiter"
             onClick={() =>
               schritt === 5 ? void speichern(false) : setSchritt((s) => Math.min(5, s + 1) as SteckbriefSchritt)
             }
           >
-            {schritt === 5 ? (durch?.gespeichert ? "Steckbrief speichern" : "Cortex anlegen") : "Weiter"}
+            {schritt === 5
+              ? durch?.gespeichert
+                ? tr("Steckbrief speichern", "Save profile")
+                : tr("Cortex anlegen", "Create Cortex")
+              : tr("Weiter", "Next")}
           </button>
         </div>
       </footer>

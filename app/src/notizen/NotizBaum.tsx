@@ -1,6 +1,7 @@
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { FachZeile, NotizZeile } from "../api";
 import { SymbolBild } from "../design/SymbolBild";
+import { pl, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { VaultContext } from "../vault";
@@ -157,7 +158,9 @@ const NotizZeileReihe = memo(function NotizZeileReihe({
   onSchliesseMenue: () => void;
   onVerschieben: (n: NotizZeile, ablage: string) => void;
 }) {
-  const titel = n.titel || "Ohne Titel";
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const titel = n.titel || tr("Ohne Titel", "Untitled");
   return (
     <li>
       <div className={`baum-zeile${ziehtDies ? " zieht" : ""}`} onContextMenu={(e) => onKontext(schluessel, e)}>
@@ -179,8 +182,8 @@ const NotizZeileReihe = memo(function NotizZeileReihe({
         </button>
         <button
           className="baum-griff"
-          aria-label={`${titel} verschieben`}
-          title="In einen Ordner ziehen"
+          aria-label={tr(`${titel} verschieben`, `Move ${titel}`)}
+          title={tr("In einen Ordner ziehen", "Drag into a folder")}
           data-testid="baum-griff"
           {...griff(n.id)}
         >
@@ -188,7 +191,7 @@ const NotizZeileReihe = memo(function NotizZeileReihe({
         </button>
         <button
           className="baum-mehr"
-          aria-label={`Mehr zu ${titel}`}
+          aria-label={tr(`Mehr zu ${titel}`, `More for ${titel}`)}
           aria-expanded={menueAuf}
           data-testid="baum-mehr"
           onClick={() => onMenue(schluessel)}
@@ -205,12 +208,12 @@ const NotizZeileReihe = memo(function NotizZeileReihe({
               onOeffne(n.id, true);
             }}
           >
-            In neuem Tab öffnen
+            {tr("In neuem Tab öffnen", "Open in new tab")}
           </button>
           <label>
-            <span className="etikett">Verschieben nach</span>
+            <span className="etikett">{tr("Verschieben nach", "Move to")}</span>
             <select
-              aria-label="Verschieben nach"
+              aria-label={tr("Verschieben nach", "Move to")}
               data-testid="baum-verschieben"
               value=""
               onChange={(e) => {
@@ -220,7 +223,7 @@ const NotizZeileReihe = memo(function NotizZeileReihe({
                 onVerschieben(n, e.target.value.slice(ZIEL.length));
               }}
             >
-              <option value="">Ordner wählen</option>
+              <option value="">{tr("Ordner wählen", "Choose folder")}</option>
               {moegliche.map((o) => (
                 <option key={o.pfad} value={ZIEL + o.pfad}>
                   {o.titel}
@@ -239,6 +242,8 @@ const NotizZeileReihe = memo(function NotizZeileReihe({
  * the subjects and fields: one tree. Matches docs/design/lichtbank/A-Notizen.dc.html.
  */
 export function NotizBaum(props: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const { wurzel, gedanken, faecher, offen, onOeffne, onVerschieben, onNeueNotiz, onNeuerOrdner, onUmbenennen } = props;
   const { onOrdnerFach, onAlsBereich, onFachSeite, onSuche, children } = props;
   const [zu, setZu] = useState(gemerktZu);
@@ -372,7 +377,14 @@ export function NotizBaum(props: Props) {
             aria-expanded={!geschlossen}
             // An empty folder shows its arrow at rest: nothing below it must look like its content.
             data-leer={o.unter.length === 0 && o.notizen.length === 0 ? "" : undefined}
-            title={o.virtuell ? `${o.titel}: Der Ordner entsteht, sobald etwas hineinkommt.` : undefined}
+            title={
+              o.virtuell
+                ? tr(
+                    `${o.titel}: Der Ordner entsteht, sobald etwas hineinkommt.`,
+                    `${o.titel}: This folder is created as soon as something is added to it.`,
+                  )
+                : undefined
+            }
             onClick={() => umschalten(o.pfad)}
           >
             <span className="baum-pfeil" aria-hidden="true">
@@ -392,8 +404,8 @@ export function NotizBaum(props: Props) {
           {fach && (
             <button
               className="baum-fach"
-              aria-label={`Fachseite von ${fachName}`}
-              title={`Fachseite von ${fachName}`}
+              aria-label={tr(`Fachseite von ${fachName}`, `Subject page for ${fachName}`)}
+              title={tr(`Fachseite von ${fachName}`, `Subject page for ${fachName}`)}
               data-testid="baum-fachseite"
               onClick={() => onFachSeite(fach.id)}
             >
@@ -402,7 +414,7 @@ export function NotizBaum(props: Props) {
           )}
           <button
             className="baum-mehr"
-            aria-label={`Mehr zu ${o.titel}`}
+            aria-label={tr(`Mehr zu ${o.titel}`, `More for ${o.titel}`)}
             aria-expanded={reihe === "menue"}
             data-testid="baum-mehr"
             onClick={() => menue(o.pfad)}
@@ -421,16 +433,16 @@ export function NotizBaum(props: Props) {
                 onNeueNotiz(o.pfad);
               }}
             >
-              Neue Notiz hier
+              {tr("Neue Notiz hier", "New note here")}
             </button>
             {echt && ebene(o.pfad) < MAX_EBENEN && (
               <button className="verweis" onClick={() => setAuf({ art: "ordner", pfad: o.pfad })}>
-                Neuer Ordner hier
+                {tr("Neuer Ordner hier", "New folder here")}
               </button>
             )}
             {echt && (
               <button className="verweis" onClick={() => setAuf({ art: "name", pfad: o.pfad })}>
-                Umbenennen
+                {tr("Umbenennen", "Rename")}
               </button>
             )}
             {echt && !o.fach && (
@@ -442,21 +454,21 @@ export function NotizBaum(props: Props) {
                   onAlsBereich(o.pfad, o.titel);
                 }}
               >
-                Als Bereich führen
+                {tr("Als Bereich führen", "Track as area")}
               </button>
             )}
             {echt && (
               <label>
-                <span className="etikett">Fach oder Bereich</span>
+                <span className="etikett">{tr("Fach oder Bereich", "Subject or area")}</span>
                 <select
-                  aria-label={`Fach oder Bereich von ${o.titel}`}
+                  aria-label={tr(`Fach oder Bereich von ${o.titel}`, `Subject or area for ${o.titel}`)}
                   value={o.fach ?? ""}
                   onChange={(e) => {
                     setAuf(null);
                     onOrdnerFach(o.pfad, e.target.value || null);
                   }}
                 >
-                  <option value="">Keins</option>
+                  <option value="">{tr("Keins", "None")}</option>
                   {geordnet.map((f) => (
                     <option key={f.id} value={f.id}>
                       {f.kurz ?? f.titel}
@@ -469,7 +481,7 @@ export function NotizBaum(props: Props) {
         )}
         {reihe === "ordner" && (
           <NameFeld
-            bezeichnung="Name des Ordners"
+            bezeichnung={tr("Name des Ordners", "Folder name")}
             onAbbruch={() => setAuf(null)}
             onFertig={(t) => {
               setAuf(null);
@@ -479,7 +491,7 @@ export function NotizBaum(props: Props) {
         )}
         {reihe === "name" && (
           <NameFeld
-            bezeichnung="Neuer Name"
+            bezeichnung={tr("Neuer Name", "New name")}
             anfang={name}
             onAbbruch={() => setAuf(null)}
             onFertig={(t) => {
@@ -558,15 +570,15 @@ export function NotizBaum(props: Props) {
   }
 
   return (
-    <nav className="notiz-baum" aria-label="Ordner" data-testid="notiz-baum" onKeyDown={onBaumTaste}>
+    <nav className="notiz-baum" aria-label={tr("Ordner", "Folders")} data-testid="notiz-baum" onKeyDown={onBaumTaste}>
       <div className="baum-kopf">
         <div className="baum-suche-feld" role="search">
           <Zeichen name="suche" />
           <input
             ref={filterRef}
             type="search"
-            placeholder="Suchen"
-            aria-label="Notizen durchsuchen"
+            placeholder={tr("Suchen", "Search")}
+            aria-label={tr("Notizen durchsuchen", "Search notes")}
             data-testid="baum-filter"
             value={suche}
             onChange={(e) => setSuche(e.target.value)}
@@ -587,7 +599,7 @@ export function NotizBaum(props: Props) {
             <button
               type="button"
               className="baum-suche-leeren"
-              aria-label="Filter leeren"
+              aria-label={tr("Filter leeren", "Clear filter")}
               data-testid="baum-filter-leeren"
               onClick={leereFilter}
             >
@@ -598,8 +610,8 @@ export function NotizBaum(props: Props) {
         <div className="baum-kopf-aktionen">
           <button
             className="baum-knopf akzent"
-            aria-label="Neue Notiz"
-            title="Neue Notiz"
+            aria-label={tr("Neue Notiz", "New note")}
+            title={tr("Neue Notiz", "New note")}
             data-testid="baum-notiz-neu"
             // Beside the note on screen, as when Obsidian makes new notes in the folder of the current file.
             onClick={() => onNeueNotiz((offen && ordnerVon(wurzel, offen)) ?? "")}
@@ -608,8 +620,8 @@ export function NotizBaum(props: Props) {
           </button>
           <button
             className="baum-knopf"
-            aria-label="Neuer Ordner"
-            title="Neuer Ordner"
+            aria-label={tr("Neuer Ordner", "New folder")}
+            title={tr("Neuer Ordner", "New folder")}
             data-testid="ordner-neu"
             onClick={() => setAuf({ art: "ordner", pfad: "" })}
           >
@@ -618,9 +630,9 @@ export function NotizBaum(props: Props) {
           {onSuche && (
             <button
               className="baum-knopf"
-              aria-label="Notiz suchen"
+              aria-label={tr("Notiz suchen", "Search notes")}
               aria-keyshortcuts="Control+O"
-              title="Notiz suchen (Strg+O)"
+              title={tr("Notiz suchen (Strg+O)", "Search notes (Ctrl+O)")}
               data-testid="baum-suche"
               onClick={onSuche}
             >
@@ -631,12 +643,12 @@ export function NotizBaum(props: Props) {
       </div>
       {suchText && gesamtTreffer > 0 && (
         <p className="baum-filter-treffer klein gedaempft" role="status" aria-live="polite" data-testid="baum-filter-treffer">
-          {gesamtTreffer} Treffer
+          {gesamtTreffer} {pl(sprache, gesamtTreffer, "Treffer", "Treffer", "match", "matches")}
         </p>
       )}
       {amAnfang === "ordner" && (
         <NameFeld
-          bezeichnung="Name des Ordners"
+          bezeichnung={tr("Name des Ordners", "Folder name")}
           onAbbruch={() => setAuf(null)}
           onFertig={(t) => {
             setAuf(null);
@@ -647,26 +659,28 @@ export function NotizBaum(props: Props) {
       {children}
       {suchText && gesamtTreffer === 0 ? (
         <div className="baum-filter-leer" role="status" data-testid="baum-filter-leer">
-          <p className="klein gedaempft">Keine Treffer für „{suche.trim()}“.</p>
+          <p className="klein gedaempft">
+            {tr(`Keine Treffer für „${suche.trim()}“.`, `No matches for "${suche.trim()}".`)}
+          </p>
           <button
             type="button"
             className="verweis klein"
             data-testid="baum-filter-zurueck"
             onClick={leereFilter}
           >
-            Filter zurücksetzen
+            {tr("Filter zurücksetzen", "Reset filter")}
           </button>
         </div>
       ) : (
         <>
           {gedanken.length > 0 && (!suchText || gefilterteGedanken.length > 0 || gedankenPasst) && (
-            <section className="baum-gedanken" data-testid="baum-gedanken" aria-label="Gedanken">
+            <section className="baum-gedanken" data-testid="baum-gedanken" aria-label={tr("Gedanken", "Thoughts")}>
               <div className="baum-zeile">
                 <button className="baum-ordner" aria-expanded={!gedankenZu} onClick={() => umschalten(GEDANKEN_ZU)}>
                   <span className="baum-pfeil" aria-hidden="true">
                     <Zeichen name="pfeil" />
                   </span>
-                  <span className="baum-titel">Gedanken</span>
+                  <span className="baum-titel">{tr("Gedanken", "Thoughts")}</span>
                   <span className="anzahl">{gefilterteGedanken.length}</span>
                 </button>
               </div>

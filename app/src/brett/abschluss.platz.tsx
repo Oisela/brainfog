@@ -1,5 +1,6 @@
 import { SymbolBild } from "../design/SymbolBild";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { alteAnordnung, blattVon, inPixeln, latestProposal, letzteRechnung, letzterAbschluss, loesungSpeichern, mindmap, raeumeAuf, schoeneLoesung, zugeklappt } from "./abschluss";
 import { tauriBrettApi, useVerlauf } from "./api";
 import { chat } from "./chat";
@@ -13,6 +14,7 @@ import "./abschluss.css";
 
 /** "Aufräumen" in the head of the whiteboard (0.7, A6): the mind map, and "Alte Anordnung" back to before it. */
 export function AufraeumenKnopf({ brett }: Plaetze["kopf"]) {
+  const [sprache] = useAppSprache();
   const an = useSyncExternalStore(mindmap.abonniere, mindmap.zustand)?.brett === brett;
   const [fehler, setFehler] = useState<string | null>(null);
   // One call at a time: a second press would log a tidying that moved nothing, and "Alte Anordnung" would take nothing back.
@@ -25,9 +27,22 @@ export function AufraeumenKnopf({ brett }: Plaetze["kopf"]) {
   };
   return (
     <div className="wb-kopf-teil wb-kopf-aufraeumen">
-      <button type="button" className="wb-kopf-symbol mit-symbol" aria-pressed={an} title={an ? "Zurück zur Anordnung vor dem Aufräumen" : "Aufräumen: als Mindmap ordnen; nichts wird gelöscht"} disabled={laeuft} onClick={klick}>
+      <button
+        type="button"
+        className="wb-kopf-symbol mit-symbol"
+        aria-pressed={an}
+        title={
+          an
+            ? uebersetze(sprache, "Zurück zur Anordnung vor dem Aufräumen", "Restore layout from before tidying")
+            : uebersetze(sprache, "Aufräumen: als Mindmap ordnen; nichts wird gelöscht", "Tidy up: arrange as a mind map; nothing is deleted")
+        }
+        disabled={laeuft}
+        onClick={klick}
+      >
         <SymbolBild name={an ? "zurueck" : "uebersicht"} />
-        <span className="brett-wort">{an ? "Alte Anordnung" : "Aufräumen"}</span>
+        <span className="brett-wort">
+          {an ? uebersetze(sprache, "Alte Anordnung", "Previous layout") : uebersetze(sprache, "Aufräumen", "Tidy up")}
+        </span>
       </button>
       {fehler && (
         <span className="fehler klein" role="alert">
@@ -43,6 +58,7 @@ const astfarbe = (i: number) => `var(--x${(i % 5) + 1})`;
 
 /** The mind map above the tiles: the title in the middle, a line to every branch, what was discarded folded. */
 function MindmapEbene({ stand, kisten }: Plaetze["ebene"]) {
+  const [sprache] = useAppSprache();
   const z = useSyncExternalStore(mindmap.abonniere, mindmap.zustand);
   if (z?.brett !== stand.id) return null;
   const { karte, auf } = z;
@@ -81,7 +97,8 @@ function MindmapEbene({ stand, kisten }: Plaetze["ebene"]) {
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => klappe(verworfen)}
           >
-            Verworfen · {offen ? "einklappen ▾" : "eingeklappt ▸"}
+            {uebersetze(sprache, "Verworfen", "Discarded")} ·{" "}
+            {offen ? uebersetze(sprache, "einklappen ▾", "collapse ▾") : uebersetze(sprache, "eingeklappt ▸", "collapsed ▸")}
           </button>
         );
       })}
@@ -102,6 +119,7 @@ export function MerktLoesung({ stand }: Plaetze["ebene"]) {
  * own sheet the core knows (K5f).
  */
 export function LoesungSpeichern({ el, brett }: Plaetze["kachel"]) {
+  const [sprache] = useAppSprache();
   // Each format once: a second click would lay "… Lösung 2.md" beside it.
   const [fertig, setFertig] = useState<string[]>([]);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -127,14 +145,21 @@ export function LoesungSpeichern({ el, brett }: Plaetze["kachel"]) {
       {knoepfe.map(
         ([pdf, name, endung]) =>
           !fertig.some((p) => p.endsWith(endung)) && (
-            <button key={name} type="button" className="loesung-speichern" aria-label={`Schöne Lösung als ${name} speichern`} title={`Als ${name} in den Ordner des Blatts`} onClick={() => void speichere(pdf)}>
+            <button
+              key={name}
+              type="button"
+              className="loesung-speichern"
+              aria-label={uebersetze(sprache, `Schöne Lösung als ${name} speichern`, `Save clean solution as ${name}`)}
+              title={uebersetze(sprache, `Als ${name} in den Ordner des Blatts`, `Save as ${name} in the sheet's folder`)}
+              onClick={() => void speichere(pdf)}
+            >
               ↓ {name}
             </button>
           ),
       )}
       {zuletzt && (
         <span className="loesung-gespeichert" role="status" title={zuletzt}>
-          Gespeichert: {zuletzt.split("/").at(-1)}
+          {uebersetze(sprache, "Gespeichert:", "Saved:")} {zuletzt.split("/").at(-1)}
         </span>
       )}
       {fehler && (
@@ -149,9 +174,9 @@ export function LoesungSpeichern({ el, brett }: Plaetze["kachel"]) {
 const brettId = () => tutorBrett.zustand()?.brett ?? null;
 const spielt = () => chat.zustand().spielt !== null;
 const LISTEN = [
-  ["allein", "Allein gewusst"],
-  ["mit_hilfe", "Mit Hilfe"],
-  ["offen", "Noch offen"],
+  ["allein", "Allein gewusst", "Knew on my own"],
+  ["mit_hilfe", "Mit Hilfe", "With help"],
+  ["offen", "Noch offen", "Still open"],
 ] as const;
 
 // Auto-open each undecided proposal revision at most once so dismissing it or toggling the mindmap never reopens it.
@@ -164,6 +189,7 @@ const geoeffneteVorschlaege = new Set<string>();
  * way back while undecided.
  */
 export function WasHaengenBlieb({ ansicht }: Plaetze["inhalt"]) {
+  const [sprache] = useAppSprache();
   const brett = useSyncExternalStore(tutorBrett.abonniere, brettId);
   const verlauf = useVerlauf(ansicht === "tutor" ? brett : null);
   const a = letzterAbschluss(verlauf);
@@ -194,8 +220,8 @@ export function WasHaengenBlieb({ ansicht }: Plaetze["inhalt"]) {
   const gespeichert = proposal?.decided && closedProposal !== proposal.revision && (
     <div className="frage-offen abschluss">
       <p className="frage-kopf">
-        <span role="status">Abschluss gespeichert.</span>
-        <button type="button" className="abschluss-zu" aria-label="Schließen" onClick={() => setClosedProposal(proposal.revision)}>
+        <span role="status">{uebersetze(sprache, "Abschluss gespeichert.", "Wrap-up saved.")}</span>
+        <button type="button" className="abschluss-zu" aria-label={uebersetze(sprache, "Schließen", "Close")} onClick={() => setClosedProposal(proposal.revision)}>
           ✕
         </button>
       </p>
@@ -205,9 +231,9 @@ export function WasHaengenBlieb({ ansicht }: Plaetze["inhalt"]) {
   const spaeter = proposal && !proposal.decided && popupArt !== "abschluss" && (
     <div className="frage-offen abschluss">
       <p className="abschluss-offen-zeile">
-        <span>Abschluss noch offen</span>
+        <span>{uebersetze(sprache, "Abschluss noch offen", "Wrap-up still open")}</span>
         <button type="button" className="primaer" onClick={() => kachelPopup.oeffne("abschluss")}>
-          Was willst du lernen?
+          {uebersetze(sprache, "Was willst du lernen?", "What do you want to learn?")}
         </button>
       </p>
     </div>
@@ -218,15 +244,21 @@ export function WasHaengenBlieb({ ansicht }: Plaetze["inhalt"]) {
       {gespeichert || spaeter}
       <div className="frage-offen abschluss" data-testid="abschluss">
         <p className="frage-kopf">
-          <span>Was hängen blieb</span>
-          <button type="button" className="abschluss-zu" aria-label="Schließen" title="Schließen" onClick={() => setZu(a.t)}>
+          <span>{uebersetze(sprache, "Was hängen blieb", "What stuck")}</span>
+          <button
+            type="button"
+            className="abschluss-zu"
+            aria-label={uebersetze(sprache, "Schließen", "Close")}
+            title={uebersetze(sprache, "Schließen", "Close")}
+            onClick={() => setZu(a.t)}
+          >
             ✕
           </button>
         </p>
         <div className="abschluss-listen">
-          {LISTEN.map(([feld, titel]) => (
+          {LISTEN.map(([feld, titelDe, titelEn]) => (
             <section key={feld} className={`abschluss-${feld}`}>
-              <h4>{titel}</h4>
+              <h4>{uebersetze(sprache, titelDe, titelEn)}</h4>
               <ul>
                 {(a[feld] as string[]).map((t, i) => (
                   <li key={i}>
@@ -240,7 +272,7 @@ export function WasHaengenBlieb({ ansicht }: Plaetze["inhalt"]) {
         </div>
         {typeof a.gedankenbild === "string" && (
           <p className="abschluss-bild">
-            <b>Gedankenbild</b> <Text text={a.gedankenbild} />
+            <b>{uebersetze(sprache, "Gedankenbild", "Mental picture")}</b> <Text text={a.gedankenbild} />
           </p>
         )}
       </div>

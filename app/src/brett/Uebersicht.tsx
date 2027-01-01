@@ -10,6 +10,7 @@ import { Dialog } from "../design/Dialog";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
+import { appLocale, formatiereDatum, leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { explorerApi } from "../explorer/api";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { benenneGespeichertesBrettUm, benenneOffenesBrettUm, loescheGespeichertesBrett } from "../tutor/einstieg";
@@ -64,9 +65,11 @@ export function vorschauDaten(stand: BrettStand): VorschauDaten {
 const VORSCHAU_PARALLEL = 4;
 const VORSCHAU_SUCHE_DEBOUNCE_MS = 150;
 
-export function datum(zuletzt: string): string {
+export function datum(zuletzt: string, sprache: AppSprache = leseAppSprache()): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(zuletzt);
-  return m ? `${Number(m[3])}. ${Number(m[2])}. ${m[1]}` : "";
+  if (!m) return "";
+  if (sprache === "en") return formatiereDatum(`${m[1]}-${m[2]}-${m[3]}`, undefined, "en");
+  return `${Number(m[3])}. ${Number(m[2])}. ${m[1]}`;
 }
 
 function VorschauBild({ daten }: { daten?: VorschauDaten }) {
@@ -91,21 +94,29 @@ function VorschauBild({ daten }: { daten?: VorschauDaten }) {
 
 /** „Löschen …“ under a tile, asked once in place before anything goes (feedback 1. 12., B5). */
 function Loeschen({ titel, disabled, onLoeschen }: { titel: string; disabled: boolean; onLoeschen: () => void }) {
+  const [sprache] = useAppSprache();
   const [frage, setFrage] = useState(false);
   if (!frage)
     return (
-      <button type="button" className="verweis klein" aria-label={`Whiteboard „${titel}“ löschen`} disabled={disabled} onClick={() => setFrage(true)}>
-        Löschen …
+      <button
+        type="button"
+        className="verweis klein"
+        aria-label={uebersetze(sprache, `Whiteboard „${titel}“ löschen`, `Delete whiteboard “${titel}”`)}
+        disabled={disabled}
+        onClick={() => setFrage(true)}
+      >
+        {uebersetze(sprache, "Löschen …", "Delete …")}
       </button>
     );
+  const frageText = uebersetze(sprache, `Whiteboard „${titel}“ löschen?`, `Delete whiteboard “${titel}”?`);
   return (
-    <span className="wb-loeschen" role="group" aria-label={`Whiteboard „${titel}“ löschen?`}>
-      <span className="klein">Whiteboard „{titel}“ löschen?</span>
+    <span className="wb-loeschen" role="group" aria-label={frageText}>
+      <span className="klein">{frageText}</span>
       <button type="button" disabled={disabled} onClick={onLoeschen}>
-        Löschen
+        {uebersetze(sprache, "Löschen", "Delete")}
       </button>
       <button type="button" autoFocus onClick={() => setFrage(false)}>
-        Behalten
+        {uebersetze(sprache, "Behalten", "Keep")}
       </button>
     </span>
   );
@@ -141,18 +152,19 @@ export const letztesFach = (liste: Whiteboard[]) => liste.find((w) => w.cortex &
 /** Every active Cortex of the device's Datei-Vaults, sorted; reads only the memory log (#2382). */
 async function geraetCortexe(): Promise<string[]> {
   const alle = await explorerApi.cortexe().catch(() => []);
-  return [...new Set(alle)].sort((a, b) => a.localeCompare(b, "de"));
+  return [...new Set(alle)].sort((a, b) => a.localeCompare(b, appLocale()));
 }
 
 /** The value of „Ohne Cortex“ in the new-whiteboard choice; "" is the placeholder there (no NUL byte for WebKitGTK, #2413). */
 const OHNE = "__ohne_cortex__";
 const ALLE = "__alle__";
 
-function passtZurSuche(w: Whiteboard, q: string): boolean {
+function passtZurSuche(w: Whiteboard, q: string, sprache: AppSprache): boolean {
+  const ohneLabel = uebersetze(sprache, "Ohne Cortex", "Without Cortex");
   return (
     enthaelt(normalisiere(w.titel), q) ||
-    enthaelt(normalisiere(w.cortex || "Ohne Cortex"), q) ||
-    enthaelt(normalisiere(datum(w.zuletzt)), q)
+    enthaelt(normalisiere(w.cortex || ohneLabel), q) ||
+    enthaelt(normalisiere(datum(w.zuletzt, sprache)), q)
   );
 }
 
@@ -167,6 +179,7 @@ function UebersichtDialog({
   onSchliessen: () => void;
   onAktiv: (id: string, titel: string, cortex: string | null, ablauf?: "frei") => void;
 }) {
+  const [sprache] = useAppSprache();
   const [liste, setListe] = useState<Whiteboard[] | null>(null);
   const [cortexe, setCortexe] = useState<string[] | null>(null);
   const [vorschauen, setVorschauen] = useState<Record<string, VorschauDaten>>({});
@@ -208,8 +221,8 @@ function UebersichtDialog({
   const aktiverFilter = fachFilter !== ALLE && reihen && !reihen.some((r) => (r.cortex || OHNE) === fachFilter) ? ALLE : fachFilter;
   const hatFilter = !!anfrage || aktiverFilter !== ALLE;
   const suchTreffer = useMemo(
-    () => (!liste ? [] : !anfrage ? liste : liste.filter((w) => passtZurSuche(w, anfrage))),
-    [liste, anfrage],
+    () => (!liste ? [] : !anfrage ? liste : liste.filter((w) => passtZurSuche(w, anfrage, sprache))),
+    [liste, anfrage, sprache],
   );
   const zaehler = useMemo(() => {
     const map = new Map<string, number>();
@@ -221,9 +234,9 @@ function UebersichtDialog({
     const quelle = aktiverFilter === ALLE ? reihen : reihen.filter((r) => (r.cortex || OHNE) === aktiverFilter);
     if (!anfrage) return quelle;
     return quelle
-      .map((r) => ({ ...r, whiteboards: r.whiteboards.filter((w) => passtZurSuche(w, anfrage)) }))
+      .map((r) => ({ ...r, whiteboards: r.whiteboards.filter((w) => passtZurSuche(w, anfrage, sprache)) }))
       .filter((r) => r.whiteboards.length > 0);
-  }, [reihen, aktiverFilter, anfrage]);
+  }, [reihen, aktiverFilter, anfrage, sprache]);
 
   const offenerCortex = auf === undefined ? (liste?.find((w) => w.id === offenesId)?.cortex ?? null) : auf;
   useEffect(() => {
@@ -347,12 +360,13 @@ function UebersichtDialog({
     }
   }
 
+  const ohneCortexLabel = uebersetze(sprache, "Ohne Cortex", "Without Cortex");
   const filterOptionen = reihen
     ? [
-        { wert: ALLE, label: "Alle", anzahl: suchTreffer.length },
+        { wert: ALLE, label: uebersetze(sprache, "Alle", "All"), anzahl: suchTreffer.length },
         ...reihen.map((r) => ({
           wert: r.cortex || OHNE,
-          label: r.cortex || "Ohne Cortex",
+          label: r.cortex || ohneCortexLabel,
           anzahl: zaehler.get(r.cortex) ?? 0,
         })),
       ]
@@ -374,11 +388,11 @@ function UebersichtDialog({
             optionen={filterOptionen}
             wahl={aktiverFilter}
             onWahl={setFachFilter}
-            wahlLabel="Whiteboards nach Fach filtern"
+            wahlLabel={uebersetze(sprache, "Whiteboards nach Fach filtern", "Filter whiteboards by subject")}
             suche={suche}
             onSuche={setSuche}
-            sucheLabel="Whiteboards suchen"
-            platzhalter="Suchen"
+            sucheLabel={uebersetze(sprache, "Whiteboards suchen", "Search whiteboards")}
+            platzhalter={uebersetze(sprache, "Suchen", "Search")}
             sucheRef={sucheRef}
           />
         )}
@@ -388,13 +402,21 @@ function UebersichtDialog({
           {fehler}
         </p>
       )}
-      {reihen === null && !fehler && <p className="gedaempft">Whiteboards werden geladen …</p>}
+      {reihen === null && !fehler && (
+        <p className="gedaempft">{uebersetze(sprache, "Whiteboards werden geladen …", "Loading whiteboards …")}</p>
+      )}
       {reihen !== null && cortexe !== null && cortexe.length === 0 && !reihen.some((r) => r.cortex) && (
-        <p className="gedaempft">Noch kein Cortex. Schalte einen unter Einstellungen › Dateien ein.</p>
+        <p className="gedaempft">
+          {uebersetze(
+            sprache,
+            "Noch kein Cortex. Schalte einen unter Einstellungen › Dateien ein.",
+            "No Cortex yet. Enable one under Settings › Files.",
+          )}
+        </p>
       )}
       {liste && !hatFilter && zuletzt(liste).length > 0 && (
-        <section className="wb-zuletzt" aria-label="Zuletzt geöffnet">
-          <h3>Zuletzt geöffnet</h3>
+        <section className="wb-zuletzt" aria-label={uebersetze(sprache, "Zuletzt geöffnet", "Recently opened")}>
+          <h3>{uebersetze(sprache, "Zuletzt geöffnet", "Recently opened")}</h3>
           <div className="wb-zuletzt-liste">
             {zuletzt(liste).map((w) => (
               <button
@@ -407,7 +429,7 @@ function UebersichtDialog({
                 onClick={() => void oeffne(w)}
               >
                 <span className="wb-kachel-titel">{w.titel}</span>
-                <span className="wb-kachel-datum">{[w.cortex, datum(w.zuletzt)].filter(Boolean).join(" · ")}</span>
+                <span className="wb-kachel-datum">{[w.cortex, datum(w.zuletzt, sprache)].filter(Boolean).join(" · ")}</span>
               </button>
             ))}
           </div>
@@ -437,23 +459,27 @@ function UebersichtDialog({
                 <span className="wb-reihe-pfeil" aria-hidden="true">
                   ›
                 </span>
-                {r.cortex || "Ohne Cortex"}
+                {r.cortex || ohneCortexLabel}
                 <span className="wb-reihe-zahl">{r.whiteboards.length}</span>
               </button>
             </h3>
             <button
               type="button"
               disabled={wartet}
-              aria-label={r.cortex ? `Neues Whiteboard in ${r.cortex}` : "Neues Whiteboard ohne Cortex"}
+              aria-label={
+                r.cortex
+                  ? uebersetze(sprache, `Neues Whiteboard in ${r.cortex}`, `New whiteboard in ${r.cortex}`)
+                  : uebersetze(sprache, "Neues Whiteboard ohne Cortex", "New whiteboard without Cortex")
+              }
               onClick={() => void neu(r.cortex)}
             >
-              Neu
+              {uebersetze(sprache, "Neu", "New")}
             </button>
           </div>
           {offen && r.whiteboards.length > 0 && (
             <div className="wb-reihe-liste">
               {r.whiteboards.map((w) => {
-                const d = datum(w.zuletzt);
+                const d = datum(w.zuletzt, sprache);
                 const kachel = (
                   <button
                     key={w.id}
@@ -496,7 +522,7 @@ function UebersichtDialog({
         <div className="wb-neu-leiste">
           <select
             className="wb-neu-wahl"
-            aria-label="Neues Whiteboard: Fach wählen"
+            aria-label={uebersetze(sprache, "Neues Whiteboard: Fach wählen", "New whiteboard: choose subject")}
             value=""
             disabled={wartet}
             onChange={(e) => {
@@ -505,18 +531,18 @@ function UebersichtDialog({
               void neu(opt?.dataset.ohne === "1" || e.target.value === OHNE ? "" : e.target.value);
             }}
           >
-            <option value="">Neues Whiteboard …</option>
+            <option value="">{uebersetze(sprache, "Neues Whiteboard …", "New whiteboard …")}</option>
             {(cortexe ?? []).map((c) => (
               <option key={c} value={c}>
                 {c}
               </option>
             ))}
             <option value={OHNE} data-ohne="1">
-              Ohne Cortex
+              {ohneCortexLabel}
             </option>
           </select>
           <button type="button" className="wb-neu-ohne" disabled={wartet} onClick={() => void neu("")}>
-            Leeres Whiteboard ohne Cortex erstellen
+            {uebersetze(sprache, "Leeres Whiteboard ohne Cortex erstellen", "Create blank whiteboard without Cortex")}
           </button>
         </div>
       )}
@@ -549,6 +575,7 @@ export function WhiteboardKopf({
   uebersichtOeffnen?: boolean;
   onUebersichtOeffnenVerbraucht?: () => void;
 }) {
+  const [sprache] = useAppSprache();
   const brett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
   const [titel, setTitel] = useState(brett?.titel ?? "");
   const [cortex, setCortex] = useState<{ id: string; wert: string | null } | null>(null);
@@ -750,8 +777,8 @@ export function WhiteboardKopf({
           <button
             type="button"
             className="wb-kopf-symbol mit-symbol"
-            aria-label="Dateien"
-            title="Dateien: PDF oder Notiz neben dem Whiteboard"
+            aria-label={uebersetze(sprache, "Dateien", "Files")}
+            title={uebersetze(sprache, "Dateien: PDF oder Notiz neben dem Whiteboard", "Files: PDF or note beside the whiteboard")}
             aria-pressed={pdfOffen}
             onClick={pdfOffen ? pdfLeiste.schliesse : pdfLeiste.oeffne}
           >
@@ -761,8 +788,8 @@ export function WhiteboardKopf({
             <button
               type="button"
               className="wb-kopf-symbol mit-symbol"
-              aria-label="Neu oder öffnen"
-              title="Neues Whiteboard, Übung, Lektion oder ein Whiteboard öffnen"
+              aria-label={uebersetze(sprache, "Neu oder öffnen", "New or open")}
+              title={uebersetze(sprache, "Neues Whiteboard, Übung, Lektion oder ein Whiteboard öffnen", "New whiteboard, exercise, lesson, or open a whiteboard")}
               aria-haspopup="menu"
               aria-expanded={menue}
               onClick={() => {
@@ -784,7 +811,7 @@ export function WhiteboardKopf({
                   }}
                 >
                   <SymbolBild name="uebersicht" />
-                  Meine Whiteboards
+                  {uebersetze(sprache, "Meine Whiteboards", "My whiteboards")}
                 </button>
                 <button
                   type="button"
@@ -796,17 +823,17 @@ export function WhiteboardKopf({
                   }}
                 >
                   <SymbolBild name="uhr" />
-                  Verlauf
+                  {uebersetze(sprache, "Verlauf", "History")}
                 </button>
                 {(
                   [
-                    ["plus", "Leeres Whiteboard", () => void neuKlick()],
-                    ["stift", "Übung", () => lektionFenster.oeffne({ cortex: aktuellerCortex, uebung: true })],
-                    ["buch", "Lektion", () => lektionFenster.oeffne({ cortex: aktuellerCortex })],
+                    ["plus", uebersetze(sprache, "Leeres Whiteboard", "Blank whiteboard"), () => void neuKlick()],
+                    ["stift", uebersetze(sprache, "Übung", "Exercise"), () => lektionFenster.oeffne({ cortex: aktuellerCortex, uebung: true })],
+                    ["buch", uebersetze(sprache, "Lektion", "Lesson"), () => lektionFenster.oeffne({ cortex: aktuellerCortex })],
                   ] as const
                 ).map(([symbol, name, los]) => (
                   <button
-                    key={name}
+                    key={symbol}
                     type="button"
                     role="menuitem"
                     onClick={() => {
@@ -822,7 +849,7 @@ export function WhiteboardKopf({
                 {fachWahl && (
                   <select
                     className="wb-kopf-fachwahl"
-                    aria-label="Leeres Whiteboard: Fach wählen"
+                    aria-label={uebersetze(sprache, "Leeres Whiteboard: Fach wählen", "Blank whiteboard: choose subject")}
                     value=""
                     onChange={(e) => {
                       const opt = e.target.selectedOptions?.[0];
@@ -830,14 +857,14 @@ export function WhiteboardKopf({
                       void legeAn(opt?.dataset.ohne === "1" || e.target.value === OHNE ? "" : e.target.value);
                     }}
                   >
-                    <option value="">Fach wählen …</option>
+                    <option value="">{uebersetze(sprache, "Fach wählen …", "Choose subject …")}</option>
                     {fachWahl.map((c) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
                     ))}
                     <option value={OHNE} data-ohne="1">
-                      Ohne Cortex
+                      {uebersetze(sprache, "Ohne Cortex", "Without Cortex")}
                     </option>
                   </select>
                 )}
@@ -847,8 +874,8 @@ export function WhiteboardKopf({
           <span className="wb-kopf-trenner" aria-hidden="true" />
           <span className="wb-kopf-titelgruppe">
             {!brett ? (
-              <span className="wb-kopf-leer gedaempft" title="Kein Whiteboard offen">
-                Kein Whiteboard offen
+              <span className="wb-kopf-leer gedaempft" title={uebersetze(sprache, "Kein Whiteboard offen", "No whiteboard open")}>
+                {uebersetze(sprache, "Kein Whiteboard offen", "No whiteboard open")}
               </span>
             ) : (
               <>
@@ -868,7 +895,7 @@ export function WhiteboardKopf({
                       ref={feldRef}
                       className="wb-kopf-feld"
                       size={1}
-                      aria-label="Name des Whiteboards"
+                      aria-label={uebersetze(sprache, "Name des Whiteboards", "Whiteboard name")}
                       value={entwurf}
                       onChange={(e) => setEntwurf(e.target.value)}
                       onBlur={(e) => void speichere(e.currentTarget.value)}
@@ -893,7 +920,12 @@ export function WhiteboardKopf({
                     />
                   </span>
                 ) : (
-                  <button type="button" className="wb-kopf-name" title={`${titel}: umbenennen`} onClick={startUmbenennen}>
+                  <button
+                    type="button"
+                    className="wb-kopf-name"
+                    title={uebersetze(sprache, `${titel}: umbenennen`, `${titel}: rename`)}
+                    onClick={startUmbenennen}
+                  >
                     {titel}
                   </button>
                 )}

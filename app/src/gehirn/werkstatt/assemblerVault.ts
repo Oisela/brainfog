@@ -1,6 +1,7 @@
 import { faecherUebersicht, type FachZeile } from "../../api";
 import { hilfsmittelText } from "../../ansichten/pruefungen-darstellung";
 import { lernmittelListe } from "../../cortex/fachApi";
+import { appLocale, leseAppSprache } from "../../einstellungen/appSprache";
 import { explorerApi } from "../../explorer/api";
 import type { FreiModell } from "../../tutor/frei/modellwahl.platz";
 import type { Datei } from "../../../../typen/Datei";
@@ -99,7 +100,7 @@ function dedupeUndSortiereQuellen(liste: SkriptQuelle[]): SkriptQuelle[] {
     einzig.push(q);
   }
   const rang = (q: SkriptQuelle) => (q.art === "skript" ? 0 : q.art === "pdf" ? 1 : q.art === "lernmittel" ? 2 : 3);
-  return einzig.sort((a, b) => rang(a) - rang(b) || a.name.localeCompare(b.name, "de"));
+  return einzig.sort((a, b) => rang(a) - rang(b) || a.name.localeCompare(b.name, appLocale(leseAppSprache())));
 }
 
 function passtDateiZuNamen(d: Datei, namen: string[]): boolean {
@@ -249,7 +250,7 @@ export async function ladeAssemblerVaultDaten(
   });
 
   const ordnerCortexe = [...new Set(baeume.flatMap((b) => b.cortex))].sort((a, b) =>
-    a.localeCompare(b, "de"),
+    a.localeCompare(b, appLocale(leseAppSprache())),
   );
   for (const name of ordnerCortexe) {
     if (bekannteNamen.has(name.trim().toLowerCase())) continue;

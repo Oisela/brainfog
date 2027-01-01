@@ -4,6 +4,7 @@ import { NavigationKontext, useNavigation, type LernZiel, type Navigation } from
 import { aktionFuer, istAltGr, istDiktatTaste, istGedankeTaste, istMarkeTaste, istTutorTaste, istZeigenTaste, verlaufSchritt, type Taste } from "../layout/tastatur";
 import { AppletFlaeche } from "../lernen/AppletBuehne";
 import { lies, schreib } from "../einstellungen/speicher";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { useZiehBreite } from "../layout/ziehbreite";
 import { useZielOeffnen } from "../steuerung/ziel";
 
@@ -79,8 +80,13 @@ interface AnzeigeProps<A extends Art> {
 }
 
 /** Why a switch is refused: it would unmount a field with unsent text. */
-const TEXT_ZUERST = "Erst deinen Text abschicken oder löschen, sonst geht er verloren.";
-
+function textZuerst(sprache: AppSprache): string {
+  return uebersetze(
+    sprache,
+    "Erst deinen Text abschicken oder löschen, sonst geht er verloren.",
+    "Send or clear your text first, otherwise it will be lost.",
+  );
+}
 
 /** The command as the state names it, without the window's own fields. */
 function befehlVon({ nr: _nr, spalte: _spalte, ...b }: Gezeigt): BuehnenBefehl {
@@ -91,8 +97,8 @@ function befehlVon({ nr: _nr, spalte: _spalte, ...b }: Gezeigt): BuehnenBefehl {
 const alsTafel = (g: { tafel: string; titel: string }): TafelBefehl => ({ art: "tafel", tafel: g.tafel, titel: g.titel });
 
 /** The name in the header and in the history. */
-function name(g: BuehnenBefehl): string {
-  return g.art === "pdf" ? `${g.datei}, S. ${g.seite}` : g.titel;
+function name(g: BuehnenBefehl, sprache: AppSprache): string {
+  return g.art === "pdf" ? `${g.datei}, ${uebersetze(sprache, "S.", "p.")} ${g.seite}` : g.titel;
 }
 
 /**
@@ -148,15 +154,18 @@ function LektionOeffnen({ g, frisch, onGesprungen }: { g: Gezeigt<"lektion">; fr
 }
 
 function LinkFrage({ g, api, onFehler, onSchliessen }: AnzeigeProps<"link">) {
+  const [sprache] = useAppSprache();
   const [offen, setOffen] = useState(false);
-  if (offen) return <p className="gedaempft">Im Browser geöffnet.</p>;
+  if (offen) return <p className="gedaempft">{uebersetze(sprache, "Im Browser geöffnet.", "Opened in browser.")}</p>;
   return (
     <>
-      <p>Der Tutor schlägt einen Link vor. Im Browser öffnen?</p>
+      <p>{uebersetze(sprache, "Der Tutor schlägt einen Link vor. Im Browser öffnen?", "The tutor suggests a link. Open in browser?")}</p>
       <p className="klein gedaempft">{g.url}</p>
       <p className="applet-buehne-knoepfe">
-        <button onClick={() => api.linkOeffnen(g.url).then(() => setOffen(true), (e) => onFehler(String(e)))}>Im Browser öffnen</button>
-        <button onClick={onSchliessen}>Nein</button>
+        <button onClick={() => api.linkOeffnen(g.url).then(() => setOffen(true), (e) => onFehler(String(e)))}>
+          {uebersetze(sprache, "Im Browser öffnen", "Open in browser")}
+        </button>
+        <button onClick={onSchliessen}>{uebersetze(sprache, "Nein", "No")}</button>
       </p>
     </>
   );
@@ -191,6 +200,7 @@ interface Props {
  * can show two things at once. In return the app reports where it is, for `wo_bin_ich`.
  */
 export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
+  const [sprache] = useAppSprache();
   useBildAnfragen();
   const [verlauf, setVerlauf] = useState<Gezeigt[]>([]);
   // The entry each side shows; `null` while it is closed. The right one is the window itself.
@@ -578,7 +588,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
           .then((stand) => {
             const tafel = [...stand.elemente].reverse().find((e) => e.art === "tafel");
             if (tafel && tafel.art === "tafel") {
-              tafelReiter.nimm({ art: "tafel", tafel: tafel.ziel, titel: g.titel || stand.titel || "Skizze" });
+              tafelReiter.nimm({ art: "tafel", tafel: tafel.ziel, titel: g.titel || stand.titel || uebersetze(sprache, "Skizze", "Sketch") });
             }
           })
           .catch(() => {});
@@ -668,7 +678,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
   }
   const zeige = (pos: number) => {
     const g = verlaufRef.current[pos];
-    if (g && verliert(g)) return setFehler((f) => ({ ...f, [seiteVon(g)]: TEXT_ZUERST }));
+    if (g && verliert(g)) return setFehler((f) => ({ ...f, [seiteVon(g)]: textZuerst(sprache) }));
     oeffne(pos, false);
   };
   function zeigeWartend() {
@@ -676,7 +686,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     if (!w) return;
     // Oldest first, so with one window the newest is what stays.
     const stellen = [w.links?.pos, w.rechts?.pos].filter((p): p is number => p !== undefined).sort((a, b) => a - b);
-    if (stellen.some((p) => verlaufRef.current[p] && verliert(verlaufRef.current[p]))) return setWartet({ ...w, hinweis: TEXT_ZUERST });
+    if (stellen.some((p) => verlaufRef.current[p] && verliert(verlaufRef.current[p]))) return setWartet({ ...w, hinweis: textZuerst(sprache) });
     setWartet(null);
     for (const p of stellen) oeffne(p, true);
   }
@@ -796,15 +806,22 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
   // Floating in the bottom right corner (`--ecke-rechts`, D11) while the window is closed, so every
   // view shows it; in the window's header it stands in the flow.
   const wartende = [wartendLinks, wartendRechts].filter((g): g is Gezeigt => !!g);
+  const wartendeText = wartende
+    .map((g) => (sprache === "en" ? `"${name(g, sprache)}"` : `„${name(g, sprache)}“`))
+    .join(uebersetze(sprache, " und ", " and "));
   const hinweisZeile = wartet && wartende.length > 0 && (
     <div className="buehne-hinweis klein" role="status">
-      <span>Der Tutor will dir {wartende.map((g) => `„${name(g)}“`).join(" und ")} zeigen.</span>
+      <span>
+        {sprache === "en"
+          ? `The tutor wants to show you ${wartendeText}.`
+          : `Der Tutor will dir ${wartendeText} zeigen.`}
+      </span>
       {wartet.hinweis && <span className="gedaempft">{wartet.hinweis}</span>}
       <button onClick={zeigeWartend}>
-        Zeigen <kbd>Alt+Z</kbd>
+        {uebersetze(sprache, "Zeigen", "Show")} <kbd>Alt+Z</kbd>
       </button>
       <button className="verweis" onClick={() => setWartet(null)}>
-        Später <kbd>Esc</kbd>
+        {uebersetze(sprache, "Später", "Later")} <kbd>Esc</kbd>
       </button>
     </div>
   );
@@ -816,35 +833,51 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     return (
       // tabIndex: a click anywhere in the window keeps the focus, and with it the keys, there.
       <div className={seite === "links" ? "buehne buehne-links" : "buehne"} ref={ref} tabIndex={-1} onKeyDown={onTaste}>
-        <section className="applet-buehne tutor-fenster" aria-label={seite === "links" ? "Tutor-Fenster links" : "Tutor-Fenster"}>
+        <section
+          className="applet-buehne tutor-fenster"
+          aria-label={
+            seite === "links"
+              ? uebersetze(sprache, "Tutor-Fenster links", "Tutor window left")
+              : uebersetze(sprache, "Tutor-Fenster", "Tutor window")
+          }
+        >
           <header className="applet-buehne-kopf">
             {/* No "Tutor-Fenster" line above: the tab says it already, the board gets the room (UI-KLEIN V9). */}
-            <h2>{name(g)}</h2>
+            <h2>{name(g, sprache)}</h2>
             {/* The note and the switch once, in the header of the window on the right if there is one. */}
             {oben && hinweisZeile}
             <div className="applet-buehne-knoepfe">
               {oben && (
                 <button
                   aria-expanded={verlaufOffen}
-                  title="Was der Tutor heute gezeigt hat"
+                  title={uebersetze(sprache, "Was der Tutor heute gezeigt hat", "What the tutor showed today")}
                   onClick={() => {
                     schreib(VERLAUF_KEY, verlaufOffen ? "zu" : "offen");
                     setVerlaufOffen(!verlaufOffen);
                   }}
                 >
-                  Verlauf
+                  {uebersetze(sprache, "Verlauf", "History")}
                 </button>
               )}
               {/* A tafel alone fills the area, and the pair stands side by side anyway: the switch
                   would change nothing visible, only his stored choice (0.6.4; L9, #1109). */}
               {oben && g.art !== "lektion" && !paar && (g.art !== "tafel" || !!links) && (
-                <button aria-pressed={geteilt} title="Tutor-Fenster neben der Ansicht statt darüber" onClick={() => setGeteilt(!geteilt)}>
-                  Nebeneinander
+                <button
+                  aria-pressed={geteilt}
+                  title={uebersetze(
+                    sprache,
+                    "Tutor-Fenster neben der Ansicht statt darüber",
+                    "Tutor window beside the view instead of over it",
+                  )}
+                  onClick={() => setGeteilt(!geteilt)}
+                >
+                  {uebersetze(sprache, "Nebeneinander", "Side by side")}
                 </button>
               )}
               {/* In a lesson Esc belongs to the player first (skip, logged), so no key is promised. */}
               <button onClick={zu}>
-                Schließen{g.art !== "lektion" && <kbd>Esc</kbd>}
+                {uebersetze(sprache, "Schließen", "Close")}
+                {g.art !== "lektion" && <kbd>Esc</kbd>}
               </button>
             </div>
           </header>
@@ -856,7 +889,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
             </div>
             {/* One history for both sides, in the window that has the header buttons. */}
             {oben && verlaufOffen && (
-              <nav className="tutor-verlauf klein" aria-label="Verlauf dieser Stunde">
+              <nav className="tutor-verlauf klein" aria-label={uebersetze(sprache, "Verlauf dieser Stunde", "History of this session")}>
                 <ol>
                   {verlaufZeilen(verlauf, seiteVon, [stelle?.pos, linksStelle?.pos]).map(({ pos, aktuell }) => {
                     const v = verlauf[pos];
@@ -864,12 +897,15 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
                     return (
                       <li key={v.nr}>
                         {daneben && (
-                          <abbr className="verlauf-seite" title={l ? "linke Seite" : "rechte Seite"}>
+                          <abbr
+                            className="verlauf-seite"
+                            title={l ? uebersetze(sprache, "linke Seite", "left side") : uebersetze(sprache, "rechte Seite", "right side")}
+                          >
                             {l ? "L" : "R"}
                           </abbr>
                         )}
                         <button className="verweis" aria-current={aktuell ? "true" : undefined} onClick={() => zeige(pos)}>
-                          {name(v)}
+                          {name(v, sprache)}
                         </button>
                       </li>
                     );
@@ -899,7 +935,15 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
         </div>
       )}
       {links && linksStelle && fenster("links", links, linksStelle, linksRef, !gezeigt)}
-      {daneben && <div className="buehne-ziehgriff" ref={griffRef} aria-label="Breite der beiden Seiten anpassen" title="Ziehen, Doppelklick: halbe-halbe" {...griff} />}
+      {daneben && (
+        <div
+          className="buehne-ziehgriff"
+          ref={griffRef}
+          aria-label={uebersetze(sprache, "Breite der beiden Seiten anpassen", "Resize both sides")}
+          title={uebersetze(sprache, "Ziehen, Doppelklick: halbe-halbe", "Drag, double-click: 50/50")}
+          {...griff}
+        />
+      )}
       {gezeigt && stelle && fenster("rechts", gezeigt, stelle, buehneRef, true)}
     </div>
   );

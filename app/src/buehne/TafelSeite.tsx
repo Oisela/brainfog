@@ -1,5 +1,6 @@
 import "./buehne.css";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { TafelFlaeche, tauriTafelApi, type TafelApi, type TafelVorlage } from "./TafelBuehne";
 import { tafelReiter } from "./tafelReiter";
 import { meldeSeite } from "./zustand";
@@ -10,6 +11,7 @@ import { meldeSeite } from "./zustand";
  * stay reachable with back and forth.
  */
 export function TafelSeite({ api = tauriTafelApi }: { api?: TafelApi }) {
+  const [sprache] = useAppSprache();
   const { tafeln, pos, neu } = useSyncExternalStore(tafelReiter.abonniere, tafelReiter.stand);
   const i = pos ?? tafeln.length - 1;
   const t = tafeln[i] ?? null;
@@ -24,26 +26,41 @@ export function TafelSeite({ api = tauriTafelApi }: { api?: TafelApi }) {
     return () => meldeSeite(null);
   }, [t]);
 
+  const buehneLabel = uebersetze(sprache, "Große Tafel (ganze Arbeitsfläche)", "Large board (full workspace)");
+
   if (!t) {
     return (
-      <section className="applet-buehne" aria-label="Große Tafel (ganze Arbeitsfläche)">
-        <p className="gedaempft">Noch keine Tafel auf der Großen Tafel. Zeigt dir der Tutor eine, steht sie hier.</p>
+      <section className="applet-buehne" aria-label={buehneLabel}>
+        <p className="gedaempft">
+          {uebersetze(
+            sprache,
+            "Noch keine Tafel auf der Großen Tafel. Zeigt dir der Tutor eine, steht sie hier.",
+            "No board on the large board yet. When the tutor shows you one, it appears here.",
+          )}
+        </p>
         <Vorlagen api={api} offen />
       </section>
     );
   }
+  const vorige = uebersetze(sprache, "Vorige Tafel", "Previous board");
+  const naechste = uebersetze(sprache, "Nächste Tafel", "Next board");
   return (
-    <section className="applet-buehne" aria-label="Große Tafel (ganze Arbeitsfläche)">
+    <section className="applet-buehne" aria-label={buehneLabel}>
       <header className="applet-buehne-kopf">
         <h2>{t.titel}</h2>
         <div className="applet-buehne-knoepfe tafel-blaettern">
-          <button aria-label="Vorige Tafel" title="Vorige Tafel" disabled={i === 0} onClick={() => tafelReiter.waehle(i - 1)}>
+          <button aria-label={vorige} title={vorige} disabled={i === 0} onClick={() => tafelReiter.waehle(i - 1)}>
             ←
           </button>
           <span className="gedaempft">
-            {i + 1} von {tafeln.length}
+            {i + 1} {uebersetze(sprache, "von", "of")} {tafeln.length}
           </span>
-          <button aria-label="Nächste Tafel" title="Nächste Tafel" disabled={i === tafeln.length - 1} onClick={() => tafelReiter.waehle(i + 1)}>
+          <button
+            aria-label={naechste}
+            title={naechste}
+            disabled={i === tafeln.length - 1}
+            onClick={() => tafelReiter.waehle(i + 1)}
+          >
             →
           </button>
         </div>
@@ -61,6 +78,7 @@ export function TafelSeite({ api = tauriTafelApi }: { api?: TafelApi }) {
  * „Beispiel zeigen“, which puts the template with its example on this tab.
  */
 function Vorlagen({ api, offen = false }: { api: TafelApi; offen?: boolean }) {
+  const [sprache] = useAppSprache();
   const [liste, setListe] = useState<TafelVorlage[] | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   useEffect(() => {
@@ -76,7 +94,9 @@ function Vorlagen({ api, offen = false }: { api: TafelApi; offen?: boolean }) {
   if (!api.vorlagen || (liste?.length === 0 && !fehler)) return null;
   return (
     <details className="tafel-vorlagen" open={offen}>
-      <summary>Vorlagen: was der Tutor schnell bauen kann</summary>
+      <summary>
+        {uebersetze(sprache, "Vorlagen: was der Tutor schnell bauen kann", "Templates: what the tutor can build quickly")}
+      </summary>
       <ul>
         {liste?.map((v) => (
           <li key={v.key}>
@@ -89,7 +109,7 @@ function Vorlagen({ api, offen = false }: { api: TafelApi; offen?: boolean }) {
                 api.vorlageZeigen?.(v.key).catch((e) => setFehler(String(e)));
               }}
             >
-              Beispiel zeigen
+              {uebersetze(sprache, "Beispiel zeigen", "Show example")}
             </button>
           </li>
         ))}

@@ -1,4 +1,5 @@
 import type { SchrittAnsicht, Stand, Stufe } from "./typen";
+import { appLocale, leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 
 // Wording and numbers for the lesson player. No learning rule lives here: the core decides
 // what counts as solved; this only counts and formats what the core reported.
@@ -10,6 +11,12 @@ export const STUFEN_TEXT: Record<Stufe, string> = {
   A: "aus dem Kopf",
 };
 
+export const STUFEN_TEXT_EN: Record<Stufe, string> = {
+  C: "with explanation",
+  H: "with hints",
+  A: "from memory",
+};
+
 /** One sentence per stage for the choice at the start, following the masks of docs/FORMAT.md. */
 export const STUFEN_SATZ: Record<Stufe, string> = {
   C: "Die Erklärungen sind offen und das Applet ist ganz da: du gehst den Weg mit und probierst die Fragen.",
@@ -17,9 +24,23 @@ export const STUFEN_SATZ: Record<Stufe, string> = {
   A: "Was du können sollst, ist verdeckt und das Applet ist aus: du löst selbst, Hinweise und Erklärung gibt es erst nach einem Versuch.",
 };
 
+export const STUFEN_SATZ_EN: Record<Stufe, string> = {
+  C: "Explanations are open and the applet is fully active: follow along and try the questions.",
+  H: "Solve the key steps yourself first; the applet shows only the drawing, hints unlock after an attempt.",
+  A: "What you need to master is hidden and the applet is off: solve on your own, hints and explanation unlock after an attempt.",
+};
+
+export function stufenText(stufe: Stufe, sprache: AppSprache = leseAppSprache()): string {
+  return sprache === "en" ? STUFEN_TEXT_EN[stufe] : STUFEN_TEXT[stufe];
+}
+
+export function stufenSatz(stufe: Stufe, sprache: AppSprache = leseAppSprache()): string {
+  return sprache === "en" ? STUFEN_SATZ_EN[stufe] : STUFEN_SATZ[stufe];
+}
+
 /** "Mit Erklärung": the phrase as a name, capitalized. */
-export function stufenName(stufe: Stufe): string {
-  const t = STUFEN_TEXT[stufe];
+export function stufenName(stufe: Stufe, sprache: AppSprache = leseAppSprache()): string {
+  const t = stufenText(stufe, sprache);
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
@@ -48,14 +69,15 @@ export function bilanz(schritte: readonly SchrittAnsicht[]): Bilanz {
   return b;
 }
 
-/** A measured value with four significant digits in German notation (U6: it had 17). */
-export function messwertText(wert: number): string {
+/** A measured value with four significant digits in the active UI locale (U6: it had 17). */
+export function messwertText(wert: number, sprache: AppSprache = leseAppSprache()): string {
   if (!Number.isFinite(wert)) return String(wert);
+  const loc = sprache === "en" ? appLocale("en") : "de";
   if (wert !== 0 && (Math.abs(wert) >= 1e6 || Math.abs(wert) < 1e-3)) {
     const [mantisse, exponent] = wert.toExponential(3).split("e");
-    return `${Number(mantisse).toLocaleString("de", { maximumSignificantDigits: 4 })} · 10^${Number(exponent)}`;
+    return `${Number(mantisse).toLocaleString(loc, { maximumSignificantDigits: 4 })} · 10^${Number(exponent)}`;
   }
-  return wert.toLocaleString("de", { maximumSignificantDigits: 4 });
+  return wert.toLocaleString(loc, { maximumSignificantDigits: 4 });
 }
 
 /** "Aus dem Kopf, bei Schritt 3." for the running lesson. */
@@ -64,12 +86,16 @@ export function lerntInLektion(s: Stand | null): boolean {
   return !!s && !s.pause && s.ansicht.phase !== "bereit" && s.ansicht.phase !== "beendet";
 }
 
-export function laufText(s: Stand): string {
+export function laufText(s: Stand, sprache: AppSprache = leseAppSprache()): string {
   const wo =
     s.ansicht.phase === "einleitung"
-      ? "bei der Einleitung"
+      ? uebersetze(sprache, "bei der Einleitung", "at the introduction")
       : s.ansicht.phase === "kernaussage"
-        ? "bei der Kernaussage"
-        : `bei Schritt ${Math.max(1, s.ansicht.schritte.length)}`;
-  return `${stufenName(s.ansicht.stufe)}, ${wo}.`;
+        ? uebersetze(sprache, "bei der Kernaussage", "at the key takeaway")
+        : uebersetze(
+            sprache,
+            `bei Schritt ${Math.max(1, s.ansicht.schritte.length)}`,
+            `at step ${Math.max(1, s.ansicht.schritte.length)}`,
+          );
+  return `${stufenName(s.ansicht.stufe, sprache)}, ${wo}.`;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../../design/Dialog";
 import { SynapseVerknuepfung } from "../../design/SynapseVerknuepfung";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { DiktatKnopf } from "../../sprache/DiktatKnopf";
 import { Text } from "../karten";
 import {
@@ -46,6 +47,7 @@ function Frage({
   a: Antworten[string] | undefined;
   setze: (a: Antworten[string]) => void;
 }) {
+  const [sprache] = useAppSprache();
   const mehrere = f.richtig.length > 1;
   const gewaehlt = a?.gewaehlt ?? [];
   const weissNicht = !!a?.weissNicht;
@@ -68,8 +70,8 @@ function Frage({
         <input
           type="text"
           className="messen-textfeld"
-          aria-label="Deine Antwort"
-          placeholder="Kurz antworten …"
+          aria-label={uebersetze(sprache, "Deine Antwort", "Your answer")}
+          placeholder={uebersetze(sprache, "Kurz antworten …", "Short answer …")}
           value={a?.eingabe ?? ""}
           onChange={(e) => setze({ eingabe: e.target.value })}
         />
@@ -119,7 +121,7 @@ function Frage({
             <span className="messen-option-nr" aria-hidden="true">
               ?
             </span>
-            <span className="messen-option-text">Weiß ich nicht</span>
+            <span className="messen-option-text">{uebersetze(sprache, "Weiß ich nicht", "I don't know")}</span>
           </label>
           {(weissNicht || (hatLoesung && gewaehlt.length > 0 && (komplettRichtig || f.antwort))) && (
             <div
@@ -132,12 +134,16 @@ function Frage({
                 <span className="messen-mc-hinweis-text">
                   <strong>
                     {weissNicht
-                      ? "? Kein Problem – wird mit erklärt."
+                      ? uebersetze(sprache, "? Kein Problem – wird mit erklärt.", "? No problem — will be explained.")
                       : geraten
-                        ? `? Geschätzt / Bauchgefühl${f.antwort ? ":" : " – wird kurz gefestigt."}`
+                        ? uebersetze(
+                            sprache,
+                            `? Geschätzt / Bauchgefühl${f.antwort ? ":" : " – wird kurz gefestigt."}`,
+                            `? Guessed / gut feeling${f.antwort ? ":" : " — will be reinforced briefly."}`,
+                          )
                         : komplettRichtig
-                          ? `✓ Richtig${f.antwort ? ":" : "."}`
-                          : "✗ Hinweis:"}
+                          ? uebersetze(sprache, `✓ Richtig${f.antwort ? ":" : "."}`, `✓ Correct${f.antwort ? ":" : "."}`)
+                          : uebersetze(sprache, "✗ Hinweis:", "✗ Hint:")}
                   </strong>
                   {f.antwort && (
                     <>
@@ -153,7 +159,7 @@ function Frage({
                     aria-pressed={geraten}
                     onClick={() => setze({ gewaehlt, geraten: !geraten })}
                   >
-                    War geschätzt / Bauchgefühl
+                    {uebersetze(sprache, "War geschätzt / Bauchgefühl", "Guessed / gut feeling")}
                   </button>
                 )}
               </div>
@@ -181,6 +187,7 @@ const entwuerfe = new Map<string, MessenEntwurf>();
 const entwurfKey = (o: OffeneMessung) => `${o.key}:${o.id}`;
 
 function Fenster({ o }: { o: OffeneMessung }) {
+  const [sprache] = useAppSprache();
   const eKey = entwurfKey(o);
   const gespeichert = entwuerfe.get(eKey);
   const [modus, setModus] = useState<MessenModus>(gespeichert?.modus ?? "mc");
@@ -262,17 +269,23 @@ function Fenster({ o }: { o: OffeneMessung }) {
   const erkenneSkizzeBild = async (datei: File | undefined) => {
     if (!datei) return;
     setSkizzeFehler(null);
-    const problem = pruefeSkizzeBild(datei);
+    const problem = pruefeSkizzeBild(datei, sprache);
     if (problem) {
       setSkizzeFehler(problem);
       return;
     }
     setErkenntBild(true);
     try {
-      const bild = await leseSkizzeBildBase64(datei);
+      const bild = await leseSkizzeBildBase64(datei, sprache);
       const erkannt = (await messenApi.handschriftErkennen(o.messung.thema.titel, bild)).trim();
       if (!erkannt) {
-        setSkizzeFehler("Keine lesbare Handschrift oder Formel im Bild erkannt.");
+        setSkizzeFehler(
+          uebersetze(
+            sprache,
+            "Keine lesbare Handschrift oder Formel im Bild erkannt.",
+            "No readable handwriting or formula recognized in the image.",
+          ),
+        );
         return;
       }
       setSkizzeText((alt) => (alt.trim() ? `${alt.trim()}\n${erkannt}` : erkannt));
@@ -328,15 +341,19 @@ function Fenster({ o }: { o: OffeneMessung }) {
   return (
     <Dialog
       className={`messen-fenster${istFeynman ? " feynman-breit" : ""}`}
-      label="Messen"
+      label={uebersetze(sprache, "Messen", "Quick check")}
       portal
       onSchliessen={() => messen.zeige(o.key, false)}
     >
       <div className="messen-kopf">
         <div className="messen-kopf-links">
-          <h2>Messen</h2>
+          <h2>{uebersetze(sprache, "Messen", "Quick check")}</h2>
           <p className="messen-untertitel">
-            {o.messung.thema.titel}: kurz fachlich prüfen, was schon sitzt — aktualisiert dein Gehirn (G5) &amp; passt die Kacheln an.
+            {uebersetze(
+              sprache,
+              `${o.messung.thema.titel}: kurz fachlich prüfen, was schon sitzt — aktualisiert dein Gehirn (G5) & passt die Kacheln an.`,
+              `${o.messung.thema.titel}: quickly check what you already know — updates your Brain (G5) & adapts the tiles.`,
+            )}
           </p>
         </div>
         <div className="messen-kopf-rechts">
@@ -345,13 +362,13 @@ function Fenster({ o }: { o: OffeneMessung }) {
             rechtsLabel="G5"
             verknuepft={g5Aktiv}
             ausloeser={g5Aktiv ? 1 : 0}
-            statusText="G5-Wissensstand aktualisiert"
+            statusText={uebersetze(sprache, "G5-Wissensstand aktualisiert", "G5 knowledge state updated")}
           />
           <button
             type="button"
             className="messen-zu"
-            aria-label="Später"
-            title="Später, die Marke oben holt es zurück"
+            aria-label={uebersetze(sprache, "Später", "Later")}
+            title={uebersetze(sprache, "Später, die Marke oben holt es zurück", "Later — the badge at the top brings it back")}
             onClick={() => messen.zeige(o.key, false)}
           >
             ×
@@ -360,7 +377,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
       </div>
 
       <div className="messen-modus-zeile">
-        <div className="messen-modus" role="tablist" aria-label="Art der Vorwissen-Prüfung">
+        <div className="messen-modus" role="tablist" aria-label={uebersetze(sprache, "Art der Vorwissen-Prüfung", "Prior knowledge check mode")}>
           <button
             type="button"
             role="tab"
@@ -377,7 +394,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
             className={`messen-modus-knopf${modus === "feynman" ? " aktiv" : ""}`}
             onClick={() => setModus("feynman")}
           >
-            Feynman-Modus (schnell)
+            {uebersetze(sprache, "Feynman-Modus (schnell)", "Feynman mode (quick)")}
           </button>
           <button
             type="button"
@@ -386,7 +403,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
             className={`messen-modus-knopf${modus === "explain_draw" ? " aktiv" : ""}`}
             onClick={() => setModus("explain_draw")}
           >
-            Erklären &amp; Skizzieren
+            {uebersetze(sprache, "Erklären & Skizzieren", "Explain & Sketch")}
           </button>
         </div>
       </div>
@@ -407,7 +424,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
           {fehler && <p role="alert" className="messen-fehler">{fehler}</p>}
           <div className="messen-fuss">
             <button type="button" className="primaer" disabled={!mcFertig || sendet} onClick={() => void abgebenMc()}>
-              Abgeben
+              {uebersetze(sprache, "Abgeben", "Submit")}
             </button>
           </div>
         </>
@@ -415,7 +432,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
         <div className="messen-feynman-split" data-testid="messen-feynman">
           {/* Left: Concrete domain checkpoints from this exercise/lesson + factual feedback & follow-up */}
           <div className="messen-feynman-links">
-            <strong className="messen-spalten-titel">Fachliche Prüfpunkte</strong>
+            <strong className="messen-spalten-titel">{uebersetze(sprache, "Fachliche Prüfpunkte", "Domain checkpoints")}</strong>
             <ol className="messen-feynman-checkliste">
               {o.messung.fragen.map((f, idx) => {
                 const u = urteilFuer(f.id);
@@ -432,16 +449,20 @@ function Fenster({ o }: { o: OffeneMessung }) {
                     </div>
                     {u && <p className="messen-check-hinweis">{u.rueckmeldung}</p>}
                     {u && pruefung?.konsens?.strittig.includes(f.id) && (
-                      <p className="messen-check-hinweis">Strittige Bewertung — bitte kurz prüfen.</p>
+                      <p className="messen-check-hinweis">
+                        {uebersetze(sprache, "Strittige Bewertung — bitte kurz prüfen.", "Disputed rating — please double-check.")}
+                      </p>
                     )}
                     {u && u.stand !== "gekonnt" && u.nachfrage && (
                       <div className="messen-unterfrage">
-                        <span className="messen-unterfrage-label">↳ Nachfrage: {u.nachfrage}</span>
+                        <span className="messen-unterfrage-label">
+                          {uebersetze(sprache, `↳ Nachfrage: ${u.nachfrage}`, `↳ Follow-up: ${u.nachfrage}`)}
+                        </span>
                         <input
                           type="text"
                           className="messen-unterfrage-feld"
-                          aria-label={`Nachfrage zu Punkt ${idx + 1}`}
-                          placeholder="Konkret ergänzen …"
+                          aria-label={uebersetze(sprache, `Nachfrage zu Punkt ${idx + 1}`, `Follow-up for checkpoint ${idx + 1}`)}
+                          placeholder={uebersetze(sprache, "Konkret ergänzen …", "Add specifics …")}
                           value={unterantworten[f.id] ?? ""}
                           onChange={(e) =>
                             setUnterantworten((alt) => ({ ...alt, [f.id]: e.target.value }))
@@ -458,7 +479,9 @@ function Fenster({ o }: { o: OffeneMessung }) {
           {/* Right: Speak/type freely + factual evaluation */}
           <div className="messen-feynman-rechts">
             <div className="messen-feynman-werkzeuge">
-              <strong className="messen-spalten-titel">In eigenen Worten erklären</strong>
+              <strong className="messen-spalten-titel">
+                {uebersetze(sprache, "In eigenen Worten erklären", "Explain in your own words")}
+              </strong>
               <DiktatKnopf
                 onText={(t) => setFeynmanText((alt) => (alt.trim() ? `${alt.trim()} ${t}` : t))}
                 ziel={() => feldRef.current}
@@ -470,8 +493,12 @@ function Fenster({ o }: { o: OffeneMessung }) {
               ref={feldRef}
               className="messen-feynman-feld"
               rows={4}
-              aria-label="Deine Feynman-Erklärung"
-              placeholder="Erkläre kurz die konkreten Konzepte links in eigenen Worten (Formeln, Bedingungen, Zusammenhänge) …"
+              aria-label={uebersetze(sprache, "Deine Feynman-Erklärung", "Your Feynman explanation")}
+              placeholder={uebersetze(
+                sprache,
+                "Erkläre kurz die konkreten Konzepte links in eigenen Worten (Formeln, Bedingungen, Zusammenhänge) …",
+                "Briefly explain the concepts on the left in your own words (formulas, conditions, relationships) …",
+              )}
               value={feynmanText}
               onChange={(e) => setFeynmanText(e.target.value)}
             />
@@ -481,7 +508,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
                 <div className="messen-skizze">
                   <div className="messen-skizze-kopf">
                     <label className="messen-spalten-titel" htmlFor={`messen-skizze-${o.key}`}>
-                      Skizze / Handschrift (optional)
+                      {uebersetze(sprache, "Skizze / Handschrift (optional)", "Sketch / handwriting (optional)")}
                     </label>
                     <input
                       ref={skizzeDateiRef}
@@ -489,7 +516,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
                       className="messen-input"
                       data-testid="messen-skizze-datei"
                       accept={SKIZZE_BILD_TYPEN.join(",")}
-                      aria-label="Skizzen-Bild auswählen"
+                      aria-label={uebersetze(sprache, "Skizzen-Bild auswählen", "Select sketch image")}
                       disabled={sendet || prueft || erkenntBild}
                       onChange={(e) => {
                         const datei = e.target.files?.[0];
@@ -503,21 +530,31 @@ function Fenster({ o }: { o: OffeneMessung }) {
                       disabled={sendet || prueft || erkenntBild}
                       onClick={() => skizzeDateiRef.current?.click()}
                     >
-                      {erkenntBild ? "Erkenne Bild …" : "Skizze / Bild erkennen"}
+                      {erkenntBild
+                        ? uebersetze(sprache, "Erkenne Bild …", "Recognizing image …")
+                        : uebersetze(sprache, "Skizze / Bild erkennen", "Recognize sketch / image")}
                     </button>
                   </div>
                   <textarea
                     id={`messen-skizze-${o.key}`}
                     className="messen-skizze-feld"
                     rows={3}
-                    aria-label="Skizze oder Handschrift beschreiben"
-                    placeholder="Beschreibe kurz deine Skizze oder füge erkannte Handschrift ein …"
+                    aria-label={uebersetze(sprache, "Skizze oder Handschrift beschreiben", "Describe sketch or handwriting")}
+                    placeholder={uebersetze(
+                      sprache,
+                      "Beschreibe kurz deine Skizze oder füge erkannte Handschrift ein …",
+                      "Briefly describe your sketch or paste recognized handwriting …",
+                    )}
                     value={skizzeText}
                     onChange={(e) => setSkizzeText(e.target.value)}
                   />
                   {skizzeFehler && <p role="alert" className="messen-fehler">{skizzeFehler}</p>}
                   <p className="messen-skizze-hinweis">
-                    Erklärung und Skizze werden gemeinsam gegen die Prüfpunkte ausgewertet.
+                    {uebersetze(
+                      sprache,
+                      "Erklärung und Skizze werden gemeinsam gegen die Prüfpunkte ausgewertet.",
+                      "Explanation and sketch are evaluated together against the checkpoints.",
+                    )}
                   </p>
                 </div>
 
@@ -528,14 +565,16 @@ function Fenster({ o }: { o: OffeneMessung }) {
                     aria-expanded={ankerOffen}
                     onClick={() => setAnkerOffen((alt) => !alt)}
                   >
-                    {ankerOffen ? "Stichwort-Anker ausblenden" : "Stichwort-Anker anzeigen"}
+                    {ankerOffen
+                      ? uebersetze(sprache, "Stichwort-Anker ausblenden", "Hide keyword cues")
+                      : uebersetze(sprache, "Stichwort-Anker anzeigen", "Show keyword cues")}
                   </button>
                   {ankerOffen && (
                     stichwortAnker.length > 0 ? (
                       <ul
                         className="messen-anker-liste"
                         data-testid="messen-anker-liste"
-                        aria-label="Stichwort-Anker ohne Lösung"
+                        aria-label={uebersetze(sprache, "Stichwort-Anker ohne Lösung", "Spoiler-free keyword cues")}
                       >
                         {stichwortAnker.map((wort) => (
                           <li key={wort} className="messen-anker-chip">
@@ -545,7 +584,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
                       </ul>
                     ) : (
                       <p className="messen-anker-leer" data-testid="messen-anker-liste">
-                        Keine Stichworte ohne Spoiler verfügbar.
+                        {uebersetze(sprache, "Keine Stichworte ohne Spoiler verfügbar.", "No spoiler-free keywords available.")}
                       </p>
                     )
                   )}
@@ -555,17 +594,21 @@ function Fenster({ o }: { o: OffeneMessung }) {
 
             <div className="messen-zusammenfassung" aria-live="polite">
               <div className="messen-zusammenfassung-kopf">
-                <strong>Inhaltliche Auswertung</strong>
+                <strong>{uebersetze(sprache, "Inhaltliche Auswertung", "Content evaluation")}</strong>
                 <span className="messen-woerter">
                   {prueft
-                    ? "Prüfe inhaltlich …"
+                    ? uebersetze(sprache, "Prüfe inhaltlich …", "Evaluating content …")
                     : pruefung
                       ? pruefung.mit_ki
                         ? pruefung.konsens
-                          ? `KI-Prüfung · ${Math.round(pruefung.konsens.konfidenz * 100)} % sicher`
-                          : "KI-Prüfung"
-                        : "Nicht bewertet (ohne KI)"
-                      : "Noch nicht geprüft"}
+                          ? uebersetze(
+                              sprache,
+                              `KI-Prüfung · ${Math.round(pruefung.konsens.konfidenz * 100)} % sicher`,
+                              `AI check · ${Math.round(pruefung.konsens.konfidenz * 100)}% confident`,
+                            )
+                          : uebersetze(sprache, "KI-Prüfung", "AI check")
+                        : uebersetze(sprache, "Nicht bewertet (ohne KI)", "Not evaluated (without AI)")
+                      : uebersetze(sprache, "Noch nicht geprüft", "Not checked yet")}
                 </span>
               </div>
               {pruefung ? (
@@ -579,7 +622,11 @@ function Fenster({ o }: { o: OffeneMessung }) {
                 </>
               ) : (
                 <p className="gedaempft">
-                  Klicke auf „Inhaltlich prüfen“ oder direkt auf „Auswerten &amp; mit G5 verbinden“, um deine Erklärung fachlich gegen die Prüfpunkte abzugleichen.
+                  {uebersetze(
+                    sprache,
+                    "Klicke auf „Inhaltlich prüfen“ oder direkt auf „Auswerten & mit G5 verbinden“, um deine Erklärung fachlich gegen die Prüfpunkte abzugleichen.",
+                    "Click “Check content” or directly “Evaluate & link to G5” to compare your explanation against the checkpoints.",
+                  )}
                 </p>
               )}
             </div>
@@ -591,7 +638,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
                 disabled={!hatAntwort || prueft || sendet || erkenntBild}
                 onClick={() => void pruefeInhaltlich()}
               >
-                Inhaltlich prüfen
+                {uebersetze(sprache, "Inhaltlich prüfen", "Check content")}
               </button>
               <button
                 type="button"
@@ -599,7 +646,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
                 disabled={!hatAntwort || prueft || sendet || erkenntBild}
                 onClick={() => void abgebenFeynman()}
               >
-                Auswerten &amp; mit G5 verbinden
+                {uebersetze(sprache, "Auswerten & mit G5 verbinden", "Evaluate & link to G5")}
               </button>
             </div>
           </div>

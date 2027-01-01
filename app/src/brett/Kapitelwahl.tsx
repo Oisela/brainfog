@@ -3,6 +3,7 @@ import { pdfLesen, pdfMeta } from "../api";
 import * as pdfLadenMod from "../ansichten/pdf-laden";
 import { ladePdf, type PdfDokument } from "../ansichten/pdf-laden";
 import { Dialog } from "../design/Dialog";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lektionApi } from "./lektion";
 import type { LektionGliederung } from "../../../typen/LektionGliederung";
 import type { LektionKapitel } from "../../../typen/LektionKapitel";
@@ -194,11 +195,12 @@ const VORSCHAU_ZOOM_STANDARD = 100;
 const klemmeZoom = (z: number) => Math.min(VORSCHAU_ZOOM_MAX, Math.max(VORSCHAU_ZOOM_MIN, z));
 
 function ZoomSteuerung({ zoom, onZoom }: { zoom: number; onZoom: (z: number) => void }) {
+  const [sprache] = useAppSprache();
   return (
-    <span className="lektion-vorschau-zoom" role="group" aria-label="Vorschau-Zoom">
+    <span className="lektion-vorschau-zoom" role="group" aria-label={uebersetze(sprache, "Vorschau-Zoom", "Preview zoom")}>
       <button
         type="button"
-        aria-label="Vorschau verkleinern"
+        aria-label={uebersetze(sprache, "Vorschau verkleinern", "Zoom out preview")}
         disabled={zoom <= VORSCHAU_ZOOM_MIN}
         onClick={() => onZoom(klemmeZoom(zoom - VORSCHAU_ZOOM_SCHRITT))}
       >
@@ -207,14 +209,14 @@ function ZoomSteuerung({ zoom, onZoom }: { zoom: number; onZoom: (z: number) => 
       <button
         type="button"
         className="lektion-vorschau-zoom-wert"
-        aria-label="Zoom zurücksetzen auf 100 %"
+        aria-label={uebersetze(sprache, "Zoom zurücksetzen auf 100 %", "Reset zoom to 100%")}
         onClick={() => onZoom(VORSCHAU_ZOOM_STANDARD)}
       >
         {zoom} %
       </button>
       <button
         type="button"
-        aria-label="Vorschau heranzoomen"
+        aria-label={uebersetze(sprache, "Vorschau heranzoomen", "Zoom in preview")}
         disabled={zoom >= VORSCHAU_ZOOM_MAX}
         onClick={() => onZoom(klemmeZoom(zoom + VORSCHAU_ZOOM_SCHRITT))}
       >
@@ -244,6 +246,7 @@ export function Vorschau({
   oeffnen?: (quelle: string) => Promise<PdfDokument>;
   onFehler?: () => void;
 }) {
+  const [sprache] = useAppSprache();
   const [seite, setSeite] = useState(ab);
   const [gesamt, setGesamt] = useState(seiten);
   const [zoom, setZoom] = useState(VORSCHAU_ZOOM_STANDARD);
@@ -289,31 +292,34 @@ export function Vorschau({
     };
   }, [quelle, seite, gross, breite, zoom, grossZoom]);
   if (fehlt) return null;
-  const seiteLabel = gesamt > 0 ? `Seite ${seite} von ${gesamt}` : `Seite ${seite}`;
+  const seiteLabel =
+    gesamt > 0
+      ? uebersetze(sprache, `Seite ${seite} von ${gesamt}`, `Page ${seite} of ${gesamt}`)
+      : uebersetze(sprache, `Seite ${seite}`, `Page ${seite}`);
   return (
     <figure className="lektion-vorschau">
       <div className="lektion-vorschau-rahmen" data-gezoomt={zoom !== VORSCHAU_ZOOM_STANDARD ? "" : undefined}>
         <button
           type="button"
           className="lektion-vorschau-bild"
-          aria-label={`Vorschau Seite ${seite} vergrößern`}
+          aria-label={uebersetze(sprache, `Vorschau Seite ${seite} vergrößern`, `Enlarge preview page ${seite}`)}
           onClick={() => setGross(true)}
         >
-          <canvas ref={leinwand} aria-label={`Vorschau Seite ${seite}`} />
+          <canvas ref={leinwand} aria-label={uebersetze(sprache, `Vorschau Seite ${seite}`, `Preview page ${seite}`)} />
         </button>
       </div>
       <figcaption>
         <span className="lektion-vorschau-nav">
-          <button type="button" aria-label="Seite zurück" disabled={seite <= 1} onClick={() => setSeite(seite - 1)}>
+          <button type="button" aria-label={uebersetze(sprache, "Seite zurück", "Previous page")} disabled={seite <= 1} onClick={() => setSeite(seite - 1)}>
             ‹
           </button>
           <span>{seiteLabel}</span>
-          <button type="button" aria-label="Seite vor" disabled={gesamt <= 0 || seite >= gesamt} onClick={() => setSeite(seite + 1)}>
+          <button type="button" aria-label={uebersetze(sprache, "Seite vor", "Next page")} disabled={gesamt <= 0 || seite >= gesamt} onClick={() => setSeite(seite + 1)}>
             ›
           </button>
         </span>
         <ZoomSteuerung zoom={zoom} onZoom={setZoom} />
-        <button type="button" aria-label="Vorschau vergrößern" onClick={() => setGross(true)}>
+        <button type="button" aria-label={uebersetze(sprache, "Vorschau vergrößern", "Enlarge preview")} onClick={() => setGross(true)}>
           ⤢
         </button>
       </figcaption>
@@ -321,26 +327,26 @@ export function Vorschau({
         <Dialog
           portal
           className="lektion-vorschau-dialog"
-          label={`Vorschau ${seiteLabel}`}
+          label={uebersetze(sprache, `Vorschau ${seiteLabel}`, `Preview ${seiteLabel}`)}
           onSchliessen={() => setGross(false)}
         >
           <div className="lektion-vorschau-kopf">
             <div className="lektion-vorschau-nav">
-              <button type="button" aria-label="Seite zurück" disabled={seite <= 1} onClick={() => setSeite(seite - 1)}>
+              <button type="button" aria-label={uebersetze(sprache, "Seite zurück", "Previous page")} disabled={seite <= 1} onClick={() => setSeite(seite - 1)}>
                 ‹
               </button>
               <span>{seiteLabel}</span>
-              <button type="button" aria-label="Seite vor" disabled={gesamt <= 0 || seite >= gesamt} onClick={() => setSeite(seite + 1)}>
+              <button type="button" aria-label={uebersetze(sprache, "Seite vor", "Next page")} disabled={gesamt <= 0 || seite >= gesamt} onClick={() => setSeite(seite + 1)}>
                 ›
               </button>
             </div>
             <ZoomSteuerung zoom={grossZoom} onZoom={setGrossZoom} />
-            <button type="button" aria-label="Vorschau schließen" onClick={() => setGross(false)}>
-              Schließen
+            <button type="button" aria-label={uebersetze(sprache, "Vorschau schließen", "Close preview")} onClick={() => setGross(false)}>
+              {uebersetze(sprache, "Schließen", "Close")}
             </button>
           </div>
           <div className="lektion-vorschau-flaeche" data-gezoomt={grossZoom !== VORSCHAU_ZOOM_STANDARD ? "" : undefined}>
-            <canvas ref={grossLeinwand} aria-label={`Vergrößerte Vorschau Seite ${seite}`} />
+            <canvas ref={grossLeinwand} aria-label={uebersetze(sprache, `Vergrößerte Vorschau Seite ${seite}`, `Enlarged preview page ${seite}`)} />
           </div>
         </Dialog>
       )}
@@ -349,10 +355,19 @@ export function Vorschau({
 }
 
 const HERKUNFT = {
-  lesezeichen: "",
-  inhaltsverzeichnis: "Kapitel aus dem Inhaltsverzeichnis erkannt. Stimmen die Seiten? Die Vorschau zeigt es.",
-  modell: "Kapitel vom Modell aus den ersten Seiten erkannt. Stimmen die Seiten? Die Vorschau zeigt es.",
-  keine: "Keine Kapitel gefunden. Wähl die Seiten mit der Vorschau.",
+  lesezeichen: ["", ""],
+  inhaltsverzeichnis: [
+    "Kapitel aus dem Inhaltsverzeichnis erkannt. Stimmen die Seiten? Die Vorschau zeigt es.",
+    "Chapters detected from the table of contents. Check the preview to confirm page numbers.",
+  ],
+  modell: [
+    "Kapitel vom Modell aus den ersten Seiten erkannt. Stimmen die Seiten? Die Vorschau zeigt es.",
+    "Chapters detected by the model from the first pages. Check the preview to confirm page numbers.",
+  ],
+  keine: [
+    "Keine Kapitel gefunden. Wähl die Seiten mit der Vorschau.",
+    "No chapters found. Pick pages using the preview.",
+  ],
 } as const;
 
 /**
@@ -374,6 +389,7 @@ export function Kapitelwahl({
   erkennen?: (datei: string) => Promise<LektionGliederung>;
   oeffnen?: (quelle: string) => Promise<PdfDokument>;
 }) {
+  const [sprache] = useAppSprache();
   const [g, setG] = useState<LektionGliederung | null>(null);
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState("");
@@ -422,12 +438,15 @@ export function Kapitelwahl({
       return neu;
     });
   const id = `kapitel-${datei}`;
+  const herkunftText = uebersetze(sprache, HERKUNFT[g.herkunft][0], HERKUNFT[g.herkunft][1]);
   return (
     <div className="lektion-kapitelwahl">
       <p className="lektion-titel" id={id}>
-        {k.length ? "Nur diese Kapitel (leer = ganzes Skript)" : "Nur diese Seiten (leer = alle)"}
+        {k.length
+          ? uebersetze(sprache, "Nur diese Kapitel (leer = ganzes Skript)", "Only these chapters (empty = full document)")
+          : uebersetze(sprache, "Nur diese Seiten (leer = alle)", "Only these pages (empty = all)")}
       </p>
-      {HERKUNFT[g.herkunft] && <p className="gedaempft">{HERKUNFT[g.herkunft]}</p>}
+      {herkunftText && <p className="gedaempft">{herkunftText}</p>}
       {g.herkunft === "keine" && (
         <p>
           <button
@@ -442,9 +461,13 @@ export function Kapitelwahl({
               ).finally(() => setLaeuft(false));
             }}
           >
-            {laeuft ? "Das Modell liest die ersten Seiten …" : "Gliederung vom Modell erkennen lassen"}
+            {laeuft
+              ? uebersetze(sprache, "Das Modell liest die ersten Seiten …", "Model is reading the first pages …")
+              : uebersetze(sprache, "Gliederung vom Modell erkennen lassen", "Detect outline with AI")}
           </button>{" "}
-          <small className="gedaempft">Ein kleiner KI-Aufruf auf die ersten 15 Seiten.</small>
+          <small className="gedaempft">
+            {uebersetze(sprache, "Ein kleiner KI-Aufruf auf die ersten 15 Seiten.", "A small AI call on the first 15 pages.")}
+          </small>
         </p>
       )}
       {fehler && <p role="alert">{fehler}</p>}
@@ -465,7 +488,11 @@ export function Kapitelwahl({
                         type="button"
                         className="lektion-kapitel-klapp"
                         aria-expanded={auf}
-                        aria-label={`${x.titel} ${auf ? "zuklappen" : "aufklappen"}`}
+                        aria-label={
+                          auf
+                            ? uebersetze(sprache, `${x.titel} zuklappen`, `Collapse ${x.titel}`)
+                            : uebersetze(sprache, `${x.titel} aufklappen`, `Expand ${x.titel}`)
+                        }
                         onClick={() => klappe(i)}
                       >
                         {auf ? "▾" : "▸"}
@@ -491,7 +518,7 @@ export function Kapitelwahl({
                         onChange={(e) => melde(schalteKapitel(k, haken, i, e.target.checked), von, bis)}
                       />
                       <span>{x.titel}</span>
-                      <small>S. {spanne(x)}</small>
+                      <small>{uebersetze(sprache, `S. ${spanne(x)}`, `p. ${spanne(x)}`)}</small>
                     </label>
                   </li>
                 );
@@ -499,27 +526,27 @@ export function Kapitelwahl({
             </ul>
           )}
           <div className="lektion-seiten">
-            <span>{k.length ? "oder Seiten" : "Seiten"}</span>
+            <span>{k.length ? uebersetze(sprache, "oder Seiten", "or pages") : uebersetze(sprache, "Seiten", "Pages")}</span>
             <input
               type="number"
               min={1}
               max={g.seiten}
-              aria-label="Seite von"
-              placeholder="von"
+              aria-label={uebersetze(sprache, "Seite von", "From page")}
+              placeholder={uebersetze(sprache, "von", "from")}
               value={von}
               onChange={(e) => melde(haken, e.target.value, bis)}
             />
-            <span>bis</span>
+            <span>{uebersetze(sprache, "bis", "to")}</span>
             <input
               type="number"
               min={1}
               max={g.seiten}
-              aria-label="Seite bis"
-              placeholder="bis"
+              aria-label={uebersetze(sprache, "Seite bis", "To page")}
+              placeholder={uebersetze(sprache, "bis", "to")}
               value={bis}
               onChange={(e) => melde(haken, von, e.target.value)}
             />
-            <small>von {g.seiten}</small>
+            <small>{uebersetze(sprache, `von ${g.seiten}`, `of ${g.seiten}`)}</small>
           </div>
         </div>
         <div className="lektion-kapitel-rechts">

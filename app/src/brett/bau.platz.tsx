@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import type { KachelAuftrag as Bau } from "../../../typen/KachelAuftrag";
 import { fuelle, type Plaetze } from "../design/steckplatz";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { sendeAnTutor } from "../tutor/anfrage";
 import { useVerlauf } from "./api";
 import "./bau.css";
@@ -17,6 +18,7 @@ export function platzFuer(haupt: { x: number; y: number; b: number; h: number },
 }
 
 export function Platzhalter({ stand, kisten }: Plaetze["ebene"]) {
+  const [sprache] = useAppSprache();
   const verlauf = useVerlauf(stand.id);
   const [offen, setOffen] = useState<Bau[]>([]);
   const lebt = useRef(true);
@@ -61,12 +63,16 @@ export function Platzhalter({ stand, kisten }: Plaetze["ebene"]) {
         return haupt ? (
           <div key={b.id} className="bau-platzhalter" style={platzFuer(haupt, i)} aria-busy="true">
             {b.frage && <span className="bau-frage">„{b.frage}“</span>}
-            <span>{b.laeuft ? "Kachel wird gebaut …" : "Kachel wartet …"}</span>
+            <span>
+              {b.laeuft
+                ? uebersetze(sprache, "Kachel wird gebaut …", "Building tile …")
+                : uebersetze(sprache, "Kachel wartet …", "Tile queued …")}
+            </span>
             <button
               type="button"
               onClick={() => void invoke("bau_abbrechen", { brett: stand.id }).catch((e) => lebt.current && setHinweis(String(e)))}
             >
-              Abbrechen
+              {uebersetze(sprache, "Abbrechen", "Cancel")}
             </button>
           </div>
         ) : null;

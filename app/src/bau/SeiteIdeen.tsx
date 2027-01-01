@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Hilfe } from "../design/Hilfe";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { Markdown } from "../markdown/Markdown";
 import {
   ideenListe,
@@ -12,19 +13,22 @@ import { fehlerText } from "../einstellungen/meldungen";
 import { rang, SortKopf, sortiert, type Sortierung } from "./tabelle";
 
 // Display names only; which values exist and which count as active comes from `lern_core::ideen`.
-const NAMEN: Record<string, string> = {
-  vorschlag: "Vorschlag",
-  offen: "Offen",
-  geplant: "Geplant",
-  "in-arbeit": "In Arbeit",
-  erledigt: "Erledigt",
-  verworfen: "Verworfen",
-  hoch: "Hoch",
-  mittel: "Mittel",
-  niedrig: "Niedrig",
+const NAMEN: Record<string, { de: string; en: string }> = {
+  vorschlag: { de: "Vorschlag", en: "Proposal" },
+  offen: { de: "Offen", en: "Open" },
+  geplant: { de: "Geplant", en: "Planned" },
+  "in-arbeit": { de: "In Arbeit", en: "In progress" },
+  erledigt: { de: "Erledigt", en: "Done" },
+  verworfen: { de: "Verworfen", en: "Dismissed" },
+  hoch: { de: "Hoch", en: "High" },
+  mittel: { de: "Mittel", en: "Medium" },
+  niedrig: { de: "Niedrig", en: "Low" },
 };
 
-const name = (wert: string) => NAMEN[wert] ?? wert;
+const name = (wert: string, sprache: AppSprache) => {
+  const e = NAMEN[wert];
+  return e ? uebersetze(sprache, e.de, e.en) : wert;
+};
 
 interface IdeeZeileProps {
   idee: Idee;
@@ -33,6 +37,7 @@ interface IdeeZeileProps {
 }
 
 export function IdeeZeile({ idee, statusWerte, onStatusWechsel }: IdeeZeileProps) {
+  const [sprache] = useAppSprache();
   const [fehler, setFehler] = useState<string | null>(null);
   // A status the core does not know (written by hand) gets its own option, so it is shown
   // as it is and only replaced when the user picks another one.
@@ -63,19 +68,19 @@ export function IdeeZeile({ idee, statusWerte, onStatusWechsel }: IdeeZeileProps
         )}
         <span className="klein gedaempft idee-id">#{idee.id}</span>
       </td>
-      <td>{idee.prio && <span className={`prio-chip prio-${idee.prio}`}>{name(idee.prio)}</span>}</td>
+      <td>{idee.prio && <span className={`prio-chip prio-${idee.prio}`}>{name(idee.prio, sprache)}</span>}</td>
       <td>{idee.quelle && <span className="art-chip">{idee.quelle}</span>}</td>
       <td>
         {/* Never disabled while saving: that would drop the keyboard focus. */}
         <select
           className="idee-status-wahl"
-          aria-label={`Status von ${idee.titel}`}
+          aria-label={`${uebersetze(sprache, "Status von", "Status of")} ${idee.titel}`}
           value={idee.status}
           onChange={(e) => void waehle(e.target.value)}
         >
           {optionen.map((s) => (
             <option key={s} value={s}>
-              {statusWerte.includes(s) ? name(s) : `${s} (unbekannt)`}
+              {statusWerte.includes(s) ? name(s, sprache) : `${s} (${uebersetze(sprache, "unbekannt", "unknown")})`}
             </option>
           ))}
         </select>
@@ -97,6 +102,7 @@ function IdeenTabelle({ ideen, statusWerte, onStatusWechsel }: {
   statusWerte: string[];
   onStatusWechsel: (id: string, neuerStatus: string) => Promise<void>;
 }) {
+  const [sprache] = useAppSprache();
   const [sortierung, setSortierung] = useState<Sortierung<Spalte>>({ spalte: "datum", ab: true });
   const zeilen =
     sortierung.spalte === "datum"
@@ -104,15 +110,15 @@ function IdeenTabelle({ ideen, statusWerte, onStatusWechsel }: {
       : sortiert(ideen, (i) => rang(statusWerte, i.status), sortierung.ab);
   return (
     <div className="bau-tabelle-huelle">
-      <table className="blatt-tabelle bau-tabelle" aria-label="Ideenliste">
+      <table className="blatt-tabelle bau-tabelle" aria-label={uebersetze(sprache, "Ideenliste", "Ideas list")}>
         <thead>
           <tr>
             <SortKopf spalte="datum" sortierung={sortierung} onSortiere={setSortierung}>
-              Zeile
+              {uebersetze(sprache, "Zeile", "Line")}
             </SortKopf>
-            <th scope="col">Idee</th>
-            <th scope="col">Prio</th>
-            <th scope="col">Quelle</th>
+            <th scope="col">{uebersetze(sprache, "Idee", "Idea")}</th>
+            <th scope="col">{uebersetze(sprache, "Prio", "Priority")}</th>
+            <th scope="col">{uebersetze(sprache, "Quelle", "Source")}</th>
             <SortKopf spalte="status" sortierung={sortierung} onSortiere={setSortierung}>
               Status
             </SortKopf>
@@ -134,6 +140,7 @@ interface NeueIdeeProps {
 }
 
 export function NeueIdeeForm({ prioWerte, onNeu }: NeueIdeeProps) {
+  const [sprache] = useAppSprache();
   const [offen, setOffen] = useState(false);
   const [titel, setTitel] = useState("");
   const [prio, setPrio] = useState("");
@@ -168,7 +175,7 @@ export function NeueIdeeForm({ prioWerte, onNeu }: NeueIdeeProps) {
 
   return (
     <details className="neue-idee-kasten" open={offen} onToggle={(e) => setOffen(e.currentTarget.open)}>
-      <summary className="neue-idee-schalter">+ Neue Idee vorschlagen</summary>
+      <summary className="neue-idee-schalter">{uebersetze(sprache, "+ Neue Idee vorschlagen", "+ Suggest new idea")}</summary>
       <form className="neue-idee-form" onSubmit={(e) => void onSubmit(e)}>
         {fehler && (
           <p className="fehler" role="alert">
@@ -176,47 +183,51 @@ export function NeueIdeeForm({ prioWerte, onNeu }: NeueIdeeProps) {
           </p>
         )}
         <div className="form-zeile">
-          <label htmlFor="neue-idee-titel">Titel</label>
+          <label htmlFor="neue-idee-titel">{uebersetze(sprache, "Titel", "Title")}</label>
           <input
             id="neue-idee-titel"
             type="text"
             required
             maxLength={200}
             value={titel}
-            placeholder="Kurzer, prägnanter Titel"
+            placeholder={uebersetze(sprache, "Kurzer, prägnanter Titel", "Short, concise title")}
             onChange={(e) => setTitel(e.target.value)}
             disabled={beschaeftigt}
           />
         </div>
         <div className="form-zeile">
-          <label htmlFor="neue-idee-prio">Priorität (optional)</label>
+          <label htmlFor="neue-idee-prio">{uebersetze(sprache, "Priorität (optional)", "Priority (optional)")}</label>
           <select
             id="neue-idee-prio"
             value={prio}
             onChange={(e) => setPrio(e.target.value)}
             disabled={beschaeftigt}
           >
-            <option value="">Ohne Prio</option>
+            <option value="">{uebersetze(sprache, "Ohne Prio", "No priority")}</option>
             {prioWerte.map((p) => (
               <option key={p} value={p}>
-                {name(p)}
+                {name(p, sprache)}
               </option>
             ))}
           </select>
         </div>
         <div className="form-zeile">
-          <label htmlFor="neue-idee-text">Beschreibung (optional, Markdown)</label>
+          <label htmlFor="neue-idee-text">
+            {uebersetze(sprache, "Beschreibung (optional, Markdown)", "Description (optional, Markdown)")}
+          </label>
           <textarea
             id="neue-idee-text"
             rows={4}
             value={text}
-            placeholder="Worum geht es? Was ist das Ziel?"
+            placeholder={uebersetze(sprache, "Worum geht es? Was ist das Ziel?", "What is it about? What is the goal?")}
             onChange={(e) => setText(e.target.value)}
             disabled={beschaeftigt}
           />
         </div>
         <button type="submit" disabled={beschaeftigt || !titel.trim()}>
-          {beschaeftigt ? "Speichere …" : "Idee anlegen"}
+          {beschaeftigt
+            ? uebersetze(sprache, "Speichere …", "Saving …")
+            : uebersetze(sprache, "Idee anlegen", "Create idea")}
         </button>
       </form>
     </details>
@@ -239,6 +250,7 @@ function mitIdee(prev: Stand, idee: Idee): Stand {
 }
 
 export function SeiteIdeen() {
+  const [sprache] = useAppSprache();
   const [stand, setStand] = useState<Stand>({ art: "laedt" });
   const [filter, setFilter] = useState("aktiv");
 
@@ -290,35 +302,55 @@ export function SeiteIdeen() {
     <section aria-labelledby="h-ideen">
       <h2 id="h-ideen" className="mit-aktion">
         <Hilfe
-          name="Ideen"
-          text="Ideen für die Plattform selbst, gesammelt in ideen.md im Vault. Du, die Leitung und MCP-Werkzeuge greifen auf dieselbe Liste zu."
+          name={uebersetze(sprache, "Ideen", "Ideas")}
+          text={uebersetze(
+            sprache,
+            "Ideen für die Plattform selbst, gesammelt in ideen.md im Vault. Du, die Leitung und MCP-Werkzeuge greifen auf dieselbe Liste zu.",
+            "Ideas for the platform itself, collected in ideen.md in the vault. You, the team, and MCP tools share the same list.",
+          )}
         >
-          Ideen
+          {uebersetze(sprache, "Ideen", "Ideas")}
         </Hilfe>
-        {aktivAnzahl !== null && <span className="anzahl">{aktivAnzahl} aktiv</span>}
+        {aktivAnzahl !== null && (
+          <span className="anzahl">
+            {aktivAnzahl} {uebersetze(sprache, "aktiv", "active")}
+          </span>
+        )}
         <button type="button" className="verweis" onClick={() => void lade()}>
-          Neu lesen
+          {uebersetze(sprache, "Neu lesen", "Reload")}
         </button>
       </h2>
 
-      {stand.art === "laedt" && <p className="gedaempft">Ideen werden gelesen …</p>}
+      {stand.art === "laedt" && (
+        <p className="gedaempft">{uebersetze(sprache, "Ideen werden gelesen …", "Reading ideas …")}</p>
+      )}
       {stand.art === "fehler" && <p className="fehler">{stand.text}</p>}
 
       {stand.art === "da" && (
         <>
           {daten && !daten.vorhanden && daten.ideen.length === 0 && (
             <p className="gedaempft">
-              Die Datei <code>ideen.md</code> existiert noch nicht im Vault. Sobald die erste Idee angelegt wird, wird sie erstellt.
+              {sprache === "en" ? (
+                <>
+                  The file <code>ideen.md</code> does not exist in the vault yet. It will be created as soon as you add the first idea.
+                </>
+              ) : (
+                <>
+                  Die Datei <code>ideen.md</code> existiert noch nicht im Vault. Sobald die erste Idee angelegt wird, wird sie erstellt.
+                </>
+              )}
             </p>
           )}
 
           {daten && daten.kaputt.length > 0 && (
             <div className="kaputt-hinweis" data-testid="kaputt-hinweis">
-              <p className="etikett">Beschädigte Abschnitte in ideen.md</p>
+              <p className="etikett">
+                {uebersetze(sprache, "Beschädigte Abschnitte in ideen.md", "Corrupted sections in ideen.md")}
+              </p>
               <ul>
                 {daten.kaputt.map((k, i) => (
                   <li key={i}>
-                    Zeile {k.zeile}: {k.grund}
+                    {uebersetze(sprache, "Zeile", "Line")} {k.zeile}: {k.grund}
                   </li>
                 ))}
               </ul>
@@ -327,14 +359,14 @@ export function SeiteIdeen() {
 
           <NeueIdeeForm prioWerte={stand.daten.prio_werte} onNeu={onNeu} />
 
-          <div className="ideen-filter-leiste" role="group" aria-label="Ideen filtern">
+          <div className="ideen-filter-leiste" role="group" aria-label={uebersetze(sprache, "Ideen filtern", "Filter ideas")}>
             <button
               type="button"
               className={filter === "aktiv" ? "aktiv" : ""}
               aria-pressed={filter === "aktiv"}
               onClick={() => setFilter("aktiv")}
             >
-              Aktiv
+              {uebersetze(sprache, "Aktiv", "Active")}
             </button>
             <button
               type="button"
@@ -342,7 +374,7 @@ export function SeiteIdeen() {
               aria-pressed={filter === "alle"}
               onClick={() => setFilter("alle")}
             >
-              Alle ({daten?.ideen.length ?? 0})
+              {uebersetze(sprache, "Alle", "All")} ({daten?.ideen.length ?? 0})
             </button>
             {filterStatus.map((s) => {
               const anzahl = daten?.ideen.filter((i) => i.status === s).length ?? 0;
@@ -356,14 +388,14 @@ export function SeiteIdeen() {
                   aria-pressed={filter === s}
                   onClick={() => setFilter(s)}
                 >
-                  {name(s)} ({anzahl})
+                  {name(s, sprache)} ({anzahl})
                 </button>
               );
             })}
           </div>
 
           {gefiltert.length === 0 ? (
-            <p className="gedaempft">Keine Ideen in dieser Auswahl.</p>
+            <p className="gedaempft">{uebersetze(sprache, "Keine Ideen in dieser Auswahl.", "No ideas in this selection.")}</p>
           ) : (
             <IdeenTabelle ideen={gefiltert} statusWerte={stand.daten.status_werte} onStatusWechsel={onStatusWechsel} />
           )}

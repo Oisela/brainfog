@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { DoppelteId, FachZeile, Kaputt, NotizListe, NotizZeile } from "../api";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { gedanken } from "../sprache/gedanke";
 import { auszug, datumKurz, gliedere, neuesteZuerst, passt } from "./liste";
 
@@ -8,11 +9,6 @@ export const NOTIZ_SUCH_DEBOUNCE_MS = 160;
 
 /** How the notes are arranged: in their real folders or by subject and topic. */
 export type Sicht = "ordner" | "faecher";
-
-const SICHTEN: readonly [Sicht, string][] = [
-  ["ordner", "Ordner"],
-  ["faecher", "Fächer"],
-];
 
 /** The last pages written. A list of everything is what the tree in the sidebar is for. */
 const ZULETZT = 30;
@@ -40,14 +36,16 @@ interface Props {
 const FREI: NeuZiel = { fach: null, thema: null };
 
 function Zeile({ n, onOeffne }: { n: NotizZeile; onOeffne: (id: string) => void }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const text = auszug(n.text, undefined, n.titel);
-  const datum = datumKurz(n.erstellt ?? n.geaendert);
+  const datum = datumKurz(n.erstellt ?? n.geaendert, new Date(), sprache);
   return (
     <li>
       <button className="notiz-zeile" data-testid="notiz-zeile" onClick={() => onOeffne(n.id)}>
-        <span className="notiz-zeile-titel">{n.titel || "Ohne Titel"}</span>
+        <span className="notiz-zeile-titel">{n.titel || tr("Ohne Titel", "Untitled")}</span>
         {datum && <span className="notiz-zeile-datum klein gedaempft">{datum}</span>}
-        <span className="notiz-zeile-auszug klein gedaempft">{text || "Noch leer"}</span>
+        <span className="notiz-zeile-auszug klein gedaempft">{text || tr("Noch leer", "Still empty")}</span>
       </button>
     </li>
   );
@@ -65,11 +63,12 @@ function Zeilen({ notizen, onOeffne }: { notizen: readonly NotizZeile[]; onOeffn
 }
 
 function NichtLesbar({ kaputt }: { kaputt: readonly Kaputt[] }) {
+  const [sprache] = useAppSprache();
   if (kaputt.length === 0) return null;
   return (
     <details className="notiz-rand">
       <summary className="klein gedaempft">
-        Nicht lesbar <span className="anzahl">{kaputt.length}</span>
+        {uebersetze(sprache, "Nicht lesbar", "Unreadable")} <span className="anzahl">{kaputt.length}</span>
       </summary>
       <ul className="stapel">
         {kaputt.map((k) => (
@@ -84,13 +83,20 @@ function NichtLesbar({ kaputt }: { kaputt: readonly Kaputt[] }) {
 
 /** Rule 1 says this cannot be; it comes from a merge that kept both sides, or from a copy. */
 function Doppelte({ doppelte }: { doppelte: readonly DoppelteId[] }) {
+  const [sprache] = useAppSprache();
   if (doppelte.length === 0) return null;
   return (
     <details className="notiz-rand" data-testid="notiz-doppelte" open>
       <summary className="klein">
-        Doppelte IDs <span className="anzahl">{doppelte.length}</span>
+        {uebersetze(sprache, "Doppelte IDs", "Duplicate IDs")} <span className="anzahl">{doppelte.length}</span>
       </summary>
-      <p className="klein gedaempft">Dieselbe Notiz liegt mehrfach im Vault. Lösche eine der Dateien oder gib ihr eine neue ID.</p>
+      <p className="klein gedaempft">
+        {uebersetze(
+          sprache,
+          "Dieselbe Notiz liegt mehrfach im Vault. Lösche eine der Dateien oder gib ihr eine neue ID.",
+          "The same note exists multiple times in the vault. Delete one of the files or give it a new ID.",
+        )}
+      </p>
       <ul className="stapel">
         {doppelte.map((d) => (
           <li key={d.id} className="klein">
@@ -108,6 +114,12 @@ function Doppelte({ doppelte }: { doppelte: readonly DoppelteId[] }) {
 
 /** Every note: in the tree's view the last ones written, else subjects and fields first, then the free notes, the bin at the foot. */
 export function NotizenUebersicht(props: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const sichten: readonly [Sicht, string][] = [
+    ["ordner", tr("Ordner", "Folders")],
+    ["faecher", tr("Fächer", "Subjects")],
+  ];
   const { liste, faecher, sicht, onSicht, onOeffne, onAnlegen, onWiederherstellen, children } = props;
   const [suche, setSuche] = useState("");
   const [gefilterteSuche, setGefilterteSuche] = useState("");
@@ -162,20 +174,24 @@ export function NotizenUebersicht(props: Props) {
   return (
     <section className="ansicht notizen-liste" data-testid="notizen-liste">
       <header className="ansicht-kopf">
-        <h1>Notizen</h1>
+        <h1>{tr("Notizen", "Notes")}</h1>
         <div className="notiz-werkzeug">
-          <span className="auswahl" role="group" aria-label="Ordnung der Notizen" data-testid="notiz-sicht">
-            {SICHTEN.map(([s, wort]) => (
+          <span className="auswahl" role="group" aria-label={tr("Ordnung der Notizen", "Notes view")} data-testid="notiz-sicht">
+            {sichten.map(([s, wort]) => (
               <button key={s} aria-pressed={s === sicht} data-sicht={s} onClick={() => onSicht(s)}>
                 {wort}
               </button>
             ))}
           </span>
-          <button data-testid="gedanke-sprechen" title="Geht überall in der App" onClick={() => gedanken.umschalten()}>
-            Gedanke sprechen <kbd>Alt+G</kbd>
+          <button
+            data-testid="gedanke-sprechen"
+            title={tr("Geht überall in der App", "Works anywhere in the app")}
+            onClick={() => gedanken.umschalten()}
+          >
+            {tr("Gedanke sprechen", "Speak a thought")} <kbd>Alt+G</kbd>
           </button>
           <button className="primaer" data-testid="notiz-neu" onClick={() => void anlegen(FREI)}>
-            Neue Notiz
+            {tr("Neue Notiz", "New note")}
           </button>
         </div>
       </header>
@@ -186,11 +202,20 @@ export function NotizenUebersicht(props: Props) {
         </p>
       )}
       {liste === null ? (
-        <p className="gedaempft">Notizen werden gelesen …</p>
+        <p className="gedaempft">{tr("Notizen werden gelesen …", "Loading notes …")}</p>
       ) : liste.notizen.length === 0 ? (
         <p className="gedaempft">
-          Noch keine Notiz. Eine Notiz ist eine ganze Seite, die du selbst schreibst, mit Formeln und Links. Sie liegt
-          als Markdown-Datei unter <span className="mono">notizen/</span>.
+          {sprache === "en" ? (
+            <>
+              No notes yet. A note is a full page you write yourself, with formulas and links. It is stored as a
+              Markdown file under <span className="mono">notizen/</span>.
+            </>
+          ) : (
+            <>
+              Noch keine Notiz. Eine Notiz ist eine ganze Seite, die du selbst schreibst, mit Formeln und Links. Sie
+              liegt als Markdown-Datei unter <span className="mono">notizen/</span>.
+            </>
+          )}
         </p>
       ) : (
         <>
@@ -200,36 +225,42 @@ export function NotizenUebersicht(props: Props) {
               type="search"
               className="lernen-suche"
               data-testid="notiz-suche"
-              aria-label="Notiz suchen"
-              placeholder="Suchen in Titel und Text"
+              aria-label={tr("Notiz suchen", "Search notes")}
+              placeholder={tr("Suchen in Titel und Text", "Search title and text")}
               value={suche}
               onChange={(e) => setSuche(e.target.value)}
               onKeyDown={onSucheTaste}
             />
             <span className="lernen-zahl klein gedaempft" role="status">
-              {ruft ? `${treffer.length} von ${liste.notizen.length}` : liste.notizen.length}
+              {ruft
+                ? tr(`${treffer.length} von ${liste.notizen.length}`, `${treffer.length} of ${liste.notizen.length}`)
+                : liste.notizen.length}
             </span>
           </div>
           {treffer.length === 0 && (
             <p className="gedaempft">
-              Keine Notiz passt.{" "}
+              {tr("Keine Notiz passt.", "No matching note.")}{" "}
               <button className="verweis" onClick={() => void anlegen(FREI, gefilterteSuche.trim())}>
-                Neue Notiz „{gefilterteSuche.trim()}“
+                {tr(`Neue Notiz „${gefilterteSuche.trim()}“`, `New note "${gefilterteSuche.trim()}"`)}
               </button>
             </p>
           )}
           {sicht === "ordner" && treffer.length > 0 && (
-            <section className="notiz-fach" data-testid="notiz-zuletzt" aria-label={ruft ? "Treffer" : "Zuletzt geändert"}>
+            <section
+              className="notiz-fach"
+              data-testid="notiz-zuletzt"
+              aria-label={ruft ? tr("Treffer", "Matches") : tr("Zuletzt geändert", "Recently modified")}
+            >
               <header className="notiz-gruppe-kopf">
-                <h2>{ruft ? "Treffer" : "Zuletzt geändert"}</h2>
+                <h2>{ruft ? tr("Treffer", "Matches") : tr("Zuletzt geändert", "Recently modified")}</h2>
               </header>
               <Zeilen notizen={ruft ? zuletzt : zuletzt.slice(0, ZULETZT)} onOeffne={onOeffne} />
             </section>
           )}
           {sicht === "faecher" && gruppen.gedanken.length > 0 && (
-            <section className="notiz-fach" data-testid="notiz-gedanken" aria-label="Gedanken">
+            <section className="notiz-fach" data-testid="notiz-gedanken" aria-label={tr("Gedanken", "Thoughts")}>
               <header className="notiz-gruppe-kopf">
-                <h2>Gedanken</h2>
+                <h2>{tr("Gedanken", "Thoughts")}</h2>
               </header>
               <Zeilen notizen={gruppen.gedanken} onOeffne={onOeffne} />
             </section>
@@ -242,7 +273,7 @@ export function NotizenUebersicht(props: Props) {
                   className="verweis klein"
                   onClick={() => void anlegen({ fach: f.id, thema: null })}
                 >
-                  Neu hier
+                  {tr("Neu hier", "New here")}
                 </button>
               </header>
               {f.themen.map((t) => (
@@ -254,7 +285,7 @@ export function NotizenUebersicht(props: Props) {
                         className="verweis klein"
                         onClick={() => void anlegen({ fach: f.id, thema: t.id })}
                       >
-                        Neu hier
+                        {tr("Neu hier", "New here")}
                       </button>
                     )}
                   </header>
@@ -264,9 +295,9 @@ export function NotizenUebersicht(props: Props) {
             </section>
           ))}
           {sicht === "faecher" && gruppen.frei.length > 0 && (
-            <section className="notiz-fach" data-testid="notiz-frei" aria-label="Freie Notizen">
+            <section className="notiz-fach" data-testid="notiz-frei" aria-label={tr("Freie Notizen", "Free notes")}>
               <header className="notiz-gruppe-kopf">
-                <h2>Freie Notizen</h2>
+                <h2>{tr("Freie Notizen", "Free notes")}</h2>
               </header>
               <Zeilen notizen={gruppen.frei} onOeffne={onOeffne} />
             </section>
@@ -276,14 +307,14 @@ export function NotizenUebersicht(props: Props) {
       {liste && liste.papierkorb.length > 0 && (
         <details className="notiz-rand" data-testid="notiz-papierkorb">
           <summary className="klein gedaempft">
-            Papierkorb <span className="anzahl">{liste.papierkorb.length}</span>
+            {tr("Papierkorb", "Trash")} <span className="anzahl">{liste.papierkorb.length}</span>
           </summary>
           <ul className="stapel">
             {liste.papierkorb.map((n) => (
               <li key={n.id} className="notiz-weg klein">
-                <span>{n.titel || "Ohne Titel"}</span>
+                <span>{n.titel || tr("Ohne Titel", "Untitled")}</span>
                 <button className="verweis" onClick={() => onWiederherstellen(n.id)}>
-                  Zurückholen
+                  {tr("Zurückholen", "Restore")}
                 </button>
               </li>
             ))}

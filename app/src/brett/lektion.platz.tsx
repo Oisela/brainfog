@@ -4,6 +4,7 @@ import { abonniereDran, plan, planDran, vorschlagSchritte } from "./lektion";
 import { PunkteFrei } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
 import { fuelle, type Plaetze } from "../design/steckplatz";
+import { pl, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { istVerdeckteRunde } from "../tutor/frei/verdeckt";
 
@@ -32,19 +33,36 @@ const vorschlag = () => {
  * makes them the plan, and the window is small again, only the dots stay.
  */
 export function PlanVorschlag({ ansicht }: Plaetze["inhalt"]) {
+  const [sprache] = useAppSprache();
   const text = useSyncExternalStore(abonniereDran, vorschlag);
   if (ansicht !== "tutor" || !text) return null;
+  const schritte = vorschlagSchritte(text);
   return (
     <div className="frage-offen plan-vorschlag" data-testid="plan-vorschlag">
-      <p className="frage-kopf">Daraus mache ich {vorschlagSchritte(text).length} Schritte</p>
+      <p className="frage-kopf">
+        {pl(
+          sprache,
+          schritte.length,
+          "Daraus mache ich 1 Schritt",
+          `Daraus mache ich ${schritte.length} Schritte`,
+          "I'll turn this into 1 step",
+          `I'll turn this into ${schritte.length} steps`,
+        )}
+      </p>
       <ol>
-        {vorschlagSchritte(text).map((t, i) => (
+        {schritte.map((t, i) => (
           <li key={i}>
             <Text text={t} />
           </li>
         ))}
       </ol>
-      <p className="gedaempft klein">Passt das? Enter. Oder sag, was anders sein soll.</p>
+      <p className="gedaempft klein">
+        {uebersetze(
+          sprache,
+          "Passt das? Enter. Oder sag, was anders sein soll.",
+          "Looks good? Press Enter. Or say what should be different.",
+        )}
+      </p>
     </div>
   );
 }

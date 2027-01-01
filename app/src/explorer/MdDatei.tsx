@@ -30,6 +30,7 @@ import { startStufe } from "../schreiben/stufe";
 import { useSchreibRand } from "../schreiben/useSchreibRand";
 import { vorschlagSteuerung } from "../notizen/editor/vorschlaege";
 import { useRandkommentare } from "../notizen/Randkommentare";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "../schreiben/schreiben.css";
 
 const SeitenEditor = lazy(() => import("../notizen/SeitenEditor"));
@@ -39,13 +40,25 @@ export { dateiVerweisZiele };
 const nameVon = (pfad: string) => pfad.slice(pfad.lastIndexOf("/") + 1);
 const stammVon = (pfad: string) => nameVon(pfad).replace(/\.md$/i, "");
 
-const WORT: Record<SpeicherZustand, string> = {
+const WORT_DE: Record<SpeicherZustand, string> = {
   ruhe: "Gespeichert",
   gespeichert: "Gespeichert",
   ungespeichert: "Nicht gespeichert",
   speichert: "Speichert …",
   fehler: "Nicht gespeichert",
 };
+
+const WORT_EN: Record<SpeicherZustand, string> = {
+  ruhe: "Saved",
+  gespeichert: "Saved",
+  ungespeichert: "Not saved",
+  speichert: "Saving …",
+  fehler: "Not saved",
+};
+
+function speicherWort(zustand: SpeicherZustand, sprache: AppSprache): string {
+  return sprache === "en" ? WORT_EN[zustand] : WORT_DE[zustand];
+}
 
 /** Loads an `anhang/…` image from the Datei-Vault by looking up its vault-relative path. */
 export function bildLaderFuerVault(
@@ -54,12 +67,17 @@ export function bildLaderFuerVault(
   dateien: readonly Datei[],
 ): BildLader {
   return async (pfad: string) => {
-    if (!istAnhangPfad(pfad)) throw new Error(`Kein Anhang-Bild: ${pfad}`);
+    const sprache = leseAppSprache();
+    if (!istAnhangPfad(pfad)) {
+      throw new Error(uebersetze(sprache, `Kein Anhang-Bild: ${pfad}`, `Not an attachment image: ${pfad}`));
+    }
     const norm = pfad.toLowerCase();
     const gefunden =
       dateien.find((d) => d.da && d.pfad === pfad) ??
       dateien.find((d) => d.da && d.pfad.toLowerCase() === norm);
-    if (!gefunden) throw new Error(`Bild nicht im Vault: ${pfad}`);
+    if (!gefunden) {
+      throw new Error(uebersetze(sprache, `Bild nicht im Vault: ${pfad}`, `Image not in vault: ${pfad}`));
+    }
     return api.lesen(vault, gefunden.kennung);
   };
 }
@@ -96,6 +114,8 @@ export function MdDatei({
   kachel?: { bearbeitet: boolean; speichern: (vorher: string, text: string) => Promise<void>; coach?: boolean; bearbeite?: () => void };
   editApi?: DateiEditApi;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [text, setText] = useState<string | null>(null);
   const [inhalt, setInhalt] = useState("");
   const [lesen, setLesen] = useState(false);
@@ -215,7 +235,11 @@ export function MdDatei({
   function folge(link: string) {
     setHinweis(null);
     onLink(link).then(
-      (ok) => ok || setHinweis(`„${link}“ gibt es in diesem Vault nicht.`),
+      (ok) =>
+        ok ||
+        setHinweis(
+          tr(`„${link}“ gibt es in diesem Vault nicht.`, `"${link}" does not exist in this vault.`),
+        ),
       (e) => setHinweis(String(e)),
     );
   }
@@ -245,7 +269,11 @@ export function MdDatei({
             if (aussen === null || aussen === bekannt.current) throw e;
             if (lebt && !fensterSchliesst()) {
               setKonflikt(aussen);
-              throw "Die Datei wurde außerhalb der App geändert.";
+              throw uebersetze(
+                leseAppSprache(),
+                "Die Datei wurde außerhalb der App geändert.",
+                "The file was modified outside the app.",
+              );
             }
             // Nobody is left to decide: the text goes into a file of its own instead of getting lost.
             const zeit = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
@@ -436,7 +464,7 @@ export function MdDatei({
         <header className="explorer-md-kopf">
           {benennt ? (
             <NameFeld
-              bezeichnung="Name der Datei"
+              bezeichnung={tr("Name der Datei", "File name")}
               anfang={stamm}
               onAbbruch={() => setBenennt(false)}
               onFertig={(n) => {
@@ -446,45 +474,45 @@ export function MdDatei({
             />
           ) : (
             <h2 className="explorer-md-name">
-              <button type="button" title="Umbenennen" onClick={() => setBenennt(true)}>
+              <button type="button" title={tr("Umbenennen", "Rename")} onClick={() => setBenennt(true)}>
                 {stamm}
               </button>
             </h2>
           )}
           {text !== null && (
             <span className={zustand === "fehler" ? "klein fehler" : "klein gedaempft"} role="status">
-              {WORT[zustand]}
+              {speicherWort(zustand, sprache)}
             </span>
           )}
           {text !== null && (
             <span className="explorer-md-leiste">
-              <span className="auswahl explorer-md-ansicht" role="group" aria-label="Ansicht">
+              <span className="auswahl explorer-md-ansicht" role="group" aria-label={tr("Ansicht", "View")}>
                 <button
                   type="button"
                   aria-pressed={!lesen && !quelltext}
                   data-testid="md-schreiben"
-                  title="Notiz bearbeiten"
+                  title={tr("Notiz bearbeiten", "Edit note")}
                   onClick={() => {
                     setLesen(false);
                     setQuelltext(false);
                   }}
                 >
-                  Schreiben
+                  {tr("Schreiben", "Write")}
                 </button>
                 <button
                   type="button"
                   aria-pressed={lesen}
                   data-testid="md-lesen"
-                  title="Leseansicht umschalten"
+                  title={tr("Leseansicht umschalten", "Toggle reading view")}
                   onClick={() => setLesen((l) => !l)}
                 >
-                  Lesen
+                  {tr("Lesen", "Read")}
                 </button>
                 <button
                   type="button"
                   aria-pressed={!lesen && quelltext}
                   data-testid="md-quelltext"
-                  title="Markdown-Quelltext anzeigen"
+                  title={tr("Markdown-Quelltext anzeigen", "Show Markdown source")}
                   onClick={() => {
                     if (lesen) {
                       setLesen(false);
@@ -494,20 +522,20 @@ export function MdDatei({
                     }
                   }}
                 >
-                  Quelltext
+                  {tr("Quelltext", "Source")}
                 </button>
               </span>
               {kommentare.knoepfe}
-              <span className="explorer-md-a4" role="group" aria-label="Seitenlayout">
+              <span className="explorer-md-a4" role="group" aria-label={tr("Seitenlayout", "Page layout")}>
                 <button
                   type="button"
                   className="klein"
                   aria-pressed={a4}
                   data-testid="md-a4"
-                  title="Text auf zentrierte A4-Seitenbreite umschalten"
+                  title={tr("Text auf zentrierte A4-Seitenbreite umschalten", "Toggle centered A4 page width")}
                   onClick={() => setA4((v) => !v)}
                 >
-                  A4-Seite
+                  {tr("A4-Seite", "A4 page")}
                 </button>
                 {(a4 || a4Standard) && (
                   <button
@@ -515,10 +543,10 @@ export function MdDatei({
                     className="klein"
                     aria-pressed={a4Standard}
                     data-testid="md-a4-standard"
-                    title="A4-Seitenlayout dauerhaft als Standard für Markdown-Dateien merken"
+                    title={tr("A4-Seitenlayout dauerhaft als Standard für Markdown-Dateien merken", "Remember A4 page layout as default for Markdown files")}
                     onClick={schalteA4Standard}
                   >
-                    Als Standard
+                    {tr("Als Standard", "Set default")}
                   </button>
                 )}
               </span>
@@ -526,8 +554,8 @@ export function MdDatei({
                 <button
                   type="button"
                   className="klein"
-                  aria-label="Verkleinern"
-                  title="Verkleinern"
+                  aria-label={tr("Verkleinern", "Zoom out")}
+                  title={tr("Verkleinern", "Zoom out")}
                   data-testid="md-zoom-kleiner"
                   disabled={zoom <= MD_ZOOM_MIN}
                   onClick={() => aendereZoom(zoom - MD_ZOOM_SCHRITT)}
@@ -537,8 +565,8 @@ export function MdDatei({
                 <button
                   type="button"
                   className="klein explorer-md-zoom-wert"
-                  aria-label="Zoom zurücksetzen auf 100 %"
-                  title="Zoom zurücksetzen auf 100 %"
+                  aria-label={tr("Zoom zurücksetzen auf 100 %", "Reset zoom to 100%")}
+                  title={tr("Zoom zurücksetzen auf 100 %", "Reset zoom to 100%")}
                   data-testid="md-zoom-reset"
                   onClick={() => aendereZoom(MD_ZOOM_STANDARD)}
                 >
@@ -547,8 +575,8 @@ export function MdDatei({
                 <button
                   type="button"
                   className="klein"
-                  aria-label="Vergrößern"
-                  title="Vergrößern"
+                  aria-label={tr("Vergrößern", "Zoom in")}
+                  title={tr("Vergrößern", "Zoom in")}
                   data-testid="md-zoom-groesser"
                   disabled={zoom >= MD_ZOOM_MAX}
                   onClick={() => aendereZoom(zoom + MD_ZOOM_SCHRITT)}
@@ -572,11 +600,13 @@ export function MdDatei({
       {konflikt !== null ? (
         <div className="notiz-konflikt" role="alert" data-testid="md-konflikt">
           <p className="klein">
-            Die Datei hat sich außerhalb der App geändert, etwa in Obsidian oder durch einen Sync. Es wurde nichts
-            überschrieben.
+            {tr(
+              "Die Datei hat sich außerhalb der App geändert, etwa in Obsidian oder durch einen Sync. Es wurde nichts überschrieben.",
+              "The file was modified outside the app, e.g. in Obsidian or via sync. Nothing was overwritten.",
+            )}
           </p>
-          <button onClick={eigeneFassung}>Meine Fassung behalten</button>
-          <button onClick={andereFassung}>Andere Fassung laden</button>
+          <button onClick={eigeneFassung}>{tr("Meine Fassung behalten", "Keep my version")}</button>
+          <button onClick={andereFassung}>{tr("Andere Fassung laden", "Load other version")}</button>
         </div>
       ) : (
         fehler && (
@@ -617,9 +647,9 @@ export function MdDatei({
               </Suspense>
             </div>
             {lesen && (
-              <div className="explorer-md-lesen" data-testid="md-vorschau" role="region" aria-label="Lesen">
+              <div className="explorer-md-lesen" data-testid="md-vorschau" role="region" aria-label={tr("Lesen", "Read")}>
                 {inhalt.trim() === "" ? (
-                  <p className="klein gedaempft">Diese Datei ist noch leer.</p>
+                  <p className="klein gedaempft">{tr("Diese Datei ist noch leer.", "This file is still empty.")}</p>
                 ) : (
                   <BildKontext.Provider value={bildLader}>
                     <Markdown text={inhalt} onLink={(ziel) => void folge(ziel)} titelVon={titelVon} titelStand={ziele} />
@@ -666,10 +696,10 @@ export function MdDatei({
         </div>
       )}
       {!kachel && text !== null && (
-        <section className="notiz-info-abschnitt explorer-md-zurueck" aria-label="Verlinkt von">
-          <h2>Verlinkt von</h2>
+        <section className="notiz-info-abschnitt explorer-md-zurueck" aria-label={tr("Verlinkt von", "Linked from")}>
+          <h2>{tr("Verlinkt von", "Linked from")}</h2>
           {zurueck.length === 0 ? (
-            <p className="klein gedaempft">Keine Rückverweise</p>
+            <p className="klein gedaempft">{tr("Keine Rückverweise", "No backlinks")}</p>
           ) : (
             <ul className="notiz-info-links">
               {zurueck.map((d) => (

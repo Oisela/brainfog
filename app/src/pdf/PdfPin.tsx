@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 import type { Bereich } from "../../../typen/PdfBereich";
 import { SymbolBild } from "../design/SymbolBild";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import "./pdf-pin.css";
 
 /** A pinned formula/line strip shown fixed above the scrollable PDF area (0.8.89, #3122). */
@@ -78,12 +79,24 @@ export function pinStreifenGroesse(bereich: Bereich, blattBreite: number, format
 
 /** Quiet inline prompt shown above the scrollable PDF area while dragging a strip to pin. */
 export function PdfPinHinweis({ onAbbrechen }: { onAbbrechen: () => void }) {
+  const [sprache] = useAppSprache();
   return (
     <div className="pdf-pin-hinweis" role="status">
       <SymbolBild name="pin" groesse={14} />
-      <span className="pdf-pin-hinweis-text">Zeile oder Formel-Ausschnitt auf der Seite aufziehen</span>
-      <button type="button" className="pdf-pin-abbrechen" aria-label="Anpinnen abbrechen" onClick={onAbbrechen}>
-        Abbrechen
+      <span className="pdf-pin-hinweis-text">
+        {uebersetze(
+          sprache,
+          "Zeile oder Formel-Ausschnitt auf der Seite aufziehen",
+          "Drag across a line or formula on the page",
+        )}
+      </span>
+      <button
+        type="button"
+        className="pdf-pin-abbrechen"
+        aria-label={uebersetze(sprache, "Anpinnen abbrechen", "Cancel pinning")}
+        onClick={onAbbrechen}
+      >
+        {uebersetze(sprache, "Abbrechen", "Cancel")}
       </button>
     </div>
   );
@@ -106,32 +119,53 @@ export function PdfPinStreifen({
   onSpringe: () => void;
   onLoesen: () => void;
 }) {
+  const [sprache] = useAppSprache();
   const groesse = pinStreifenGroesse(pin.bereich, blattBreite, pin.format);
   return (
-    <div className="pdf-pin-streifen" role="region" aria-label={`Angepinnter Ausschnitt von Seite ${pin.seite}`}>
+    <div
+      className="pdf-pin-streifen"
+      role="region"
+      aria-label={uebersetze(
+        sprache,
+        `Angepinnter Ausschnitt von Seite ${pin.seite}`,
+        `Pinned clip from page ${pin.seite}`,
+      )}
+    >
       <div className="pdf-pin-kopf">
         <button
           type="button"
           className="pdf-pin-seite"
-          aria-label={`Zur angepinnten Stelle auf Seite ${pin.seite} springen`}
+          aria-label={uebersetze(
+            sprache,
+            `Zur angepinnten Stelle auf Seite ${pin.seite} springen`,
+            `Jump to pinned section on page ${pin.seite}`,
+          )}
           onClick={onSpringe}
         >
           <SymbolBild name="pin" groesse={14} />
-          <span>S. {pin.seite}</span>
+          <span>{uebersetze(sprache, `S. ${pin.seite}`, `p. ${pin.seite}`)}</span>
         </button>
         <button
           type="button"
           className="pdf-pin-loesen"
-          aria-label="Angepinnten Ausschnitt lösen"
+          aria-label={uebersetze(sprache, "Angepinnten Ausschnitt lösen", "Unpin clip")}
           onClick={onLoesen}
         >
           <SymbolBild name="schliessen" groesse={14} />
-          <span>Lösen</span>
+          <span>{uebersetze(sprache, "Lösen", "Unpin")}</span>
         </button>
       </div>
       <div className="pdf-pin-inhalt">
         <div className="pdf-pin-bild" style={{ width: `min(100%, ${groesse.breite}px)` }}>
-          <canvas ref={canvasRef} className="pdf-pin-canvas" aria-label={`Angepinnter PDF-Ausschnitt, Seite ${pin.seite}`} />
+          <canvas
+            ref={canvasRef}
+            className="pdf-pin-canvas"
+            aria-label={uebersetze(
+              sprache,
+              `Angepinnter PDF-Ausschnitt, Seite ${pin.seite}`,
+              `Pinned PDF clip, page ${pin.seite}`,
+            )}
+          />
         </div>
       </div>
     </div>

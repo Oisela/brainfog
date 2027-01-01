@@ -1,6 +1,7 @@
 import type { BildVerdeckung } from "../../../typen/BildVerdeckung";
 import type { VerdeckFeld } from "../../../typen/VerdeckFeld";
 import { istAnhangPfad } from "../bild/bild";
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 
 export type MaskenZustand = "verdeckt" | "ziel" | "aufgedeckt";
 
@@ -66,17 +67,28 @@ export function naechsteFeldId(felder: readonly VerdeckFeld[]): string {
 }
 
 /** Client-side pre-check matching `pruefe_bild_verdeckung` in the core. */
-export function pruefeVerdeckungEntwurf(v: BildVerdeckung): string | null {
+export function pruefeVerdeckungEntwurf(
+  v: BildVerdeckung,
+  sprache: AppSprache = leseAppSprache(),
+): string | null {
   if (!istAnhangPfad(v.bild_pfad.trim())) {
-    return "Der Bildpfad muss unter anhang/ liegen und eine Bildendung (png, jpg, webp, svg) haben.";
+    return uebersetze(
+      sprache,
+      "Der Bildpfad muss unter anhang/ liegen und eine Bildendung (png, jpg, webp, svg) haben.",
+      "The image path must be under anhang/ and have an image extension (png, jpg, webp, svg).",
+    );
   }
   if (v.felder.length === 0) {
-    return "Mindestens eine Maske auf dem Bild aufziehen.";
+    return uebersetze(
+      sprache,
+      "Mindestens eine Maske auf dem Bild aufziehen.",
+      "Draw at least one mask on the image.",
+    );
   }
   for (let i = 0; i < v.felder.length; i += 1) {
     const f = v.felder[i];
     if (!f.loesung.trim()) {
-      return `Feld ${i + 1} braucht eine Lösung.`;
+      return uebersetze(sprache, `Feld ${i + 1} braucht eine Lösung.`, `Field ${i + 1} needs a solution.`);
     }
   }
   return null;

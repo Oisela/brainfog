@@ -6,6 +6,7 @@ import type { GehirnKnoten } from "../../../typen/GehirnKnoten";
 import { gehirnAnsicht, gehirnChronik, gehirnThemaAendern, tutorBrainUebersicht, type TutorBrainUebersicht } from "../api";
 import { naechsterIndex, themaNummer } from "../ansichten/faecher-darstellung";
 import { Hilfe } from "../design/Hilfe";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { hashFuer } from "../einstellungen/seiten";
 import { lies, schreib } from "../einstellungen/speicher";
 import { ansichtCache } from "../layout/ansichtCache";
@@ -37,12 +38,19 @@ const REITER_KEY = "lern.gehirn.reiter";
 
 type Reiter = "3d" | "liste" | "zuletzt" | "sternbild";
 
-const REITER: readonly { id: Reiter; name: string }[] = [
-  { id: "3d", name: "3D-Gehirn" },
-  { id: "liste", name: "Liste" },
-  { id: "zuletzt", name: "Was ist passiert" },
-  { id: "sternbild", name: "Sternbild" },
+const REITER: readonly { id: Reiter; de: string; en: string }[] = [
+  { id: "3d", de: "3D-Gehirn", en: "3D Brain" },
+  { id: "liste", de: "Liste", en: "List" },
+  { id: "zuletzt", de: "Was ist passiert", en: "Activity" },
+  { id: "sternbild", de: "Sternbild", en: "Constellation" },
 ];
+
+const BEHERRSCHUNG_EN: Record<(typeof STUFEN)[number], string> = {
+  neu: "New",
+  gesehen: "Seen",
+  mit_hilfe: "Guided",
+  allein: "Solo",
+};
 
 function gemerkterReiter(): Reiter {
   return REITER.find((r) => r.id === lies(REITER_KEY))?.id ?? "3d";
@@ -54,10 +62,10 @@ interface FachWahl {
 }
 
 /** Only subjects that have nodes or topics: an empty one would show an empty graph. */
-function fachWahl(a: GehirnAnsicht): FachWahl[] {
+function fachWahl(a: GehirnAnsicht, sprache: AppSprache): FachWahl[] {
   const da = new Set(a.knoten.map((k) => k.fach ?? OHNE_FACH));
   const liste = a.faecher.filter((f) => da.has(f.id) || f.themen.length > 0).map((f) => ({ id: f.id, name: f.kurz ?? f.titel }));
-  return da.has(OHNE_FACH) ? [...liste, { id: OHNE_FACH, name: "Ohne Fach" }] : liste;
+  return da.has(OHNE_FACH) ? [...liste, { id: OHNE_FACH, name: uebersetze(sprache, "Ohne Fach", "No subject") }] : liste;
 }
 
 interface ThemaWahl {
@@ -87,6 +95,7 @@ function themaWahl(a: GehirnAnsicht, fach: string): ThemaWahl[] {
  * node navigation (`knotenZiel`).
  */
 export function Gehirn() {
+  const [sprache] = useAppSprache();
   const { vault } = useVault();
   const cacheKey = `gehirn:${vault.id}:${vault.root}`;
   const brainCacheKey = `gehirn-brain:${vault.id}:${vault.root}`;
@@ -229,7 +238,7 @@ export function Gehirn() {
     if (zeigeDetails) setAlles(true);
   }
 
-  const faecher = useMemo(() => (daten ? fachWahl(daten) : []), [daten]);
+  const faecher = useMemo(() => (daten ? fachWahl(daten, sprache) : []), [daten, sprache]);
   // A subject remembered from another vault, or one without nodes by now, filters nothing.
   const fach = faecher.some((f) => f.id === gemerkt) ? gemerkt : ALLE;
   const themen = useMemo(() => (daten ? themaWahl(daten, fach) : []), [daten, fach]);
@@ -378,11 +387,13 @@ export function Gehirn() {
     }
   }
 
+  const titel = uebersetze(sprache, "Gehirn", "Brain");
+
   if (fehler) {
     return (
       <section className="ansicht">
         <header className="ansicht-kopf">
-          <h1>Gehirn</h1>
+          <h1>{titel}</h1>
         </header>
         <p className="fehler" role="alert">
           {fehler}
@@ -394,10 +405,10 @@ export function Gehirn() {
     return (
       <section className="ansicht">
         <header className="ansicht-kopf">
-          <h1>Gehirn</h1>
+          <h1>{titel}</h1>
         </header>
         <p className="gedaempft" role="status">
-          Gehirn wird geladen …
+          {uebersetze(sprache, "Gehirn wird geladen …", "Loading Brain …")}
         </p>
       </section>
     );
@@ -406,12 +417,22 @@ export function Gehirn() {
     return (
       <section className="ansicht" data-testid="gehirn-leer">
         <header className="ansicht-kopf">
-          <h1>Gehirn</h1>
+          <h1>{titel}</h1>
         </header>
         <div className="karte stapel gehirn-leer-karte">
-          <p>Hier wächst dein Wissensgraph, sobald es Knoten gibt.</p>
+          <p>
+            {uebersetze(
+              sprache,
+              "Hier wächst dein Wissensgraph, sobald es Knoten gibt.",
+              "Your knowledge graph grows here as soon as there are nodes.",
+            )}
+          </p>
           <p className="klein gedaempft">
-            Dieser Vault hat noch keine Inhalte. Lege ein Fach an oder starte eine Lektion — Knoten, Lernregeln und Sitzungen erscheinen dann automatisch hier.
+            {uebersetze(
+              sprache,
+              "Dieser Vault hat noch keine Inhalte. Lege ein Fach an oder starte eine Lektion — Knoten, Lernregeln und Sitzungen erscheinen dann automatisch hier.",
+              "This vault has no content yet. Create a subject or start a lesson — nodes, learning rules, and sessions will appear here automatically.",
+            )}
           </p>
         </div>
       </section>
@@ -430,8 +451,14 @@ export function Gehirn() {
     <section className="gehirn" onKeyDown={onTaste}>
       <header className="gehirn-kopf">
         <div className="gehirn-kopf-links">
-          <h1 className="gehirn-titel">Gehirn</h1>
-          <div className="reiter gehirn-reiter" role="tablist" aria-label="Darstellung" ref={reiterLeiste} onKeyDown={onReiterTaste}>
+          <h1 className="gehirn-titel">{titel}</h1>
+          <div
+            className="reiter gehirn-reiter"
+            role="tablist"
+            aria-label={uebersetze(sprache, "Darstellung", "View")}
+            ref={reiterLeiste}
+            onKeyDown={onReiterTaste}
+          >
             {REITER.map((r) => (
               <button
                 key={r.id}
@@ -440,7 +467,7 @@ export function Gehirn() {
                 tabIndex={reiter === r.id ? 0 : -1}
                 onClick={() => waehleReiter(r.id)}
               >
-                {r.name}
+                {uebersetze(sprache, r.de, r.en)}
               </button>
             ))}
           </div>
@@ -458,7 +485,7 @@ export function Gehirn() {
                 setOhneThemaOffen((o) => !o);
               }}
             >
-              Ohne Thema ({ohneThema.length})
+              {uebersetze(sprache, "Ohne Thema", "No topic")} ({ohneThema.length})
             </button>
           )}
 
@@ -477,13 +504,13 @@ export function Gehirn() {
                   <i />
                   <i />
                 </span>
-                <span>Filter</span>
+                <span>{uebersetze(sprache, "Filter", "Filter")}</span>
                 {aktiverFilter && <span className="gehirn-filter-marke">{aktiverFilter}</span>}
               </button>
 
-              <div className="gehirn-filter-feld" role="region" aria-label="Filter" hidden={!filterOffen}>
+              <div className="gehirn-filter-feld" role="region" aria-label={uebersetze(sprache, "Filter", "Filter")} hidden={!filterOffen}>
                 <div className="gehirn-filter-kopf">
-                  <span className="klein gedaempft">Fach</span>
+                  <span className="klein gedaempft">{uebersetze(sprache, "Fach", "Subject")}</span>
                   {hatFilter && (
                     <button
                       type="button"
@@ -493,13 +520,13 @@ export function Gehirn() {
                         waehleThema(ALLE);
                       }}
                     >
-                      Zurücksetzen
+                      {uebersetze(sprache, "Zurücksetzen", "Reset")}
                     </button>
                   )}
                 </div>
-                <div className="auswahl" role="group" aria-label="Fach">
+                <div className="auswahl" role="group" aria-label={uebersetze(sprache, "Fach", "Subject")}>
                   <button aria-pressed={fach === ALLE} onClick={() => waehleFach(ALLE)}>
-                    Alle
+                    {uebersetze(sprache, "Alle", "All")}
                   </button>
                   {faecher.map((f) => (
                     <button key={f.id} aria-pressed={fach === f.id} onClick={() => waehleFach(f.id)}>
@@ -509,9 +536,13 @@ export function Gehirn() {
                 </div>
                 {themen.length > 0 && (
                   <label className="gehirn-filter-thema">
-                    <span className="klein gedaempft">Thema</span>
-                    <select aria-label="Thema" value={themaFilter} onChange={(e) => waehleThema(e.target.value)}>
-                      <option value={ALLE}>Alle Themen</option>
+                    <span className="klein gedaempft">{uebersetze(sprache, "Thema", "Topic")}</span>
+                    <select
+                      aria-label={uebersetze(sprache, "Thema", "Topic")}
+                      value={themaFilter}
+                      onChange={(e) => waehleThema(e.target.value)}
+                    >
+                      <option value={ALLE}>{uebersetze(sprache, "Alle Themen", "All topics")}</option>
                       {themen.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name}
@@ -522,7 +553,9 @@ export function Gehirn() {
                 )}
                 {daten.zirkel.length > 0 && (
                   <p className="klein gehirn-zirkel">
-                    {daten.zirkel.length === 1 ? "1 Zirkel" : `${daten.zirkel.length} Zirkel`} in den Begründungen
+                    {sprache === "en"
+                      ? `${daten.zirkel.length} ${daten.zirkel.length === 1 ? "cycle" : "cycles"} in dependencies`
+                      : `${daten.zirkel.length === 1 ? "1 Zirkel" : `${daten.zirkel.length} Zirkel`} in den Begründungen`}
                   </p>
                 )}
               </div>
@@ -550,7 +583,7 @@ export function Gehirn() {
               auswahl={auswahl}
               onWaehle={waehleStern}
               ohneTafel={alles}
-              mehr={{ text: "Alle Details", onKlick: () => setAlles(true) }}
+              mehr={{ text: uebersetze(sprache, "Alle Details", "All details"), onKlick: () => setAlles(true) }}
               onThemaAendern={(plan, t) => void aendereThema(plan, t)}
               themaFehler={themaFehler}
               flaeche={flaeche}
@@ -618,23 +651,30 @@ export function Gehirn() {
       {/* Floating bottom-right legend + help for the list graph. */}
       {reiter === "liste" && (
         <div className="gehirn-legende-schwebend">
-          <ul className="gehirn-legende" aria-label="Beherrschung">
+          <ul className="gehirn-legende" aria-label={uebersetze(sprache, "Beherrschung", "Mastery")}>
             {STUFEN.map((s) => (
               <li key={s} className={`status ${BEHERRSCHUNG[s].status}`} data-testid={`legende-${s}`}>
-                {BEHERRSCHUNG[s].wort} <b>{zahlen[s]}</b>
+                {sprache === "en" ? BEHERRSCHUNG_EN[s] : BEHERRSCHUNG[s].wort} <b>{zahlen[s]}</b>
               </li>
             ))}
           </ul>
           <Hilfe
-            name="Bedienung"
+            name={uebersetze(sprache, "Bedienung", "Controls")}
             text={
-              <>
-                Ziehen oder <kbd>Pfeile</kbd> verschieben · Rad oder <kbd>+</kbd> <kbd>−</kbd> zoomen · <kbd>0</kbd> alles ·{" "}
-                <kbd>Umschalt</kbd>+<kbd>Pfeile</kbd> von Knoten zu Knoten
-              </>
+              sprache === "en" ? (
+                <>
+                  Drag or <kbd>Arrows</kbd> to pan · Wheel or <kbd>+</kbd> <kbd>−</kbd> to zoom · <kbd>0</kbd> fit all ·{" "}
+                  <kbd>Shift</kbd>+<kbd>Arrows</kbd> jump between nodes
+                </>
+              ) : (
+                <>
+                  Ziehen oder <kbd>Pfeile</kbd> verschieben · Rad oder <kbd>+</kbd> <kbd>−</kbd> zoomen · <kbd>0</kbd> alles ·{" "}
+                  <kbd>Umschalt</kbd>+<kbd>Pfeile</kbd> von Knoten zu Knoten
+                </>
+              )
             }
           >
-            <span className="unsichtbar">Bedienung</span>
+            <span className="unsichtbar">{uebersetze(sprache, "Bedienung", "Controls")}</span>
           </Hilfe>
         </div>
       )}

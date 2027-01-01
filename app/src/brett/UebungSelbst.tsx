@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import { Schalter } from "../design/Schalter";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { sendeAnTutor } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { plan } from "./lektion";
@@ -12,6 +13,7 @@ import { RECHENWEG_VERGLEICHEN, stillerModus, uebungApi, useAnsatz, useStillerMo
  * the question is open the cover carries it (`amKasten`), not the old solution.
  */
 export function UebungSelbst({ brett, amKasten = false }: { brett: string; amKasten?: boolean }) {
+  const [sprache] = useAppSprache();
   const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
   const offen = !!useAnsatz(brett)?.offen;
   const still = useStillerModus();
@@ -19,14 +21,30 @@ export function UebungSelbst({ brett, amKasten = false }: { brett: string; amKas
   const [keinTutor, setKeinTutor] = useState(false);
   if (s?.ablauf !== "uebung" || s.fertig || offen !== amKasten) return null;
   const knoepfe = [
-    [true, "selbst", "Ich rechne selbst, der Tutor zeigt danach die Zeile zum Vergleich"],
-    [false, "nur zeigen", "Der Tutor zeigt, was zu rechnen ist, und nennt gleich das Ergebnis"],
+    [
+      true,
+      uebersetze(sprache, "selbst", "myself"),
+      uebersetze(
+        sprache,
+        "Ich rechne selbst, der Tutor zeigt danach die Zeile zum Vergleich",
+        "I solve it myself, then the tutor shows the line for comparison",
+      ),
+    ],
+    [
+      false,
+      uebersetze(sprache, "nur zeigen", "show only"),
+      uebersetze(
+        sprache,
+        "Der Tutor zeigt, was zu rechnen ist, und nennt gleich das Ergebnis",
+        "The tutor shows what to calculate and gives the result directly",
+      ),
+    ],
   ] as const;
   return (
-    <span className="uebung-selbst" role="group" aria-label="Rechnen" onPointerDown={(e) => e.stopPropagation()}>
-      Rechnen
+    <span className="uebung-selbst" role="group" aria-label={uebersetze(sprache, "Rechnen", "Calculation")} onPointerDown={(e) => e.stopPropagation()}>
+      {uebersetze(sprache, "Rechnen", "Calculate")}
       {knoepfe.map(([wert, text, titel]) => (
-        <button key={text} type="button" aria-pressed={s.selbst === wert} title={titel} onClick={() => void uebungApi.selbst(brett, wert).catch(() => {})}>
+        <button key={String(wert)} type="button" aria-pressed={s.selbst === wert} title={titel} onClick={() => void uebungApi.selbst(brett, wert).catch(() => {})}>
           {text}
         </button>
       ))}
@@ -37,25 +55,25 @@ export function UebungSelbst({ brett, amKasten = false }: { brett: string; amKas
           stillerModus.setze(an);
         }}
       >
-        Stiller Modus
+        {uebersetze(sprache, "Stiller Modus", "Quiet mode")}
       </Schalter>
       {still && (
         <>
           <span className="uebung-still-status" role="status">
-            Stiller Rechen-Modus: Tutor wartet
+            {uebersetze(sprache, "Stiller Rechen-Modus: Tutor wartet", "Quiet mode: tutor is waiting")}
           </span>
           <button
             type="button"
             className="uebung-still-vergleichen"
-            title="Eigenen Rechenweg jetzt mit dem Tutor vergleichen"
+            title={uebersetze(sprache, "Eigenen Rechenweg jetzt mit dem Tutor vergleichen", "Compare your work with the tutor now")}
             disabled={laeuft}
             onClick={() => setKeinTutor(!sendeAnTutor({ aktion: "weiter", text: RECHENWEG_VERGLEICHEN }))}
           >
-            Rechenweg vergleichen
+            {uebersetze(sprache, "Rechenweg vergleichen", "Compare steps")}
           </button>
           {keinTutor && (
             <span className="uebung-still-status" role="status">
-              Der Tutor ist hier gerade nicht da.
+              {uebersetze(sprache, "Der Tutor ist hier gerade nicht da.", "The tutor is not open right now.")}
             </span>
           )}
         </>

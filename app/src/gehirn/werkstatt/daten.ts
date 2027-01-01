@@ -1,3 +1,4 @@
+import { leseAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import { geruestAlsText } from "./vorlagenGeruest";
 
 export type Ebene = "gold" | "modus" | "fach" | "persoenlich" | "modell";
@@ -1649,29 +1650,42 @@ export function routeTop3Vorlagen(
 }
 
 /** Calculates Sweller's guidance level deterministically from Cortex state. */
-export function berechneFuehrungsGrad(thema: CortexThemaStand): {
+export function berechneFuehrungsGrad(
+  thema: CortexThemaStand,
+  sprache: AppSprache = leseAppSprache(),
+): {
   grad: FuehrungsGrad;
   titel: string;
   begruendung: string;
 } {
-  if (thema.langzeit.fehlt.length >= 2 || thema.haenger.reduce((s, h) => s + h.anzahl, 0) >= 4) {
+  const haengerSumme = thema.haenger.reduce((s, h) => s + h.anzahl, 0);
+  if (thema.langzeit.fehlt.length >= 2 || haengerSumme >= 4) {
     return {
       grad: "worked_example",
-      titel: "Worked Example + klares Bild",
-      begruendung: `${thema.langzeit.fehlt.length} fehlende Kerne & ${thema.haenger.reduce((s, h) => s + h.anzahl, 0)} aktuelle Hänger → erst vollständig und visuell führen, dann Schritt für Schritt ausblenden (Sweller).`,
+      titel: sprache === "en" ? "Worked Example + Clear Visual" : "Worked Example + klares Bild",
+      begruendung:
+        sprache === "en"
+          ? `${thema.langzeit.fehlt.length} missing core concepts & ${haengerSumme} recent stuck items → guide fully and visually first, then fade step by step (Sweller).`
+          : `${thema.langzeit.fehlt.length} fehlende Kerne & ${haengerSumme} aktuelle Hänger → erst vollständig und visuell führen, dann Schritt für Schritt ausblenden (Sweller).`,
     };
   }
   if (thema.langzeit.nachfragen.length > 0 || thema.langzeit.fehlt.length === 1) {
     return {
       grad: "fading",
-      titel: "Fading (Lücken selbst schließen)",
-      begruendung: `Grundlagen sitzen (${thema.langzeit.sitzt.length}), aber einzelne Übergänge wackeln → Ansatz zeigen, Kern-Übergang als Denkfrage offen lassen.`,
+      titel: sprache === "en" ? "Fading (Close gaps yourself)" : "Fading (Lücken selbst schließen)",
+      begruendung:
+        sprache === "en"
+          ? `Foundations are solid (${thema.langzeit.sitzt.length}), but some transitions wobble → show the setup, leave the key step as a prompt.`
+          : `Grundlagen sitzen (${thema.langzeit.sitzt.length}), aber einzelne Übergänge wackeln → Ansatz zeigen, Kern-Übergang als Denkfrage offen lassen.`,
     };
   }
   return {
     grad: "kompakt",
-    titel: "Kompakt + Grenzfall (Expertise Reversal)",
-    begruendung: `Thema sitzt weitgehend → Kleinschritte kürzen/streichen, direkt zu Grenzfällen und Prüfungs-Varianten.`,
+    titel: sprache === "en" ? "Compact + Limit Case (Expertise Reversal)" : "Kompakt + Grenzfall (Expertise Reversal)",
+    begruendung:
+      sprache === "en"
+        ? "Topic is largely mastered → shorten/skip small steps, jump straight to limit cases and exam variants."
+        : `Thema sitzt weitgehend → Kleinschritte kürzen/streichen, direkt zu Grenzfällen und Prüfungs-Varianten.`,
   };
 }
 
@@ -1732,6 +1746,7 @@ export function assembleCortexBriefing(
   bausteine: readonly DeltaBaustein[],
   katalog: readonly VorlageGrundtyp[],
   themen: readonly CortexThemaStand[],
+  sprache: AppSprache = leseAppSprache(),
 ): AssembledBriefing {
   const basisThema = themen.find((t) => t.id === auftrag.themaId) ?? themen[0];
   const freiesThema = auftrag.freiesThema?.trim();
@@ -1773,40 +1788,61 @@ export function assembleCortexBriefing(
 
   const tiefe = auftrag.tiefe ?? "auto";
   const skriptum = auftrag.skriptum ?? "auto";
-  const autoFuehrung = berechneFuehrungsGrad(thema);
+  const autoFuehrung = berechneFuehrungsGrad(thema, sprache);
   const fuehrung =
     tiefe === "knapp"
       ? {
           grad: "kompakt" as FuehrungsGrad,
-          titel: "Kompakt (Sitzungs-Override: Knapp)",
-          begruendung: "Manuelle Einstellung ‚Knapp‘ überschreibt Auto für diese Sitzung — Herleitungen gekürzt, G1/G3/G5 bleiben unverändert.",
+          titel: sprache === "en" ? "Compact (Session Override: Concise)" : "Kompakt (Sitzungs-Override: Knapp)",
+          begruendung:
+            sprache === "en"
+              ? "Manual ‘Concise’ setting overrides Auto for this session — derivations shortened, G1/G3/G5 stay unchanged."
+              : "Manuelle Einstellung ‚Knapp‘ überschreibt Auto für diese Sitzung — Herleitungen gekürzt, G1/G3/G5 bleiben unverändert.",
         }
       : tiefe === "ausfuehrlich"
         ? {
             grad: "worked_example" as FuehrungsGrad,
-            titel: "Worked Example (Sitzungs-Override: Ausführlich)",
-            begruendung: "Manuelle Einstellung ‚Ausführlich‘ überschreibt Auto für diese Sitzung — vollständiger Rechenweg + Zwischenschritte.",
+            titel: sprache === "en" ? "Worked Example (Session Override: Detailed)" : "Worked Example (Sitzungs-Override: Ausführlich)",
+            begruendung:
+              sprache === "en"
+                ? "Manual ‘Detailed’ setting overrides Auto for this session — full calculation + intermediate steps."
+                : "Manuelle Einstellung ‚Ausführlich‘ überschreibt Auto für diese Sitzung — vollständiger Rechenweg + Zwischenschritte.",
           }
         : tiefe === "standard"
           ? {
               grad: "fading" as FuehrungsGrad,
-              titel: "Fading (Sitzungs-Override: Standard)",
-              begruendung: "Manuelle Einstellung ‚Standard‘ — ausgewogener Führungs-Grad für diese Sitzung.",
+              titel: sprache === "en" ? "Fading (Session Override: Standard)" : "Fading (Sitzungs-Override: Standard)",
+              begruendung:
+                sprache === "en"
+                  ? "Manual ‘Standard’ setting — balanced guidance level for this session."
+                  : "Manuelle Einstellung ‚Standard‘ — ausgewogener Führungs-Grad für diese Sitzung.",
             }
           : autoFuehrung;
 
   const skriptGrenze =
     skriptum === "unter"
-      ? "Unter Skriptum (Intuition & Vorstufe · Override)"
+      ? sprache === "en"
+        ? "Below notes (Intuition & prerequisites · Override)"
+        : "Unter Skriptum (Intuition & Vorstufe · Override)"
       : skriptum === "genau"
-        ? `Genau Skriptum (${thema.hauptskript} · Override)`
+        ? sprache === "en"
+          ? `Exact notes (${thema.hauptskript} · Override)`
+          : `Genau Skriptum (${thema.hauptskript} · Override)`
         : skriptum === "ueber"
-          ? "Über Skriptum (Vertiefung & Prüfungs-Grenzfall · Override)"
+          ? sprache === "en"
+            ? "Beyond notes (Deep dive & exam limit cases · Override)"
+            : "Über Skriptum (Vertiefung & Prüfungs-Grenzfall · Override)"
           : autoFuehrung.grad === "worked_example"
-            ? `Auto → Intuition & Grundlagen (${thema.hauptskript})`
+            ? sprache === "en"
+              ? `Auto → Intuition & foundations (${thema.hauptskript})`
+              : `Auto → Intuition & Grundlagen (${thema.hauptskript})`
             : autoFuehrung.grad === "fading"
-              ? `Auto → Genau Skriptum (${thema.hauptskript})`
-              : `Auto → Über Skriptum / Prüfungs-Grenzfall (${thema.hauptskript})`;
+              ? sprache === "en"
+                ? `Auto → Exact notes (${thema.hauptskript})`
+                : `Auto → Genau Skriptum (${thema.hauptskript})`
+              : sprache === "en"
+                ? `Auto → Beyond notes / exam limit cases (${thema.hauptskript})`
+                : `Auto → Über Skriptum / Prüfungs-Grenzfall (${thema.hauptskript})`;
 
   const istOverride = tiefe !== "auto" || skriptum !== "auto";
 
@@ -1832,7 +1868,7 @@ export function assembleCortexBriefing(
   // would triple the cost while the tutor builds one tile.
   const tTop3 = schaetzeTokens([
     ...top3.map((r) => `${r.vorlage.key} ${r.vorlage.titel} ${r.vorlage.kopplung}`),
-    ...(top3[0] ? [geruestAlsText(top3[0].vorlage.key)] : []),
+    ...(top3[0] ? [geruestAlsText(top3[0].vorlage.key, sprache)] : []),
   ]);
 
   return {
@@ -1863,56 +1899,94 @@ export interface FuenfFragenSchritt {
 }
 
 /** Concrete Pedagogical Chain-of-Thought filled in from the assembled Cortex briefing. */
-export function baue5FragenCheck(briefing: AssembledBriefing, modus: Exclude<Modus, "alle">): FuenfFragenSchritt[] {
+export function baue5FragenCheck(
+  briefing: AssembledBriefing,
+  modus: Exclude<Modus, "alle">,
+  sprache: AppSprache = leseAppSprache(),
+): FuenfFragenSchritt[] {
   const top1 = briefing.top3[0]?.vorlage;
   const haenger = briefing.thema.haenger[0];
-  const fehlend = briefing.thema.langzeit.fehlt[0] ?? briefing.thema.langzeit.nachfragen[0] ?? "Grenzfall-Transfer";
+  const fehlend =
+    briefing.thema.langzeit.fehlt[0] ??
+    briefing.thema.langzeit.nachfragen[0] ??
+    (sprache === "en" ? "Limit-case transfer" : "Grenzfall-Transfer");
   const aktivierung =
     modus === "uebung"
-      ? "Eigenen Ansatz fordern (‚Wie fängst du an?‘), bevor der erste Schritt aufs Lösungsblatt kommt."
+      ? sprache === "en"
+        ? "Ask for an own attempt (‘How would you start?’) before putting the first step on the solution sheet."
+        : "Eigenen Ansatz fordern (‚Wie fängst du an?‘), bevor der erste Schritt aufs Lösungsblatt kommt."
       : modus === "vorlesung"
-        ? "Nach der Erklärung des Markers eine kurze Kontrollfrage stellen; erst nach OK abhaken."
+        ? sprache === "en"
+          ? "Ask a quick check question after explaining the marker; only check off after confirmation."
+          : "Nach der Erklärung des Markers eine kurze Kontrollfrage stellen; erst nach OK abhaken."
         : modus === "zwischenfrage"
-          ? "Verwirrung auf dem Fragen-Zettel notieren, genau auf 1 Teil zeigen und mit kleiner Rückfrage prüfen."
+          ? sprache === "en"
+            ? "Note the confusion on the question slip, point to exactly 1 part, and verify with a short follow-up."
+            : "Verwirrung auf dem Fragen-Zettel notieren, genau auf 1 Teil zeigen und mit kleiner Rückfrage prüfen."
           : top1 && top1.reglerMax > 0
-            ? `Vorhersage-Stopp (halt: true) VOR dem Regler: „Was passiert im Bild, wenn du den Parameter verdoppelst?“`
-            : "Kurze Feynman-/Grenzfall-Frage am Ende des Abschnitts (ICAP Konstruktiv).";
+            ? sprache === "en"
+              ? "Prediction stop (halt: true) BEFORE the slider: “What happens in the visual when you double the parameter?”"
+              : `Vorhersage-Stopp (halt: true) VOR dem Regler: „Was passiert im Bild, wenn du den Parameter verdoppelst?“`
+            : sprache === "en"
+              ? "Short Feynman / limit-case question at the end of the section (ICAP Constructive)."
+              : "Kurze Feynman-/Grenzfall-Frage am Ende des Abschnitts (ICAP Konstruktiv).";
 
   return [
     {
       nr: 1,
-      titel: "Diagnose (Was fehlt genau?)",
+      titel: sprache === "en" ? "Diagnosis (What is missing exactly?)" : "Diagnose (Was fehlt genau?)",
       theorie: "Macina 2025 · MRBench",
       antwort: haenger
-        ? `Fokus auf „${fehlend}“ — bekannter Hänger: ${haenger.text} (${haenger.anzahl}×).${briefing.thema.ursache ? ` Ursache: ${briefing.thema.ursache}` : ""}`
-        : `Fokus auf „${fehlend}“ — keine offenen Hänger im 7-Tage-Fenster.`,
+        ? sprache === "en"
+          ? `Focus on “${fehlend}” — known stuck item: ${haenger.text} (${haenger.anzahl}×).${briefing.thema.ursache ? ` Cause: ${briefing.thema.ursache}` : ""}`
+          : `Fokus auf „${fehlend}“ — bekannter Hänger: ${haenger.text} (${haenger.anzahl}×).${briefing.thema.ursache ? ` Ursache: ${briefing.thema.ursache}` : ""}`
+        : sprache === "en"
+          ? `Focus on “${fehlend}” — no open stuck items in the 7-day window.`
+          : `Fokus auf „${fehlend}“ — keine offenen Hänger im 7-Tage-Fenster.`,
     },
     {
       nr: 2,
-      titel: "Cortex-Stufe (Wie viel Führung?)",
+      titel: sprache === "en" ? "Cortex Level (How much guidance?)" : "Cortex-Stufe (Wie viel Führung?)",
       theorie: "Sweller Expertise Reversal",
       antwort: `${briefing.fuehrung.titel} — ${briefing.fuehrung.begruendung}`,
     },
     {
       nr: 3,
-      titel: "Repräsentations-Wahl (Welches Bild trägt die Idee?)",
+      titel:
+        sprache === "en"
+          ? "Representation Choice (Which visual carries the idea?)"
+          : "Repräsentations-Wahl (Welches Bild trägt die Idee?)",
       theorie: "Ainsworth DeFT · PhET",
       antwort: top1
-        ? `Vorlage ‚${top1.key}‘ (${top1.titel}): ${top1.kopplung} (max. ${top1.reglerMax} Regler).`
-        : "Keine Grafik nötig — klare Herleitungs-Kachel reicht.",
+        ? sprache === "en"
+          ? `Template ‘${top1.key}’ (${top1.titel}): ${top1.kopplung} (max. ${top1.reglerMax} sliders).`
+          : `Vorlage ‚${top1.key}‘ (${top1.titel}): ${top1.kopplung} (max. ${top1.reglerMax} Regler).`
+        : sprache === "en"
+          ? "No graphic needed — a clean derivation tile is enough."
+          : "Keine Grafik nötig — klare Herleitungs-Kachel reicht.",
     },
     {
       nr: 4,
-      titel: "Minimaler Zug (Cognitive Load & Kürzen)",
+      titel:
+        sprache === "en"
+          ? "Minimal Move (Cognitive Load & Trimming)"
+          : "Minimaler Zug (Cognitive Load & Kürzen)",
       theorie: "Mayer CTML · Sweller",
       antwort:
         briefing.thema.kuerzenStreichen.length > 0
-          ? `Überspringen/kürzen: ${briefing.thema.kuerzenStreichen.join(" · ")}. Genau 1 geschlossener Gedanke in diese Kachel.`
-          : "Genau 1 geschlossener Gedanke pro Kachel; Beschriftung direkt ans Objekt (keine Legende).",
+          ? sprache === "en"
+            ? `Skip/trim: ${briefing.thema.kuerzenStreichen.join(" · ")}. Exactly 1 self-contained idea in this tile.`
+            : `Überspringen/kürzen: ${briefing.thema.kuerzenStreichen.join(" · ")}. Genau 1 geschlossener Gedanke in diese Kachel.`
+          : sprache === "en"
+            ? "Exactly 1 self-contained idea per tile; label directly on the object (no legend)."
+            : "Genau 1 geschlossener Gedanke pro Kachel; Beschriftung direkt ans Objekt (keine Legende).",
     },
     {
       nr: 5,
-      titel: "Aktivierungs-Zug (Konstruktiv statt passiv)",
+      titel:
+        sprache === "en"
+          ? "Activation Move (Constructive over passive)"
+          : "Aktivierungs-Zug (Konstruktiv statt passiv)",
       theorie: "Chi ICAP · Bastani 2025",
       antwort: aktivierung,
     },
@@ -1920,62 +1994,98 @@ export function baue5FragenCheck(briefing: AssembledBriefing, modus: Exclude<Mod
 }
 
 /** Returns an existing Admin A/B case for a template key or synthesizes a realistic calibration pair. */
-export function holeOderGeneriereAdminFall(vorlage: VorlageGrundtyp): AbAdminFall {
+export function holeOderGeneriereAdminFall(
+  vorlage: VorlageGrundtyp,
+  sprache: AppSprache = leseAppSprache(),
+): AbAdminFall {
   const vorhanden = AB_ADMIN_FAELLE.find((f) => f.vorlageKey === vorlage.key);
   if (vorhabenPassend(vorhanden)) return vorhanden;
   return {
     id: `admin-gen-${vorlage.key}`,
     vorlageKey: vorlage.key,
-    titel: `${vorlage.titel} (Standard-Kalibrierung)`,
+    titel: sprache === "en" ? `${vorlage.titel} (Default Calibration)` : `${vorlage.titel} (Standard-Kalibrierung)`,
     aufgabe: vorlage.beispielAuftrag,
-    kriterium: `Prüfe: ${vorlage.prinzipien.join(" · ")} · max. ${vorlage.reglerMax} Regler.`,
+    kriterium:
+      sprache === "en"
+        ? `Check: ${vorlage.prinzipien.join(" · ")} · max. ${vorlage.reglerMax} sliders.`
+        : `Prüfe: ${vorlage.prinzipien.join(" · ")} · max. ${vorlage.reglerMax} Regler.`,
     runden: [
       [
         {
           id: `${vorlage.key}-r1-a`,
-          label: "Variante A",
-          titel: "Roh-Entwurf (Standard-LLM ohne Schärfung)",
+          label: sprache === "en" ? "Variant A" : "Variante A",
+          titel: sprache === "en" ? "Raw draft (standard LLM without tuning)" : "Roh-Entwurf (Standard-LLM ohne Schärfung)",
           skizze: vorlage.skizze,
-          formel: "Formel getrennt unter der Grafik",
-          reglerHinweis: `${Math.max(3, vorlage.reglerMax + 2)} Regler gleichzeitig`,
-          merkmale: [
-            "Beschriftung teilweise ausgelagert (Split-Attention)",
-            "Zu viele Freiheitsgrade auf einmal",
-            "Keine explizite Vorhersage-Pause",
-          ],
+          formel: sprache === "en" ? "Formula separated below graphic" : "Formel getrennt unter der Grafik",
+          reglerHinweis:
+            sprache === "en"
+              ? `${Math.max(3, vorlage.reglerMax + 2)} sliders at once`
+              : `${Math.max(3, vorlage.reglerMax + 2)} Regler gleichzeitig`,
+          merkmale:
+            sprache === "en"
+              ? [
+                  "Labels partly moved out (split attention)",
+                  "Too many degrees of freedom at once",
+                  "No explicit prediction pause",
+                ]
+              : [
+                  "Beschriftung teilweise ausgelagert (Split-Attention)",
+                  "Zu viele Freiheitsgrade auf einmal",
+                  "Keine explizite Vorhersage-Pause",
+                ],
           istSchlechtBeispiel: true,
         },
         {
           id: `${vorlage.key}-r1-b`,
-          label: "Variante B",
-          titel: `DeFT/Mayer-optimiert: ${vorlage.titel}`,
+          label: sprache === "en" ? "Variant B" : "Variante B",
+          titel: sprache === "en" ? `DeFT/Mayer-optimized: ${vorlage.titel}` : `DeFT/Mayer-optimiert: ${vorlage.titel}`,
           skizze: vorlage.skizze,
           formel: vorlage.kopplung,
-          reglerHinweis: vorlage.reglerMax > 0 ? `Max. ${vorlage.reglerMax} fokussierte Regler mit Einheit` : "Schrittweises Aufdecken ohne Regler",
-          merkmale: [
-            ...vorlage.prinzipien.map((p) => `Erfüllt: ${p}`),
-            "Direkte Objekt-Beschriftung ohne Legende",
-          ],
+          reglerHinweis:
+            vorlage.reglerMax > 0
+              ? sprache === "en"
+                ? `Max. ${vorlage.reglerMax} focused sliders with unit`
+                : `Max. ${vorlage.reglerMax} fokussierte Regler mit Einheit`
+              : sprache === "en"
+                ? "Step-by-step reveal without sliders"
+                : "Schrittweises Aufdecken ohne Regler",
+          merkmale:
+            sprache === "en"
+              ? [...vorlage.prinzipien.map((p) => `Meets: ${p}`), "Direct object labels without legend"]
+              : [...vorlage.prinzipien.map((p) => `Erfüllt: ${p}`), "Direkte Objekt-Beschriftung ohne Legende"],
         },
       ],
       [
         {
           id: `${vorlage.key}-r2-a`,
-          label: "Nachbesserung A (Runde 2)",
-          titel: `${vorlage.titel} · reduziert + Fokus-Signaling`,
+          label: sprache === "en" ? "Refinement A (Round 2)" : "Nachbesserung A (Runde 2)",
+          titel: sprache === "en" ? `${vorlage.titel} · reduced + focus signaling` : `${vorlage.titel} · reduziert + Fokus-Signaling`,
           skizze: vorlage.skizze,
           formel: vorlage.kopplung,
-          reglerHinweis: vorlage.reglerMax > 0 ? "1 Hauptregler + Einrast-Grenzfall" : "Max. 3 Schritte im Fokus",
-          merkmale: ["Runde-1-Feedback eingebaut", "Nur 1 visueller Fokus-Punkt je Schritt", "Kontrast & Abstand geprüft"],
+          reglerHinweis:
+            vorlage.reglerMax > 0
+              ? sprache === "en"
+                ? "1 main slider + snap limit case"
+                : "1 Hauptregler + Einrast-Grenzfall"
+              : sprache === "en"
+                ? "Max. 3 steps in focus"
+                : "Max. 3 Schritte im Fokus",
+          merkmale:
+            sprache === "en"
+              ? ["Round-1 feedback applied", "Only 1 visual focus point per step", "Contrast & spacing verified"]
+              : ["Runde-1-Feedback eingebaut", "Nur 1 visueller Fokus-Punkt je Schritt", "Kontrast & Abstand geprüft"],
         },
         {
           id: `${vorlage.key}-r2-b`,
-          label: "Nachbesserung B (Runde 2)",
-          titel: `${vorlage.titel} · gekoppelt mit Kontrast-Fall`,
+          label: sprache === "en" ? "Refinement B (Round 2)" : "Nachbesserung B (Runde 2)",
+          titel: sprache === "en" ? `${vorlage.titel} · paired with contrast case` : `${vorlage.titel} · gekoppelt mit Kontrast-Fall`,
           skizze: "vergleich",
-          formel: "Normalfall links ↔ Grenzfall rechts",
-          reglerHinweis: "Direkter visueller Kontrast",
-          merkmale: ["Kein Transient-Information-Verlust", "Sofort prüfungsrelevant ablesbar", "Ideal als Einstiegs-Kachel"],
+          formel: sprache === "en" ? "Normal case left ↔ Limit case right" : "Normalfall links ↔ Grenzfall rechts",
+          reglerHinweis: sprache === "en" ? "Direct visual contrast" : "Direkter visueller Kontrast",
+          merkmale:
+            sprache === "en"
+              ? ["No transient-information loss", "Immediately readable for exams", "Ideal as entry tile"]
+              : ["Kein Transient-Information-Verlust", "Sofort prüfungsrelevant ablesbar", "Ideal als Einstiegs-Kachel"],
         },
       ],
     ],
@@ -1984,5 +2094,183 @@ export function holeOderGeneriereAdminFall(vorlage: VorlageGrundtyp): AbAdminFal
 
 function vorhabenPassend(f: AbAdminFall | undefined): f is AbAdminFall {
   return f !== undefined;
+}
+
+const GEDAECHTNISSE_EN: readonly GedaechtnisInfo[] = [
+  {
+    id: "G1",
+    name: "Main Brain / Gold Core (Flow: When · Where · How)",
+    kurz: "Flow rules & pedagogy for everyone",
+    alltagKurz:
+      "Defines WHEN, WHERE, and HOW the tutor acts: e.g. ask for your attempt first instead of solving, what belongs in the left lesson vs. the temporary right board, when to pause and check, and how the 5-Question thinking loop runs.",
+    woTrainieren: "Tutor Workshop → Admin A/B Training → “When / Where / How (G1 Flow)” & “Mini-lessons (G1+G2)” plus Playbook (Gold Core).",
+    ort: "App code (crates/lern-core/src/skills/)",
+    updateVerhalten: "app_release",
+    cxBezug: "CX3 Layer 1 (HAUPT_BRAIN_MODULE)",
+    beschreibung:
+      "Core study and flow rules (“Own attempt first”, hint ladder, left lesson vs. right board), the 5-Question loop before every block (Pedagogical CoT), and base tool contracts. Never overwritten by the running tutor.",
+    beispielEintraege: [
+      "Flow: Ask for own attempt first, hint ladder 1→3, solution only after trying",
+      "Place: Left lesson = permanent core · Right board = temporary check / MCQ / sketch",
+      "5-Question Check: Diagnosis → Cortex level → Representation → Mini-move → Activation question",
+    ],
+    budgetHinweis: "Fixed in app release (~950 tokens compressed per situation)",
+  },
+  {
+    id: "G2",
+    name: "Template Catalog (Boards: Simulation, Math & Checks)",
+    kurz: "21+ core patterns (visual, formula, derivation, quiz)",
+    alltagKurz:
+      "Defines HOW individual boards/tiles are structured — interactive simulations, coupled formula+graph boards, pure math derivations (term transitions), and active checks.",
+    woTrainieren: "Tutor Workshop → Admin A/B Training → “Single Tiles (G2)” & Template Catalog.",
+    ort: "App code + proven vault tiles",
+    updateVerhalten: "app_release",
+    cxBezug: "Extends erklaer/vorlagen.rs (Top-3 router instead of dumping all into prompt)",
+    beschreibung:
+      "Instead of dumping all HTML templates into the prompt (~30 KB), the Rust core deterministically picks the Top 3 by keyword, category, and success rate. One clear pattern carries one idea per tile.",
+    beispielEintraege: [
+      "Function + formula coupled (f(x) ↔ parameter slider ↔ curve in one tile)",
+      "Derivation flow (pure math: target formula on top + colored term bridges + Why column)",
+      "Ray optics / 3D Bloch sphere (simulation + direct labels) & quizzes (sort, spot the error)",
+    ],
+    budgetHinweis: "Catalog index ~350 tokens · 1 loaded template ~1,100 tokens",
+  },
+  {
+    id: "G3",
+    name: "Global User Memory (Your personal style)",
+    kurz: "How YOU personally understand best (all subjects)",
+    alltagKurz:
+      "Stores ONLY how YOU personally grasp things fastest across all subjects — e.g. “concrete example first, then general formula” or “max 2 sliders”. Preserved in your vault across app updates.",
+    woTrainieren: "Tutor Workshop → Personal A/B · automatically via Reflector/Curator (+ 1-click undo) · Playbook (Personal).",
+    ort: "Vault: erfahrungen/*.jsonl (global) + profil/",
+    updateVerhalten: "vault_bleibt",
+    cxBezug: "CX3 Layer 2 global (max 15 active rules)",
+    beschreibung:
+      "Cross-subject delta blocks for your study style (from Personal A/B training & feedback). 80% model-independent; at most 3–5 tiny blocks for real model quirks.",
+    beispielEintraege: [
+      "Intuition + sketch first, then formal derivation",
+      "Max 2 sliders per tile, always predict before dragging",
+      "[Model: Gemini] Keep tile sentences under 140 characters",
+    ],
+    budgetHinweis: "Max 15 active blocks (~420 tokens), 1-click reset",
+  },
+  {
+    id: "G4",
+    name: "Subject / Cortex Memory (1 specific subject)",
+    kurz: "Lecture-note notation, examiner, aids, past exams",
+    alltagKurz:
+      "Everything that applies ONLY to one subject (e.g. Optics or Analysis III): which notes define notation, what appeared on past exams, allowed aids, and subject-specific pitfalls.",
+    woTrainieren: "Cortex page (onboarding & subject settings) · Playbook (Subject Cortex) · automatically after subject feedback.",
+    ort: "Vault: cortexe/*.md, lernregeln/*.jsonl, erfahrungen/ (per Cortex)",
+    updateVerhalten: "vault_bleibt",
+    cxBezug: "CX1 (lernregeln/ + onboarding) & CX3 (per-Cortex experiences)",
+    beschreibung:
+      "Everything scoped to a concrete subject: main-notes notation, examiner, allowed aids, weighted past exams, persistent subject rules, and subject-specific experiences.",
+    beispielEintraege: [
+      "Optics: Always use radians (π) for angles, color-separate rays and normal",
+      "Analysis III: Analysis3-Skript.pdf is the notation anchor; always mark poles",
+      "QM: No formula sheet → quiz core formulas, Dirac notation",
+    ],
+    budgetHinweis: "Max 15 blocks per Cortex (~380 tokens for the active subject only)",
+  },
+  {
+    id: "G5",
+    name: "Dynamic Topic State (What you know & where you get stuck)",
+    kurz: "Long-term + 7-day short-term + stuck items (computed live)",
+    alltagKurz:
+      "Your current mastery per topic: what is already solid (so the tutor can trim/skip it!), what you practiced in the last 7 days, and where you got stuck. Computed live from your sessions & mastery checks.",
+    woTrainieren: "Automatically via checks (MCQ & Feynman), lessons & exercises — visible in the 3D Brain & Live Assembler.",
+    ort: "Computed from sitzungen/*.jsonl (never duplicated)",
+    updateVerhalten: "logs_gerechnet",
+    cxBezug: "CX2 cortex_frage(thema) + KW8/KW9/KW13",
+    beschreibung:
+      "Fast per-topic query: what is solid long-term, what was practiced or verified in the last 7 days, where stuck items & root causes occurred, and what can be shortened or skipped.",
+    beispielEintraege: [
+      "Guidance level automatically derived from state (Worked Example / Fading / Compact)",
+      "Trim/skip: Snell's law is solid → jump straight to Brewster's angle",
+      "Stuck (3×): Residue theorem sign for clockwise orientation",
+    ],
+    budgetHinweis: "Compact sheet < 2 KB (~450 tokens) per active topic",
+  },
+  {
+    id: "G6",
+    name: "Maintenance & Training Log (History & 1-Click Undo)",
+    kurz: "Reflector, Curator, diffs & A/B history (0 chat tokens)",
+    alltagKurz:
+      "Pure background audit log: which changes Reflector & Curator proposed or applied, your A/B decisions, and 1-click undo. Uses 0 tokens in tutor chat!",
+    woTrainieren: "Brain → Curator & Requests (daily use) · Tutor Workshop → Curator Test.",
+    ort: "Vault: append-only logs (pflege/ & training/)",
+    updateVerhalten: "vault_bleibt",
+    cxBezug: "New (ACE loop + A/B training)",
+    beschreibung:
+      "Makes tutor learning transparent and reversible: every background Reflector run, every diff proposal, every A/B decision with confidence score, and every reset snapshot.",
+    beispielEintraege: [
+      "Curator diff #14: +1 rule in Optics from 2× tile feedback",
+      "Admin A/B: Template ‘komplexe-ebene’ calibrated after round 2 (92% confidence)",
+      "Snapshot v4 saved (1-click reset)",
+    ],
+    budgetHinweis: "NEVER enters the tutor prompt (0 tokens in chat!)",
+  },
+];
+
+const ZUGRIFFS_MATRIX_EN: readonly ZugriffsZeile[] = [
+  {
+    akteur: "Live Tutor",
+    rolle: "Generator (Chat / Exercise)",
+    G1: "Read (Briefing)",
+    G2: "Request Top 3",
+    G3: "Read (filtered)",
+    G4: "Read (active subject only)",
+    G5: "cortex_frage(thema)",
+    G6: "Append feedback only",
+  },
+  {
+    akteur: "Prep Tutor",
+    rolle: "Generator (Lesson / Tiles)",
+    G1: "Read (Briefing)",
+    G2: "Load Top 3 + 1 template",
+    G3: "Read (filtered)",
+    G4: "Read (full for subject)",
+    G5: "Read (all plan topics)",
+    G6: "Log probe findings",
+  },
+  {
+    akteur: "Reflector & Curator",
+    rolle: "Background AI (maintenance)",
+    G1: "Read (core guard)",
+    G2: "Read success rate",
+    G3: "Propose delta diff",
+    G4: "Propose delta diff",
+    G5: "Read logs & stuck items",
+    G6: "Write log + diff",
+  },
+  {
+    akteur: "User (daily use)",
+    rolle: "Control & Personal A/B",
+    G1: "Read",
+    G2: "Gallery & favorites",
+    G3: "Edit / Diff / Reset",
+    G4: "Edit / Diff / Reset",
+    G5: "Inspect & verify",
+    G6: "Accept diff / Rollback",
+  },
+  {
+    akteur: "Admin (Dev mode)",
+    rolle: "Default A/B & app update",
+    G1: "Edit (Repo)",
+    G2: "Admin A/B → Default",
+    G3: "Test in test vault",
+    G4: "Test in test vault",
+    G5: "Simulate",
+    G6: "Export for release",
+  },
+];
+
+export function gedaechtnisseFuer(sprache: AppSprache): readonly GedaechtnisInfo[] {
+  return sprache === "en" ? GEDAECHTNISSE_EN : GEDAECHTNISSE;
+}
+
+export function zugriffsMatrixFuer(sprache: AppSprache): readonly ZugriffsZeile[] {
+  return sprache === "en" ? ZUGRIFFS_MATRIX_EN : ZUGRIFFS_MATRIX;
 }
 

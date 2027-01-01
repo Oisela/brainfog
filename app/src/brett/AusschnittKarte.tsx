@@ -8,6 +8,7 @@ import { ladePdf, type PdfDokument } from "../ansichten/pdf-laden";
 import * as apiMod from "../api";
 import { pdfLesen } from "../api";
 import { Dialog } from "../design/Dialog";
+import { leseAppSprache, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { EINHEIT } from "./geometrie";
 import { pdfLeiste } from "./pdf-leiste";
 import { KamSkalaKontext } from "./stand";
@@ -144,10 +145,11 @@ export function usePdfAusschnitt(
           async (datei) => {
             if (!aktuell) return;
             if (!gezeigt) setLage({ art: "laedt", datei });
+            const s = leseAppSprache();
             try {
               const canvas = leinwand.current;
-              if (!canvas) throw "Canvas nicht bereit.";
-              if (!(b > 0 && h > 0 && breite > 0)) throw "Ungültiger PDF-Bereich.";
+              if (!canvas) throw uebersetze(s, "Canvas nicht bereit.", "Canvas not ready.");
+              if (!(b > 0 && h > 0 && breite > 0)) throw uebersetze(s, "Ungültiger PDF-Bereich.", "Invalid PDF region.");
               const d = await oeffneAusschnittPdf(datei);
               let geschlossen = false;
               const gibFrei = () => {
@@ -160,7 +162,13 @@ export function usePdfAusschnitt(
               try {
                 await reiheRenderEin(datei, async () => {
                   if (!aktuell) return;
-                  if (seite > d.seiten) throw `Das PDF hat nur ${d.seiten} Seiten, nicht ${seite}.`;
+                  if (seite > d.seiten) {
+                    throw uebersetze(
+                      s,
+                      `Das PDF hat nur ${d.seiten} Seiten, nicht ${seite}.`,
+                      `The PDF only has ${d.seiten} pages, not ${seite}.`,
+                    );
+                  }
                   await d.zeichne(seite, canvas, Math.min(breite / b, SEITE_TEXTGROSS, HOECHSTENS_PX), { x, y, b, h }, renderSkala);
                 });
               } finally {
@@ -170,15 +178,27 @@ export function usePdfAusschnitt(
               if (!aktuell) return;
               // Never mark "da" when the canvas stayed 0×0 or blank/transparent (e.g. cancelled render, #1998).
               if (leinwand.current !== canvas || !hatCanvasInhalt(canvas)) {
-                throw "PDF-Ausschnitt blieb leer.";
+                throw uebersetze(s, "PDF-Ausschnitt blieb leer.", "PDF excerpt stayed blank.");
               }
               setLage({ art: "da", datei });
             } catch (e) {
-              if (aktuell) setLage({ art: "fehlt", titel: "PDF fehlt", grund: String(e), datei });
+              if (aktuell) setLage({ art: "fehlt", titel: uebersetze(s, "PDF fehlt", "PDF missing"), grund: String(e), datei });
             }
           },
           // The core refuses a source that is gone and the PDF of an exam kept back.
-          (e) => aktuell && setLage({ art: "fehlt", titel: String(e).includes("zurückgehalten") ? "PDF gesperrt" : "PDF fehlt", grund: String(e) }),
+          (e) => {
+            const s = leseAppSprache();
+            return (
+              aktuell &&
+              setLage({
+                art: "fehlt",
+                titel: String(e).includes("zurückgehalten")
+                  ? uebersetze(s, "PDF gesperrt", "PDF locked")
+                  : uebersetze(s, "PDF fehlt", "PDF missing"),
+                grund: String(e),
+              })
+            );
+          },
         );
     // While he drags the corner or zooms the board, redraw only once he stops.
     let warte: ReturnType<typeof setTimeout> | undefined;
@@ -218,17 +238,26 @@ export function usePdfAusschnitt(
  * with the place framed; on the page "Tutor" the sidebar beside the board, A8). A PDF missing on this device or kept back shows the element's text.
  */
 export function AusschnittKarte({ el, style }: { el: Ausschnitt; style: CSSProperties }) {
+  const [sprache] = useAppSprache();
   const [offen, setOffen] = useState(false);
   const [pdfFehler, setPdfFehler] = useState<string | null>(null);
   const { lage, leinwand } = usePdfAusschnitt(el.quelle, el.seite, el.bereich, el.b * EINHEIT);
 
   const datei = lage.datei;
   const pfad = datei ?? el.quelle;
+  const seiteKurz = uebersetze(sprache, `S. ${el.seite}`, `p. ${el.seite}`);
   return (
-    <div className="brett-el brett-ausschnitt" data-id={el.id} aria-busy={lage.art === "laedt" || undefined} style={style} role="figure" aria-label={`Ausschnitt: ${el.text}`}>
+    <div
+      className="brett-el brett-ausschnitt"
+      data-id={el.id}
+      aria-busy={lage.art === "laedt" || undefined}
+      style={style}
+      role="figure"
+      aria-label={uebersetze(sprache, `Ausschnitt: ${el.text}`, `Excerpt: ${el.text}`)}
+    >
       <div className="brett-ausschnitt-bild">
         <canvas ref={leinwand} hidden={lage.art !== "da"} />
-        {lage.art === "laedt" && <p className="gedaempft">PDF wird geladen …</p>}
+        {lage.art === "laedt" && <p className="gedaempft">{uebersetze(sprache, "PDF wird geladen …", "Loading PDF …")}</p>}
         {lage.art === "fehlt" && (
           <div className="brett-ausschnitt-ersatz">
             <span className="etikett">{lage.titel}</span>
@@ -245,25 +274,25 @@ export function AusschnittKarte({ el, style }: { el: Ausschnitt; style: CSSPrope
           <button
             type="button"
             className="verweis"
-            aria-label="Im PDF öffnen"
-            title={`${pfad}: im PDF öffnen`}
+            aria-label={uebersetze(sprache, "Im PDF öffnen", "Open in PDF")}
+            title={uebersetze(sprache, `${pfad}: im PDF öffnen`, `${pfad}: open in PDF`)}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => (pdfLeiste.da() ? pdfLeiste.zeige(lage.datei, el.seite, "ich", { bereich: el.bereich }) : setOffen(true))}
           >
-            {pfad.split("/").pop()}, S. {el.seite}
+            {pfad.split("/").pop()}, {seiteKurz}
           </button>
         ) : (
           <span className="gedaempft" title={pfad}>
-            {pfad.split("/").pop()}, S. {el.seite}
+            {pfad.split("/").pop()}, {seiteKurz}
           </span>
         )}
       </p>
       {/* Dragged with the tool "Auswählen", the board makes the tile wider (BrettFlaeche, F38). */}
-      <span className="brett-ausschnitt-groesse" title="Ziehen: größer oder kleiner" aria-hidden />
+      <span className="brett-ausschnitt-groesse" title={uebersetze(sprache, "Ziehen: größer oder kleiner", "Drag to resize")} aria-hidden />
       {offen && datei && (
         <Dialog className="dialog brett-ausschnitt-pdf" label={`PDF ${datei}`} onSchliessen={() => setOffen(false)} portal>
           <button type="button" onClick={() => setOffen(false)}>
-            Schließen
+            {uebersetze(sprache, "Schließen", "Close")}
           </button>
           <PdfFenster datei={datei} seite={el.seite} sprung={{ seite: el.seite, nr: 1, markiere: { bereich: el.bereich } }} onFehler={setPdfFehler} />
           {pdfFehler && <p className="fehler">{pdfFehler}</p>}

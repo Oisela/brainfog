@@ -2017,6 +2017,11 @@ where
         .to_vec();
     let wahl = wahl_fuer_runde(vault, kontext, zweck, &geholt);
     let jetzt = Local::now().fixed_offset();
+    let didaktik = didaktik_zustand(vault, kontext, verlauf, Some(frage), zweck);
+    let formel_gate = didaktik
+        .as_ref()
+        .filter(|d| !d.ist_zwischenfrage_seitenast())
+        .map(|d| d.formel_gate);
     let mut kasten = MeldenderKasten {
         innen: tutor_kasten_mit_index(
             vault.clone(),
@@ -2030,7 +2035,8 @@ where
         .mit_begleit(kontext.begleit.as_deref().cloned())
         .mit_offener_datei(kontext.datei.clone())
         .mit_offenem_brett(kontext.brett.as_ref().map(|b| b.id.clone()))
-        .mit_grenze(fachgrenze(vault, kontext, auftrag)),
+        .mit_grenze(fachgrenze(vault, kontext, auftrag))
+        .mit_formel_gate(formel_gate),
         kanal,
         kachel_nr: 0,
         live,
@@ -2102,7 +2108,6 @@ where
             live,
             _marker: std::marker::PhantomData,
         });
-    let didaktik = didaktik_zustand(vault, kontext, verlauf, Some(frage), zweck);
     let (system_zusatz, asm_kand, asm_verdicts) =
         assembler_system_zusatz_mit_bericht(vault, sitzung, leitplanken, None, &[]);
     let assembler_vorlauf = baue_assembler_vorlauf(

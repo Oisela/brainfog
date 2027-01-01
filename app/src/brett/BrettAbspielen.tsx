@@ -18,6 +18,7 @@ import { Maus, Zeichen } from "./Zeichen";
 import { REGLER_DAUER } from "./fuehrung";
 import { meldeBrett } from "../buehne/zustand";
 import { obersterDialog } from "../design/Dialog";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { stillGewuenscht } from "../heute-himmel/bewegung";
 import { istTextfeld } from "../layout/tastatur";
 import { beobachteTutorAnfragen, legeVor, sendeAnTutor, tutorHoertZu } from "../tutor/anfrage";
@@ -88,6 +89,7 @@ export function BrettAbspielen({
   aufBlatt?: boolean;
   aendern?: (e: BrettEreignis) => Promise<unknown>;
 }) {
+  const [sprache] = useAppSprache();
   const [pos, setPos] = useState(0);
   // The tutor lays a block's tiles just before its line comes (overall view 0.6, finding 5): what
   // he lays during a round waits for a new block, instead of flashing up whole for a moment.
@@ -470,7 +472,7 @@ export function BrettAbspielen({
       if (frage) {
         if (frage.dataset.id) document.dispatchEvent(new CustomEvent(KACHEL_FAHREN, { detail: frage.dataset.id }));
         frage.focus();
-        setHinweis("Beantworte zuerst die Frage.");
+        setHinweis(uebersetze(sprache, "Beantworte zuerst die Frage.", "Answer the question first."));
       } else if (chat.zustand().frage) {
         // The question in the tutor window has no "Weiter" of its own (design, test Z2): this one
         // leaves it out, written before the tutor is asked on, and then goes on.
@@ -507,7 +509,9 @@ export function BrettAbspielen({
           geschrieben.current = block.id;
           protokolliere({ art: "wb_weiter", brett: stand.id, block: block.id }).catch((f) => setHinweis(String(f)));
         }
-      } else if (!sendeAnTutor({ aktion: "weiter", text: block ? WEITER_BLOCK : WEITER })) setHinweis("Der Tutor ist hier gerade nicht da.");
+      } else if (!sendeAnTutor({ aktion: "weiter", text: block ? WEITER_BLOCK : WEITER })) {
+        setHinweis(uebersetze(sprache, "Der Tutor ist hier gerade nicht da.", "The tutor is not open right now."));
+      }
       else {
         setHinweis(null);
         // "Weiter" after a stop: the lesson runs by itself again.
@@ -582,25 +586,32 @@ export function BrettAbspielen({
     weiterJetzt.current();
   }, [echt.id, block?.id, bestaetigt, fertig, legt, laeuft, hoert, halt, fragtAnsatz, planFertig, letzteAntwort, letzteAntwortBrett]);
   useEffect(() => {
-    const titel = angehalten && !fertig ? "Weiter abspielen" : !fertig ? "Der Tutor zeigt noch" : hoert ? "Der Tutor zeigt den nächsten Block" : "Kein Tutor verbunden";
+    const titel =
+      angehalten && !fertig
+        ? uebersetze(sprache, "Weiter abspielen", "Resume playback")
+        : !fertig
+          ? uebersetze(sprache, "Der Tutor zeigt noch", "The tutor is still presenting")
+          : hoert
+            ? uebersetze(sprache, "Der Tutor zeigt den nächsten Block", "The tutor shows the next block")
+            : uebersetze(sprache, "Kein Tutor verbunden", "No tutor connected");
     chat.setze({
       weiter: fragtAnsatz || vorwissenOffen
         ? null
         : planFertig
         ? nurFrage
-          ? { frei: true, titel: "Die Frage auslassen", los }
+          ? { frei: true, titel: uebersetze(sprache, "Die Frage auslassen", "Skip the question"), los }
           : null
         : block
           ? lauft
-            ? { frei: true, titel: "Anhalten", los, lauf: true }
+            ? { frei: true, titel: uebersetze(sprache, "Anhalten", "Pause"), los, lauf: true }
             : { frei, titel, los }
           : planDa
-            ? { frei: !laeuft, titel: "Der Tutor erklärt den nächsten Punkt", los }
+            ? { frei: !laeuft, titel: uebersetze(sprache, "Der Tutor erklärt den nächsten Punkt", "The tutor explains the next point"), los }
             : nurFrage
-              ? { frei: true, titel: "Die Frage auslassen", los }
+              ? { frei: true, titel: uebersetze(sprache, "Die Frage auslassen", "Skip the question"), los }
               : null,
     });
-  }, [!block, frei, fertig, hoert, planDa, planFertig, laeuft, nurFrage, fragtAnsatz, vorwissenOffen, halt, angehalten, lauft]);
+  }, [!block, frei, fertig, hoert, planDa, planFertig, laeuft, nurFrage, fragtAnsatz, vorwissenOffen, halt, angehalten, lauft, sprache]);
   // Keep the tutor's pointer visible and gliding to newly laid/updated/revealed tutor tiles even without an active block.
   const [tutorMaus, setTutorMaus] = useState<{ kachel: string; aktiv: boolean } | null>(null);
   const bekannteTutorRef = useRef<{ brett: string; map: Map<string, string> } | null>(null);
@@ -681,12 +692,16 @@ export function BrettAbspielen({
     <>
       {(legt || hinweis) && (
         <span className="brett-tutor gedaempft" role="status">
-          {legt ? (block ? "Tutor bereitet den nächsten Block vor …" : "Tutor legt den nächsten Schritt …") : hinweis}
+          {legt
+            ? block
+              ? uebersetze(sprache, "Tutor bereitet den nächsten Block vor …", "Tutor is preparing the next block …")
+              : uebersetze(sprache, "Tutor legt den nächsten Schritt …", "Tutor is placing the next step …")
+            : hinweis}
         </span>
       )}
       {legt && abbrechbar && !block && (
         <button type="button" onClick={() => freiSteuerung.abbrechen()}>
-          Stopp
+          {uebersetze(sprache, "Stopp", "Stop")}
         </button>
       )}
     </>
@@ -716,43 +731,57 @@ export function BrettAbspielen({
           block || s.anzahl === 0 ? (
             // "Weiter" stands in the tutor bar; here only what the round does and a notice.
             (legt || hinweis) && (
-              <div className="brett-schritte" role="toolbar" aria-label={block ? "Block" : "Lektion"}>
+              <div className="brett-schritte" role="toolbar" aria-label={block ? "Block" : uebersetze(sprache, "Lektion", "Lesson")}>
                 {tutorTeil}
               </div>
             )
           ) : (
-              <div className="brett-schritte" role="toolbar" aria-label="Schritte">
+              <div className="brett-schritte" role="toolbar" aria-label={uebersetze(sprache, "Schritte", "Steps")}>
                 <button
                   type="button"
                   className={imTutor ? "schritt-pfeil" : undefined}
-                  aria-label={imTutor ? "Zurück" : undefined}
-                  title={imTutor ? "Zurück" : undefined}
+                  aria-label={imTutor ? uebersetze(sprache, "Zurück", "Back") : undefined}
+                  title={imTutor ? uebersetze(sprache, "Zurück", "Back") : undefined}
                   disabled={s.pos === 0}
                   onClick={() => setPos(s.pos - 1)}
                 >
-                  {imTutor ? "←" : "Zurück"}
+                  {imTutor ? "←" : uebersetze(sprache, "Zurück", "Back")}
                 </button>
                 <span className="brett-schritt-nr" aria-live="polite">
-                  Schritt {s.pos + 1} von {s.anzahl}
+                  {uebersetze(sprache, `Schritt ${s.pos + 1} von ${s.anzahl}`, `Step ${s.pos + 1} of ${s.anzahl}`)}
                 </span>
                 {letzter && (
                   <button type="button" disabled={s.anzahl === 1} onClick={() => setPos(0)}>
-                    Von vorn
+                    {uebersetze(sprache, "Von vorn", "From start")}
                   </button>
                 )}
                 <button
                   type="button"
                   className={imTutor ? "schritt-pfeil" : undefined}
-                  aria-label={imTutor ? (letzter ? "Weiter mit Tutor" : "Weiter") : undefined}
+                  aria-label={
+                    imTutor
+                      ? letzter
+                        ? uebersetze(sprache, "Weiter mit Tutor", "Continue with tutor")
+                        : uebersetze(sprache, "Weiter", "Next")
+                      : undefined
+                  }
                   disabled={letzter && (legt || !hoert)}
-                  title={letzter ? (hoert ? "Der Tutor legt den nächsten Schritt" : "Letzter Schritt, kein Tutor verbunden") : imTutor ? "Weiter" : undefined}
+                  title={
+                    letzter
+                      ? hoert
+                        ? uebersetze(sprache, "Der Tutor legt den nächsten Schritt", "The tutor places the next step")
+                        : uebersetze(sprache, "Letzter Schritt, kein Tutor verbunden", "Last step, no tutor connected")
+                      : imTutor
+                        ? uebersetze(sprache, "Weiter", "Next")
+                        : undefined
+                  }
                   onClick={() => weiter()}
                 >
                   {imTutor ? (
                     "→"
                   ) : (
                     <>
-                      {letzter ? "Weiter mit Tutor" : "Weiter"} <kbd>Enter</kbd>
+                      {letzter ? uebersetze(sprache, "Weiter mit Tutor", "Continue with tutor") : uebersetze(sprache, "Weiter", "Next")} <kbd>Enter</kbd>
                     </>
                   )}
                 </button>

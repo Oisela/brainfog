@@ -1025,11 +1025,16 @@ pub fn pruefe_block(
 /// result of their own. In „ich rechne selbst“ mode a 1-line `rechnung` never counts as solved
 /// (Z4-K, test point 32).
 fn geloest(vault: &Vault, brett: &str, l: &Lauf, seit: &[Event]) -> bool {
-    // LZ1: on a prepared sheet the part is solved once none of its lines is covered.
+    // LZ1 / Karte 3444: on a prepared sheet the part is solved once all lines are open AND
+    // every pre-opened `Schritt` stage from backward fading has been walked through.
     if let (Ok(Some(b)), Some((s, t))) = (vorab(vault, brett), l.bei) {
-        return loesung::teil_zeilen(&b, l, s, t, false)
+        let abschnitte = loesung::teil_abschnitte(&b, l, s, t, false);
+        let alle_offen = abschnitte
             .iter()
+            .flat_map(|a| &a.zeilen)
             .all(|z| !z.verdeckt);
+        let voroffen = loesung::voroffene_stufen(&abschnitte, l.ausblend_stufe);
+        return alle_offen && voroffen_durchgegangen(seit, &abschnitte) >= voroffen.len();
     }
     // 0.8.21 K2: on the solution sheet the part is solved by its final value (`schluss`).
     if seit.iter().any(|e| {
@@ -1158,8 +1163,80 @@ fn vorab(vault: &Vault, brett: &str) -> Result<Option<crate::loesungsblatt::Loes
     Ok(blatt::zum_brett(vault, brett)?.filter(loesung::vorbereitet))
 }
 
-/// On a prepared sheet the next stage of the part is uncovered instead of a line being written
-/// (LZ1); the order says what now stands open. `None` without a prepared sheet.
+/// Counts how many `weiter` turns since the part began walked through an already-open `Schritt`
+/// stage (not immediately followed by a `wb_blatt_aufgedeckt` uncovering lines of this part).
+fn voroffen_durchgegangen(seit: &[Event], abschnitte: &[&Abschnitt]) -> usize {
+    let teil_ids: std::collections::HashSet<String> = abschnitte
+        .iter()
+        .flat_map(|a| &a.zeilen)
+        .map(|z| z.id.to_string())
+        .collect();
+    let deckt_teil_auf = |e: &Event| {
+        e.get("art").and_then(Value::as_str) == Some(kern::AUFGEDECKT)
+            && matches!(
+                e.get("wie").and_then(Value::as_str),
+                Some("weiter" | "ansatz" | "klick")
+            )
+            && e.get("zeilen").and_then(Value::as_array).is_some_and(|zs| {
+                zs.iter()
+                    .filter_map(Value::as_str)
+                    .any(|id| teil_ids.contains(id))
+            })
+    };
+    let mut anzahl = 0usize;
+    let mut offen = false;
+    for e in seit {
+        if offen {
+            if deckt_teil_auf(e) {
+                offen = false;
+                continue;
+            }
+            anzahl += 1;
+            offen = false;
+        }
+        if tat(e) == Some("weiter") {
+            offen = true;
+        }
+    }
+    if offen {
+        anzahl += 1;
+    }
+    anzahl
+}
+
+/// Next stage of part `(s, t)` on a prepared sheet (LZ1 + Karte 3444): first any still-covered
+/// `Gegeben`/`Gesucht` stage (e.g. script formulas), then the next not-yet-walked pre-opened
+/// `Schritt` stage from backward fading, then the next covered stage (`kern::naechste_stufe`).
+/// Returns `(line_ids, must_uncover)`.
+fn naechste_vorab_stufe(
+    b: &crate::loesungsblatt::Loesungsblatt,
+    l: &Lauf,
+    s: usize,
+    t: Option<usize>,
+    seit: &[Event],
+) -> (Vec<crate::Id>, bool) {
+    let abschnitte = loesung::teil_abschnitte(b, l, s, t, false);
+    let vor_schritt: Vec<&Abschnitt> = abschnitte
+        .iter()
+        .copied()
+        .filter(|a| a.art != AbschnittArt::Schritt)
+        .collect();
+    let vor_ids = kern::naechste_stufe(&vor_schritt);
+    if !vor_ids.is_empty() {
+        return (vor_ids, true);
+    }
+    let voroffen = loesung::voroffene_stufen(&abschnitte, l.ausblend_stufe);
+    let durch = voroffen_durchgegangen(seit, &abschnitte);
+    if let Some(ids) = voroffen.into_iter().nth(durch) {
+        return (ids, false);
+    }
+    (kern::naechste_stufe(&abschnitte), true)
+}
+
+/// On a prepared sheet the next stage of the part is uncovered (or walked through when already
+/// pre-opened by backward fading) instead of a line being written (LZ1); the order says what now
+/// stands open and gives the tile/line pointer steps (`brett_block`) so the tutor highlights the
+/// lines synchronously (Karte 3443). `None` without a prepared sheet.
 #[allow(clippy::too_many_arguments)]
 fn vorab_zeile(
     vault: &Vault,
@@ -1167,6 +1244,7 @@ fn vorab_zeile(
     l: &Lauf,
     s: usize,
     t: Option<usize>,
+    seit: &[Event],
     wie: Wie,
     ansatz_satz: Option<&str>,
     jetzt: DateTime<FixedOffset>,
@@ -1174,14 +1252,28 @@ fn vorab_zeile(
     let Some(b) = vorab(vault, brett)? else {
         return Ok(None);
     };
-    let ids = kern::naechste_stufe(&loesung::teil_abschnitte(&b, l, s, t, false));
-    let offen = loesung::decke_auf(vault, &b, &ids, wie, jetzt)?;
-    let b = vorab(vault, brett)?.unwrap_or(b);
+    let (ids, aufdecken) = naechste_vorab_stufe(&b, l, s, t, seit);
+    let offen = if aufdecken {
+        loesung::decke_auf(vault, &b, &ids, wie, jetzt)?
+    } else {
+        ids
+    };
+    let b = if aufdecken {
+        vorab(vault, brett)?.unwrap_or(b)
+    } else {
+        b
+    };
+    let zeilen: Vec<&Zeile> = offen.iter().filter_map(|id| b.zeile(*id)).collect();
+    let weg = (!zeilen.is_empty())
+        .then(|| zeitdruck_weg(vault, brett, &b, &zeilen))
+        .transpose()?;
     Ok(Some(vorab_auftrag(
         l,
         s,
         t,
         &loesung::beschreibe(&b, &offen),
+        !aufdecken,
+        weg.as_deref(),
         ansatz_satz,
     )))
 }
@@ -1191,13 +1283,29 @@ fn vorab_auftrag(
     s: usize,
     t: Option<usize>,
     offen: &str,
+    voroffen: bool,
+    weg: Option<&str>,
     ansatz_satz: Option<&str>,
 ) -> String {
     let was = if offen.is_empty() {
         "Die Lösung steht auf dem Lösungsblatt; besprich die zuletzt aufgedeckten Zeilen."
             .to_string()
+    } else if voroffen {
+        format!(
+            "Auf dem Lösungsblatt steht diese Stufe schon offen — geh genau diese Zeilen mit ihm \
+             durch:\n{offen}"
+        )
     } else {
         format!("Auf dem Lösungsblatt ist jetzt die nächste Stufe offen:\n{offen}")
+    };
+    let zeigen = match weg {
+        Some(w) if !w.is_empty() => format!(
+            "{w} Vergleich die Zeilen kurz mit seiner Rechnung; zeig mit \
+             `loesungsblatt_hinweis` an der Zeile, wo etwas zusätzlich zu erklären ist."
+        ),
+        _ => "Sag in ein, zwei Sätzen, was diese Zeilen tun, und vergleich sie mit seiner \
+              Rechnung; zeig mit `loesungsblatt_hinweis` an der Zeile, wo etwas zu erklären ist."
+            .to_string(),
     };
     let sein = match ansatz_satz {
         Some(text) => format!(
@@ -1208,11 +1316,9 @@ fn vorab_auftrag(
         None => String::new(),
     };
     format!(
-        "Weiter bei {punkt}. {was}\nSag in ein, zwei Sätzen, was diese Zeilen tun, und \
-         vergleich sie mit seiner Rechnung; zeig mit `loesungsblatt_hinweis` an der Zeile, wo \
-         etwas zu erklären ist. Theorie kommt neben das Blatt, nie hinein. Schreib keine Kachel \
-         `rechnung` und keine Zeile aufs Blatt: Die Lösung steht schon dort; nur wenn du ihm \
-         entgegenkommen willst, ersetz eine Zeile an ihrer Stelle (`ersetzt`, `herkunft` \
+        "Weiter bei {punkt}. {was}\n{zeigen} Theorie kommt neben das Blatt, nie hinein. Schreib \
+         keine Kachel `rechnung` und keine Zeile aufs Blatt: Die Lösung steht schon dort; nur wenn \
+         du ihm entgegenkommen willst, ersetz eine Zeile an ihrer Stelle (`ersetzt`, `herkunft` \
          `tutor_hinweis`). Nimm niemals einen nächsten Rechenschritt vorweg und deck nichts auf, \
          bevor er ihn gerechnet oder ausdrücklich um Hilfe gebeten hat. Dann halte an. \
          {modus}{sein}",
@@ -1444,7 +1550,7 @@ pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
             }
             schreibe_tat(vault, brett, &l, "weiter", None, None, jetzt)?;
             let sein = ansatz(&seit, &l.plan, s, t);
-            if let Some(a) = vorab_zeile(vault, brett, &l, s, t, Wie::Weiter, sein, jetzt)? {
+            if let Some(a) = vorab_zeile(vault, brett, &l, s, t, &seit, Wie::Weiter, sein, jetzt)? {
                 return Ok(a);
             }
             return Ok(zeile_auftrag(&l, s, t, erste, sein));
@@ -1480,6 +1586,145 @@ pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
     }
     protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
     Ok(a)
+}
+
+/// Write-free preview of the next „Weiter“ order in a running exercise (Karte 3358).
+/// Never mutates the board log or prepared solution sheet; returns `Ok(None)` when no exercise
+/// runs, `ansatz_offen` awaits learner input, a prepared theory `wb_abschnitt` covers the step,
+/// or the exercise ends on the next click.
+pub fn naechster_auftrag_vorschau(
+    vault: &Vault,
+    brett: &str,
+) -> Result<Option<(plan::PrefetchZiel, String)>> {
+    let Ok((l, seit)) = laufende(vault, brett) else {
+        return Ok(None);
+    };
+    if let Some((s, t)) = l.bei {
+        if lesen_offen(&l, t, &seit) {
+            if l.theorie_zuerst {
+                if hat_vorbereitete_theorie(vault, brett, &l, s)? {
+                    return Ok(None);
+                }
+                let a = theorie_lektion_auftrag(vault, brett, &l, s, t, 1)?;
+                return Ok(Some((
+                    plan::PrefetchZiel::UebungTheorie {
+                        schritt: s,
+                        teil: t,
+                        nr: 1,
+                    },
+                    a,
+                )));
+            }
+            if !geloest(vault, brett, &l, &seit) {
+                let schritt_offen = vorab(vault, brett)?
+                    .is_some_and(|b| loesung::hat_offenen_schritt(&b, &l, s, t));
+                if ansatz_offen(&l, &seit) && !schritt_offen {
+                    return Ok(None);
+                }
+            }
+        }
+        if !geloest(vault, brett, &l, &seit) {
+            match theorie_stand(&seit) {
+                TheorieStand::Keine => {}
+                TheorieStand::Bei(n) if n < THEORIE_SCHRITTE => {
+                    let a = theorie_lektion_auftrag(vault, brett, &l, s, t, n + 1)?;
+                    return Ok(Some((
+                        plan::PrefetchZiel::UebungTheorie {
+                            schritt: s,
+                            teil: t,
+                            nr: n + 1,
+                        },
+                        a,
+                    )));
+                }
+                TheorieStand::Bei(_) => {
+                    // After the last theory step, `nach_theorie_auftrag` asks for the learner's
+                    // approach when `selbst` is active and no approach was logged yet.
+                    let schritt_offen = vorab(vault, brett)?
+                        .is_some_and(|b| loesung::hat_offenen_schritt(&b, &l, s, t));
+                    if ansatz_offen(&l, &seit) && !schritt_offen {
+                        return Ok(None);
+                    }
+                    let a = nach_theorie_auftrag(vault, brett, &l, &seit, s, t)?;
+                    return Ok(Some((
+                        plan::PrefetchZiel::UebungNachTheorie {
+                            schritt: s,
+                            teil: t,
+                        },
+                        a,
+                    )));
+                }
+            }
+            let erste = !seit.iter().any(|e| tat(e) == Some("weiter"));
+            let schritt_offen =
+                vorab(vault, brett)?.is_some_and(|b| loesung::hat_offenen_schritt(&b, &l, s, t));
+            if ansatz_offen(&l, &seit) && !schritt_offen {
+                return Ok(None);
+            }
+            let sein = ansatz(&seit, &l.plan, s, t);
+            let a = if let Some(b) = vorab(vault, brett)? {
+                let (ids, aufdecken) = naechste_vorab_stufe(&b, &l, s, t, &seit);
+                let zeilen: Vec<&Zeile> = ids.iter().filter_map(|id| b.zeile(*id)).collect();
+                let weg = (!zeilen.is_empty())
+                    .then(|| zeitdruck_weg(vault, brett, &b, &zeilen))
+                    .transpose()?;
+                vorab_auftrag(
+                    &l,
+                    s,
+                    t,
+                    &loesung::beschreibe(&b, &ids),
+                    !aufdecken,
+                    weg.as_deref(),
+                    sein,
+                )
+            } else {
+                zeile_auftrag(&l, s, t, erste, sein)
+            };
+            let zeile_nr = seit.iter().filter(|e| tat(e) == Some("weiter")).count() + 1;
+            return Ok(Some((
+                plan::PrefetchZiel::UebungZeile {
+                    schritt: s,
+                    teil: t,
+                    zeile_nr,
+                },
+                a,
+            )));
+        }
+    }
+    let Some((s, t)) = plan::naechster(&l) else {
+        return Ok(None);
+    };
+    if l.theorie_zuerst && l.bei.is_none() && hat_vorbereitete_theorie(vault, brett, &l, s)? {
+        return Ok(None);
+    }
+    let a = punkt_auftrag(vault, brett, &l, s, t)?;
+    Ok(Some((
+        plan::PrefetchZiel::UebungPunkt {
+            schritt: s,
+            teil: t,
+        },
+        a,
+    )))
+}
+
+fn hat_vorbereitete_theorie(vault: &Vault, brett: &str, l: &Lauf, schritt: usize) -> Result<bool> {
+    let log = protokoll::lesen_ref(vault, Some(brett))?;
+    let Some(abschnitte_id) = log
+        .iter()
+        .rev()
+        .find(|e| {
+            e.get("art").and_then(Value::as_str) == Some("wb_abspiel")
+                && e.get("plan").and_then(Value::as_str) == Some(l.plan.as_str())
+        })
+        .and_then(|e| e.get("abschnitte")?.as_str())
+    else {
+        return Ok(false);
+    };
+    let stand = crate::erklaer::stand(vault, abschnitte_id, l.schritte.len())?;
+    Ok(stand
+        .abschnitte
+        .iter()
+        .any(|st| st.punkt == schritt && st.spielbar))
 }
 
 /// `wb_teilaufgabe`: the part is done, with what it took since it began (`seit`).
@@ -2428,7 +2673,7 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
                 .unwrap_or_default() as usize,
         ),
         _ if vorab(vault, brett)?.is_some() => {
-            vorab_auftrag(&l, s, t, "", ansatz(&seit, &l.plan, s, t))
+            vorab_auftrag(&l, s, t, "", false, None, ansatz(&seit, &l.plan, s, t))
         }
         _ => {
             let weiter = seit.iter().filter(|e| tat(e) == Some("weiter")).count();
@@ -2621,7 +2866,17 @@ pub fn ansatz_bewerten(
     let urteil = if stufe == 0 { "allein" } else { "nach_hilfe" };
     schreibe_ansatz(vault, brett, &l, urteil, stufe, Some(satz), jetzt)?;
     schreibe_tat(vault, brett, &l, "weiter", None, None, jetzt)?;
-    if let Some(a) = vorab_zeile(vault, brett, &l, s, t, Wie::Ansatz, Some(satz), jetzt)? {
+    if let Some(a) = vorab_zeile(
+        vault,
+        brett,
+        &l,
+        s,
+        t,
+        &seit,
+        Wie::Ansatz,
+        Some(satz),
+        jetzt,
+    )? {
         return Ok(a);
     }
     Ok(zeile_auftrag(&l, s, t, true, Some(satz)))
@@ -2645,7 +2900,7 @@ pub fn ansatz_ueberspringen(
         jetzt,
     )?;
     schreibe_tat(vault, brett, &l, "weiter", None, None, jetzt)?;
-    if let Some(a) = vorab_zeile(vault, brett, &l, s, t, Wie::Weiter, None, jetzt)? {
+    if let Some(a) = vorab_zeile(vault, brett, &l, s, t, &seit, Wie::Weiter, None, jetzt)? {
         return Ok(a);
     }
     Ok(zeile_auftrag(&l, s, t, true, None))
@@ -2707,7 +2962,7 @@ fn stufe_zeigen(
     }
     schreibe_ansatz(vault, brett, l, "gezeigt", stufe, satz, jetzt)?;
     schreibe_tat(vault, brett, l, "weiter", None, None, jetzt)?;
-    if let Some(a) = vorab_zeile(vault, brett, l, s, t, Wie::Klick, None, jetzt)? {
+    if let Some(a) = vorab_zeile(vault, brett, l, s, t, &[], Wie::Klick, None, jetzt)? {
         return Ok(format!(
             "Hilfe 4 zu {punkt}: Er findet den Anfang nicht; der erste Schritt ist jetzt offen. \
              Sag in einem Satz, warum man so anfängt.{falle} {a}",
@@ -4459,3 +4714,78 @@ pub use vermerk::{hat_ansatz_abweichung, rechenfehler, skriptum_spaeter};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod prefetch_tests {
+    use super::*;
+    use crate::dateien;
+    use chrono::Local;
+
+    #[test]
+    fn uebung_vorschau_ist_schreibfrei_und_stoppt_bei_ansatz_offen() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::write(drive.path().join("Blatt 5.pdf"), "%PDF").unwrap();
+        let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+        dateien::einlesen(&v, vid).unwrap();
+        let blatt = dateien::dateien(&v, vid).unwrap()[0].kennung.to_string();
+        let wunsch: UebungWunsch = serde_json::from_value(json!({
+            "blatt": blatt,
+            "theorie_zuerst": false,
+            "selbst": true
+        }))
+        .unwrap();
+        let plan = plan_aus("Titel: Blatt 5\n1. Aufgabe 1: Berechne ΔS").unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let b = beginne(&v, &wunsch, &plan, jetzt).unwrap();
+
+        // Before first Weiter -> UebungPunkt(0, None), 0 board writes.
+        let log_vorher = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap().len();
+        let (ziel, auftrag) = plan::naechster_auftrag_vorschau(&v, &b.kopf.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            ziel,
+            plan::PrefetchZiel::UebungPunkt {
+                schritt: 0,
+                teil: None
+            }
+        );
+        assert!(!auftrag.is_empty());
+        assert_eq!(
+            protokoll::lesen(&v, Some(&b.kopf.id)).unwrap().len(),
+            log_vorher
+        );
+
+        // After first Weiter -> ansatz_offen is active -> None!
+        weiter(&v, &b.kopf.id, jetzt).unwrap();
+        assert!(
+            plan::naechster_auftrag_vorschau(&v, &b.kopf.id)
+                .unwrap()
+                .is_none(),
+            "ansatz_offen must suppress prefetch"
+        );
+
+        // After ansatz_ueberspringen -> UebungZeile without log mutation.
+        ansatz_ueberspringen(&v, &b.kopf.id, jetzt).unwrap();
+        let log_vor_zeile = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap().len();
+        let (ziel_z, auftrag_z) = plan::naechster_auftrag_vorschau(&v, &b.kopf.id)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            ziel_z,
+            plan::PrefetchZiel::UebungZeile {
+                schritt: 0,
+                teil: None,
+                ..
+            }
+        ));
+        assert!(!auftrag_z.is_empty());
+        assert_eq!(
+            protokoll::lesen(&v, Some(&b.kopf.id)).unwrap().len(),
+            log_vor_zeile
+        );
+    }
+}

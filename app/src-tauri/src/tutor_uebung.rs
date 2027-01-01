@@ -754,7 +754,7 @@ async fn uebung_vorbereiten(
 }
 
 /// „Go“: always a new whiteboard with the plan, opened, its chat the one of the preparation, so
-/// the sheet read there (data, hints) reaches the exercise. The first `tutor_uebung_weiter`
+/// the sheet read there (data, hints) reaches the exercise. The first `tutor_lektion_weiter`
 /// starts the first part.
 #[tauri::command]
 pub async fn tutor_uebung_go(
@@ -769,6 +769,7 @@ pub async fn tutor_uebung_go(
     let belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let seit = Local::now().fixed_offset();
     let b = uebung::beginne(&vault, &wunsch, &plan, seit).map_err(|e| e.to_string())?;
+    state.prefetch.invalidiere(&b.kopf.id);
     uebernimm_chat(&tutor, &vault, vorbereitung.as_deref(), chat.as_deref())?;
     if !nimm_vorbereitung_mit(&tutor, &vault, &b.kopf.id, chat.as_deref(), seit)? {
         drop(belegt);
@@ -786,27 +787,27 @@ pub async fn tutor_uebung_theorie_abschnitt(
     brett: String,
 ) -> Result<Option<usize>, String> {
     let vault = aktueller_vault(&state)?;
+    state.prefetch.invalidiere(&brett);
     uebung::vorbereitete_theorie(&vault, &brett, Local::now().fixed_offset())
         .map_err(|e| e.to_string())
 }
 
-/// „Weiter“ = „das habe ich gerechnet“: the next line, or the next part once one is solved.
-#[tauri::command]
-pub async fn tutor_uebung_weiter(
+async fn uebung_auftrag_runde<E: std::fmt::Display>(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    tutor: State<'_, TutorState>,
-    brett: String,
+    tutor: &TutorState,
+    brett: &str,
     kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
+    auftrag_fn: impl FnOnce(&Vault, chrono::DateTime<chrono::FixedOffset>) -> Result<String, E>,
 ) -> Result<FreiErgebnis, String> {
     let vault = aktueller_vault(&state)?;
-    let auftrag =
-        uebung::weiter(&vault, &brett, Local::now().fixed_offset()).map_err(|e| e.to_string())?;
+    state.prefetch.invalidiere(brett);
+    let auftrag = auftrag_fn(&vault, Local::now().fixed_offset()).map_err(|e| e.to_string())?;
     frage_runde(
         app,
         state,
-        &tutor,
+        tutor,
         auftrag,
         kontext,
         kanal,
@@ -827,19 +828,9 @@ pub async fn tutor_uebung_hilfe(
     kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
 ) -> Result<FreiErgebnis, String> {
-    let vault = aktueller_vault(&state)?;
-    let auftrag =
-        uebung::hilfe(&vault, &brett, Local::now().fixed_offset()).map_err(|e| e.to_string())?;
-    frage_runde(
-        app,
-        state,
-        &tutor,
-        auftrag,
-        kontext,
-        kanal,
-        false,
-        Zweck::Gespraech,
-    )
+    uebung_auftrag_runde(app, state, &tutor, &brett, kontext, kanal, |v, jetzt| {
+        uebung::hilfe(v, &brett, jetzt)
+    })
     .await
 }
 
@@ -856,19 +847,9 @@ pub async fn tutor_uebung_hilfe_waehlen(
     kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
 ) -> Result<FreiErgebnis, String> {
-    let vault = aktueller_vault(&state)?;
-    let auftrag = uebung::hilfe_waehlen(&vault, &brett, stufe, Local::now().fixed_offset())
-        .map_err(|e| e.to_string())?;
-    frage_runde(
-        app,
-        state,
-        &tutor,
-        auftrag,
-        kontext,
-        kanal,
-        false,
-        Zweck::Gespraech,
-    )
+    uebung_auftrag_runde(app, state, &tutor, &brett, kontext, kanal, |v, jetzt| {
+        uebung::hilfe_waehlen(v, &brett, stufe, jetzt)
+    })
     .await
 }
 
@@ -883,21 +864,11 @@ pub async fn tutor_uebung_zeitdruck(
     mut kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
 ) -> Result<FreiErgebnis, String> {
-    let vault = aktueller_vault(&state)?;
-    let auftrag = uebung::zeitdruck(&vault, &brett, Local::now().fixed_offset())
-        .map_err(|e| e.to_string())?;
     // `uebung::zeitdruck` advances `wb_schritt` to the next sub-task before `frage_runde` runs.
     kontext.loesung_freigegeben = true;
-    frage_runde(
-        app,
-        state,
-        &tutor,
-        auftrag,
-        kontext,
-        kanal,
-        false,
-        Zweck::Gespraech,
-    )
+    uebung_auftrag_runde(app, state, &tutor, &brett, kontext, kanal, |v, jetzt| {
+        uebung::zeitdruck(v, &brett, jetzt)
+    })
     .await
 }
 
@@ -912,18 +883,9 @@ pub async fn tutor_uebung_erklaeren(
     kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
 ) -> Result<FreiErgebnis, String> {
-    let vault = aktueller_vault(&state)?;
-    let auftrag = uebung::erklaeren_auftrag(&vault, &brett).map_err(|e| e.to_string())?;
-    frage_runde(
-        app,
-        state,
-        &tutor,
-        auftrag,
-        kontext,
-        kanal,
-        false,
-        Zweck::Gespraech,
-    )
+    uebung_auftrag_runde(app, state, &tutor, &brett, kontext, kanal, |v, _| {
+        uebung::erklaeren_auftrag(v, &brett)
+    })
     .await
 }
 
@@ -934,6 +896,7 @@ pub async fn tutor_uebung_erklaeren_ueberspringen(
     brett: String,
 ) -> Result<(), String> {
     let vault = aktueller_vault(&state)?;
+    state.prefetch.invalidiere(&brett);
     uebung::erklaeren(
         &vault,
         &brett,
@@ -954,19 +917,9 @@ pub async fn tutor_uebung_theorie(
     kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
 ) -> Result<FreiErgebnis, String> {
-    let vault = aktueller_vault(&state)?;
-    let auftrag =
-        uebung::theorie(&vault, &brett, Local::now().fixed_offset()).map_err(|e| e.to_string())?;
-    frage_runde(
-        app,
-        state,
-        &tutor,
-        auftrag,
-        kontext,
-        kanal,
-        false,
-        Zweck::Gespraech,
-    )
+    uebung_auftrag_runde(app, state, &tutor, &brett, kontext, kanal, |v, jetzt| {
+        uebung::theorie(v, &brett, jetzt)
+    })
     .await
 }
 
@@ -982,18 +935,9 @@ pub async fn tutor_uebung_ansatz(
     kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
 ) -> Result<FreiErgebnis, String> {
-    let vault = aktueller_vault(&state)?;
-    let auftrag = uebung::ansatz_sagen(&vault, &brett, &satz).map_err(|e| e.to_string())?;
-    frage_runde(
-        app,
-        state,
-        &tutor,
-        auftrag,
-        kontext,
-        kanal,
-        false,
-        Zweck::Gespraech,
-    )
+    uebung_auftrag_runde(app, state, &tutor, &brett, kontext, kanal, |v, _| {
+        uebung::ansatz_sagen(v, &brett, &satz)
+    })
     .await
 }
 
@@ -1007,19 +951,9 @@ pub async fn tutor_uebung_ueberspringen(
     kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
 ) -> Result<FreiErgebnis, String> {
-    let vault = aktueller_vault(&state)?;
-    let auftrag = uebung::ansatz_ueberspringen(&vault, &brett, Local::now().fixed_offset())
-        .map_err(|e| e.to_string())?;
-    frage_runde(
-        app,
-        state,
-        &tutor,
-        auftrag,
-        kontext,
-        kanal,
-        false,
-        Zweck::Gespraech,
-    )
+    uebung_auftrag_runde(app, state, &tutor, &brett, kontext, kanal, |v, jetzt| {
+        uebung::ansatz_ueberspringen(v, &brett, jetzt)
+    })
     .await
 }
 
@@ -1036,19 +970,9 @@ pub async fn tutor_uebung_zeile(
     kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
 ) -> Result<FreiErgebnis, String> {
-    let vault = aktueller_vault(&state)?;
-    let auftrag = uebung::angetippt(&vault, &brett, &kachel, zeile, Local::now().fixed_offset())
-        .map_err(|e| e.to_string())?;
-    frage_runde(
-        app,
-        state,
-        &tutor,
-        auftrag,
-        kontext,
-        kanal,
-        false,
-        Zweck::Gespraech,
-    )
+    uebung_auftrag_runde(app, state, &tutor, &brett, kontext, kanal, |v, jetzt| {
+        uebung::angetippt(v, &brett, &kachel, zeile, jetzt)
+    })
     .await
 }
 
@@ -1061,6 +985,7 @@ pub async fn tutor_uebung_selbst(
     selbst: bool,
 ) -> Result<(), String> {
     let vault = aktueller_vault(&state)?;
+    state.prefetch.invalidiere(&brett);
     uebung::selbst_setzen(&vault, &brett, selbst, Local::now().fixed_offset())
         .map_err(|e| e.to_string())
 }
@@ -1092,6 +1017,7 @@ pub async fn tutor_uebung_von_vorn(
     brett: String,
 ) -> Result<String, String> {
     let vault = aktueller_vault(&state)?;
+    state.prefetch.invalidiere(&brett);
     uebung_von_vorn_mit(&vault, &tutor, &brett)
 }
 

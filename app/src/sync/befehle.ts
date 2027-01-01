@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 
 export type SyncV2Ziel = "aus" | "s3" | "webdav";
 
@@ -158,19 +159,19 @@ export function letzteDateienAusBericht(b: SyncV2BerichtDto, limit = 6): SyncDat
   return liste.slice(0, limit);
 }
 
-export function zielName(ziel: SyncV2Ziel): string {
+export function zielName(ziel: SyncV2Ziel, sprache: AppSprache = leseAppSprache()): string {
   switch (ziel) {
     case "s3":
       return "S3 / Cloudflare R2";
     case "webdav":
       return "WebDAV";
     case "aus":
-      return "Aus";
+      return uebersetze(sprache, "Aus", "Off");
   }
 }
 
-export function syncFehlerText(e: unknown): string {
+export function syncFehlerText(e: unknown, sprache: AppSprache = leseAppSprache()): string {
   if (typeof e === "string" && e.trim()) return e;
   if (e instanceof Error && e.message.trim()) return e.message;
-  return "Unbekannter Sync-Fehler.";
+  return uebersetze(sprache, "Unbekannter Sync-Fehler.", "Unknown sync error.");
 }

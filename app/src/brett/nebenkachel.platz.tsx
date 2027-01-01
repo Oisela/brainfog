@@ -1,4 +1,5 @@
 import { fuelle, type Plaetze } from "../design/steckplatz";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { useVerlauf, type BrettEreignis } from "./api";
 import "./nebenkachel.css";
 
@@ -30,6 +31,7 @@ export function nebenkacheln(verlauf: BrettEreignis[]): Nebenkachel[] {
 }
 
 export function NebenkachelKopf({ stand, kisten }: Plaetze["ebene"]) {
+  const [sprache] = useAppSprache();
   const liste = nebenkacheln(useVerlauf(stand.id));
   return (
     <>
@@ -42,8 +44,16 @@ export function NebenkachelKopf({ stand, kisten }: Plaetze["ebene"]) {
             style={{ left: k.x, top: k.y, width: k.b }}
           >
             <b>{n.nummer}</b>
-            {n.erinnerung && <span>Erinnerung{n.erinnerung.am ? `, vom ${n.erinnerung.am}` : ""}</span>}
-            {n.text && <span>„{n.text}“</span>}
+            {n.erinnerung && (
+              <span>
+                {uebersetze(
+                  sprache,
+                  `Erinnerung${n.erinnerung.am ? `, vom ${n.erinnerung.am}` : ""}`,
+                  `Reminder${n.erinnerung.am ? `, from ${n.erinnerung.am}` : ""}`,
+                )}
+              </span>
+            )}
+            {n.text && <span>{sprache === "en" ? `"${n.text}"` : `„${n.text}“`}</span>}
           </div>
         ) : null;
       })}

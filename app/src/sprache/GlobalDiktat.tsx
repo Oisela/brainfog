@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { istDiktatTaste, istImeKomposition } from "../layout/tastatur";
 import { sprachAufnahme, type Aufnahme } from "./aufnahme";
 import { AufnahmeStatus, hatEigenenDiktatKnopf, SpracheFehler, useAufnahme } from "./DiktatKnopf";
@@ -32,6 +33,8 @@ export function aktivesDiktatFeld(): HTMLElement | null {
  * that has no dedicated `DiktatKnopf` next to it (FB3460). Reuses the slim `.gedanke-leiste` bar.
  */
 export function GlobalDiktat({ aufnahme = sprachAufnahme }: { aufnahme?: Aufnahme }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const z = useAufnahme(aufnahme);
   const meins = z.besitzer === GLOBAL_DIKTAT;
   const hoert = meins && z.phase === "hoert";
@@ -101,7 +104,7 @@ export function GlobalDiktat({ aufnahme = sprachAufnahme }: { aufnahme?: Aufnahm
       data-testid="global-diktat-schliessen"
       onClick={() => aufnahme.vergissFehler()}
     >
-      Schließen
+      {tr("Schließen", "Close")}
     </button>
   );
   return (
@@ -110,7 +113,8 @@ export function GlobalDiktat({ aufnahme = sprachAufnahme }: { aufnahme?: Aufnahm
       {hoert && <MikrofonPegel />}
       {(hoert || schreibt) && (
         <AufnahmeStatus z={z}>
-          <kbd>Alt+D</kbd> oder <kbd>Enter</kbd> beendet, <kbd>Esc</kbd> verwirft.
+          <kbd>Alt+D</kbd> {tr("oder", "or")} <kbd>Enter</kbd> {tr("beendet,", "stops,")} <kbd>Esc</kbd>{" "}
+          {tr("verwirft.", "cancels.")}
         </AufnahmeStatus>
       )}
       {hinweis && (

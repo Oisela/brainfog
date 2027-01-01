@@ -164,9 +164,6 @@ export function einstiegZusammenfassung(stand: EinstiegStand, sprache: AppSprach
   );
 }
 
-export const leseEinstiegStand = async (brett: string): Promise<EinstiegStand | null> =>
-  einstiegAusVerlauf(await tauriBrettApi.verlauf(brett));
-
 /**
  * Productive pop-up store for Einstieg ("Kurz-Check") and Abschluss ("Was willst du lernen?").
  * Closed pop-ups stay reachable via their `kopie` tile on the whiteboard.

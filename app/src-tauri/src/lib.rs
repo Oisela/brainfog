@@ -60,6 +60,7 @@ mod todos;
 mod tutor;
 mod tutor_frei;
 mod tutor_lektion;
+mod tutor_prefetch;
 mod tutor_uebung;
 mod verbindungen;
 
@@ -138,6 +139,8 @@ pub struct AppState {
     pub(crate) such_index: Arc<Mutex<Option<lern_core::index::Index>>>,
     /// Bumped on vault switch, backup restore, and exit so late async tasks drop stale handles.
     index_gen: Arc<AtomicU64>,
+    /// Speculative background prefetch state for the next „Weiter“ step (Karte 3358).
+    pub(crate) prefetch: tutor_prefetch::PrefetchState,
 }
 
 pub(crate) use ipc_text::{lokal, lokal_async, uebersetze};
@@ -388,6 +391,7 @@ fn spawn_index_arbeit(f: impl FnOnce() + Send + 'static) {
 /// async startup or incremental update for the previous vault.
 pub(crate) fn index_zuruecksetzen(state: &AppState) {
     state.index_gen.fetch_add(1, Ordering::AcqRel);
+    state.prefetch.invalidiere_alle();
     // Drop the watcher first so its worker stops touching SQLite before the shared handle closes.
     let alt_wache = state
         .index_wache
@@ -2975,7 +2979,6 @@ pub fn run() {
             tutor_lektion::tutor_halt_offen,
             tutor_uebung::tutor_uebung_go,
             tutor_uebung::tutor_uebung_theorie_abschnitt,
-            tutor_uebung::tutor_uebung_weiter,
             tutor_uebung::tutor_uebung_hilfe,
             tutor_uebung::tutor_uebung_hilfe_waehlen,
             tutor_uebung::tutor_uebung_zeitdruck,

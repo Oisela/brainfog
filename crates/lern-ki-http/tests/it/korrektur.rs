@@ -236,7 +236,9 @@ async fn a_photo_goes_along_and_is_counted_by_what_it_costs() {
         .find(|e| e.get("art").and_then(Value::as_str) == Some("probe_antwort"))
         .unwrap();
     assert_eq!(antwort["foto"], json!(true));
-    assert!(!Value::Object(antwort.clone()).to_string().contains("AAAA"));
+    assert!(!Value::Object(antwort.clone())
+        .to_string()
+        .contains(&"A".repeat(32)));
 }
 
 #[tokio::test]

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { Markdown } from "../markdown/Markdown";
 import {
   behalteNurRichtigeLuecken,
@@ -38,12 +39,6 @@ export interface LueckentextUebungProps {
 
 type Status = "richtig" | "falsch" | "offen";
 
-const STATUS_ZEICHEN: Record<Status, { symbol: string; wort: string }> = {
-  richtig: { symbol: "✓", wort: "Richtig" },
-  falsch: { symbol: "✕", wort: "Falsch" },
-  offen: { symbol: "○", wort: "Offen" },
-};
-
 /**
  * Interactive cloze & formula-block exercise ("Lückentext", #2648):
  * fills 1–5 inline gaps from a shuffled block bank (including optional distractors) via click or
@@ -54,12 +49,20 @@ export function LueckentextUebung({
   segmente,
   bausteine,
   titel,
-  bausteinTitel = "Bausteine",
+  bausteinTitel,
   seed,
   bausteinReihenfolge,
   markdown = true,
   onErgebnis,
 }: LueckentextUebungProps) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const bankTitel = bausteinTitel ?? t("Bausteine", "Blocks");
+  const statusZeichen: Record<Status, { symbol: string; wort: string }> = {
+    richtig: { symbol: "✓", wort: t("Richtig", "Correct") },
+    falsch: { symbol: "✕", wort: t("Falsch", "Wrong") },
+    offen: { symbol: "○", wort: t("Offen", "Open") },
+  };
   const luecken = useMemo(() => extrahiereLuecken(segmente), [segmente]);
   const aufgabenSchluessel = useMemo(
     () => stabilerAufgabenSchluessel(segmente, bausteine),
@@ -102,8 +105,8 @@ export function LueckentextUebung({
 
   if (luecken.length === 0) {
     return (
-      <section className="lueckentext-uebung" aria-label={titel ?? "Lückentext-Übung"}>
-        <p className="gedaempft">Keine Lücken zum Ausfüllen vorhanden.</p>
+      <section className="lueckentext-uebung" aria-label={titel ?? t("Lückentext-Übung", "Cloze exercise")}>
+        <p className="gedaempft">{t("Keine Lücken zum Ausfüllen vorhanden.", "No gaps to fill in.")}</p>
       </section>
     );
   }
@@ -221,15 +224,17 @@ export function LueckentextUebung({
   return (
     <section
       className="lueckentext-uebung"
-      aria-label={titel ?? "Lückentext-Übung"}
+      aria-label={titel ?? t("Lückentext-Übung", "Cloze exercise")}
       data-testid="lueckentext-uebung"
       onKeyDown={tasteImBereich}
     >
       <div className="lueckentext-kopf">
         {titel && <h2 className="lueckentext-titel">{titel}</h2>}
         <p className="gedaempft klein">
-          Wähle einen Baustein für die markierte oder nächste freie Lücke (Klick, Pfeiltasten, Enter/Leertaste,
-          Backspace/Entf zum Lösen, Esc zum Abwählen).
+          {t(
+            "Wähle einen Baustein für die markierte oder nächste freie Lücke (Klick, Pfeiltasten, Enter/Leertaste, Backspace/Entf zum Lösen, Esc zum Abwählen).",
+            "Pick a block for the selected or next empty gap (click, arrow keys, Enter/Space, Backspace/Delete to clear, Esc to deselect).",
+          )}
         </p>
       </div>
 
@@ -250,19 +255,23 @@ export function LueckentextUebung({
           const gefuellt = baustein !== null;
           const gewaehlt = ausgewaehlteLueckeId === seg.id;
           const status = statusNachLuecke.get(seg.id);
-          const statusInfo = status ? STATUS_ZEICHEN[status] : null;
+          const statusInfo = status ? statusZeichen[status] : null;
 
           const labelTeile = [
-            `Lücke ${nummer}`,
-            gefuellt ? `eingesetzt: ${baustein.inhalt}` : seg.hinweis ? `leer (${seg.hinweis})` : "leer",
+            t(`Lücke ${nummer}`, `Gap ${nummer}`),
+            gefuellt
+              ? t(`eingesetzt: ${baustein.inhalt}`, `filled: ${baustein.inhalt}`)
+              : seg.hinweis
+                ? t(`leer (${seg.hinweis})`, `empty (${seg.hinweis})`)
+                : t("leer", "empty"),
             statusInfo ? statusInfo.wort : null,
           ].filter(Boolean);
 
           const tipp = gefuellt
-            ? `Eingesetzt: ${baustein.inhalt} – klicken oder Backspace/Entf zum Lösen`
+            ? t(`Eingesetzt: ${baustein.inhalt} – klicken oder Backspace/Entf zum Lösen`, `Filled: ${baustein.inhalt} — click or press Backspace/Delete to clear`)
             : gewaehlt
-              ? `Lücke ${nummer} ausgewählt – Baustein wählen oder erneut klicken zum Abwählen`
-              : `Lücke ${nummer} auswählen`;
+              ? t(`Lücke ${nummer} ausgewählt – Baustein wählen oder erneut klicken zum Abwählen`, `Gap ${nummer} selected — choose a block or click again to deselect`)
+              : t(`Lücke ${nummer} auswählen`, `Select gap ${nummer}`);
 
           return (
             <button
@@ -286,7 +295,7 @@ export function LueckentextUebung({
                   {markdown ? <Markdown text={baustein.inhalt} /> : baustein.inhalt}
                 </span>
               ) : (
-                <span className="lueckentext-platzhalter">{seg.hinweis ?? `Lücke ${nummer}`}</span>
+                <span className="lueckentext-platzhalter">{seg.hinweis ?? t(`Lücke ${nummer}`, `Gap ${nummer}`)}</span>
               )}
               {statusInfo && (
                 <span className={`lueckentext-status ist-${status}`} aria-hidden="true">
@@ -300,19 +309,19 @@ export function LueckentextUebung({
       </div>
 
       <div className="lueckentext-bank-bereich">
-        <span className="etikett">{bausteinTitel}</span>
-        <ul className="lueckentext-bank" aria-label={bausteinTitel}>
+        <span className="etikett">{bankTitel}</span>
+        <ul className="lueckentext-bank" aria-label={bankTitel}>
           {gemischteBausteine.map((b, i) => {
             const verwendet = findeLueckeFuerBaustein(belegung, b.id) !== null;
             const gesperrt = verwendet || zielLueckeId === null;
             const label = verwendet
-              ? `Baustein ${b.inhalt}, bereits eingesetzt`
-              : `Baustein ${b.inhalt} einsetzen`;
+              ? t(`Baustein ${b.inhalt}, bereits eingesetzt`, `Block ${b.inhalt}, already placed`)
+              : t(`Baustein ${b.inhalt} einsetzen`, `Place block ${b.inhalt}`);
             const tipp = verwendet
-              ? "Bereits in einer Lücke eingesetzt"
+              ? t("Bereits in einer Lücke eingesetzt", "Already placed in a gap")
               : zielLueckeId === null
-                ? "Alle Lücken sind belegt – zuerst eine Lücke lösen"
-                : `Baustein „${b.inhalt}“ in Lücke einsetzen`;
+                ? t("Alle Lücken sind belegt – zuerst eine Lücke lösen", "All gaps are filled — clear a gap first")
+                : t(`Baustein „${b.inhalt}“ in Lücke einsetzen`, `Place block “${b.inhalt}” in gap`);
 
             return (
               <li key={b.id}>
@@ -349,11 +358,16 @@ export function LueckentextUebung({
         >
           {geprueft.alleRichtig
             ? geprueft.gesamt === 1
-              ? "✓ Lücke richtig ausgefüllt."
-              : `✓ Alle ${geprueft.gesamt} Lücken richtig ausgefüllt.`
-            : `${geprueft.richtig} von ${geprueft.gesamt} richtig${
-                geprueft.falsch > 0 ? ` · ${geprueft.falsch} falsch` : ""
-              }${geprueft.offen > 0 ? ` · ${geprueft.offen} offen` : ""}. Falsche Lücken direkt anklicken oder lösen.`}
+              ? t("✓ Lücke richtig ausgefüllt.", "✓ Gap filled correctly.")
+              : t(`✓ Alle ${geprueft.gesamt} Lücken richtig ausgefüllt.`, `✓ All ${geprueft.gesamt} gaps filled correctly.`)
+            : t(
+                `${geprueft.richtig} von ${geprueft.gesamt} richtig${
+                  geprueft.falsch > 0 ? ` · ${geprueft.falsch} falsch` : ""
+                }${geprueft.offen > 0 ? ` · ${geprueft.offen} offen` : ""}. Falsche Lücken direkt anklicken oder lösen.`,
+                `${geprueft.richtig} of ${geprueft.gesamt} correct${
+                  geprueft.falsch > 0 ? ` · ${geprueft.falsch} wrong` : ""
+                }${geprueft.offen > 0 ? ` · ${geprueft.offen} open` : ""}. Click wrong gaps directly or clear them.`,
+              )}
         </p>
       )}
 
@@ -362,35 +376,35 @@ export function LueckentextUebung({
           type="button"
           className="primaer"
           data-testid="lueckentext-pruefen"
-          aria-label="Lückentext prüfen"
-          title="Eingesetzte Bausteine auswerten"
+          aria-label={t("Lückentext prüfen", "Check cloze")}
+          title={t("Eingesetzte Bausteine auswerten", "Evaluate placed blocks")}
           disabled={gefuelltAnzahl === 0 || geprueft !== null}
           onClick={pruefen}
         >
-          Prüfen
+          {t("Prüfen", "Check")}
         </button>
 
         {geprueft && geprueft.falsch > 0 && (
           <button
             type="button"
             data-testid="lueckentext-falsche-loesen"
-            aria-label="Falsche Lücken lösen"
-            title="Nur falsche Lücken leeren und richtige behalten"
+            aria-label={t("Falsche Lücken lösen", "Clear wrong gaps")}
+            title={t("Nur falsche Lücken leeren und richtige behalten", "Clear only wrong gaps and keep correct ones")}
             onClick={falscheLoesen}
           >
-            Falsche lösen
+            {t("Falsche lösen", "Clear wrong")}
           </button>
         )}
 
         <button
           type="button"
           data-testid="lueckentext-reset"
-          aria-label="Alle Lücken zurücksetzen"
-          title="Alle Lücken leeren und Ergebnis zurücksetzen"
+          aria-label={t("Alle Lücken zurücksetzen", "Reset all gaps")}
+          title={t("Alle Lücken leeren und Ergebnis zurücksetzen", "Clear all gaps and reset result")}
           disabled={!kannZuruecksetzen}
           onClick={zuruecksetzen}
         >
-          Zurücksetzen
+          {t("Zurücksetzen", "Reset")}
         </button>
       </div>
     </section>

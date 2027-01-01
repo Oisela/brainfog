@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { KameraAnschluss } from "./KameraAnschluss";
 import { KAMERA_KANAL_NAME, type KameraBildNachricht } from "./einstellungen";
 
@@ -8,6 +9,7 @@ import { KAMERA_KANAL_NAME, type KameraBildNachricht } from "./einstellungen";
  * over `BroadcastChannel("brainfog-kamera")`.
  */
 export function KameraFenster() {
+  const [sprache] = useAppSprache();
   const kanalRef = useRef<BroadcastChannel | null>(null);
 
   useEffect(() => {
@@ -27,7 +29,7 @@ export function KameraFenster() {
   }
 
   return (
-    <main className="kamera-fenster" aria-label="Whiteboard-Kamera">
+    <main className="kamera-fenster" aria-label={uebersetze(sprache, "Whiteboard-Kamera", "Whiteboard camera")}>
       <KameraAnschluss eigenesFenster onBildGesendet={weiterleiten} />
     </main>
   );

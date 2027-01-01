@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fuelle, type Plaetze } from "../design/steckplatz";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { KACHEL_FAHREN } from "./geometrie";
 import { usePlanStand } from "./lektion";
 import { fahrziel, verdeckte, type Schritt } from "./gang";
@@ -12,6 +13,7 @@ import "./gang.css";
 // tafel that became the tile), and a tile a tafel replaced wears „Frühere Fassung“ where it lies.
 
 export function Verdeckt({ stand, kisten }: Plaetze["ebene"]) {
+  const [sprache] = useAppSprache();
   const plan = usePlanStand(stand.id);
   const lektion = plan?.ablauf === "lektion";
   const schritte: Schritt[] = lektion ? plan.schritte : [];
@@ -37,7 +39,7 @@ export function Verdeckt({ stand, kisten }: Plaetze["ebene"]) {
         const k = kisten.get(id);
         return k ? (
           <div key={id} className="gang-schleier" data-testid="gang-schleier" style={{ left: k.x, top: k.y, width: k.b, height: k.h }}>
-            <span>Erst die Frage, dann die Kachel.</span>
+            <span>{uebersetze(sprache, "Erst die Frage, dann die Kachel.", "Answer the question first to reveal this tile.")}</span>
           </div>
         ) : null;
       })}
@@ -45,7 +47,7 @@ export function Verdeckt({ stand, kisten }: Plaetze["ebene"]) {
         const k = kisten.get(id);
         return k ? (
           <span key={id} className="gang-frueher" data-testid="gang-frueher" style={{ left: k.x, top: k.y - 22 }}>
-            Frühere Fassung
+            {uebersetze(sprache, "Frühere Fassung", "Earlier version")}
           </span>
         ) : null;
       })}

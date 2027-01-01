@@ -3,10 +3,10 @@ import { WINKEL_SNAP_GRAD, rasteGeradeAufWinkel } from "./glaettung";
 
 export type FormWerkzeug = "pfeil" | "rechteck" | "ellipse";
 
-export const FORM_WERKZEUGE: readonly { id: FormWerkzeug; label: string; titel: string }[] = [
-  { id: "pfeil", label: "Pfeil", titel: "Kraft-/Vektorpfeil ziehen (Shift: 15°-Raster)" },
-  { id: "rechteck", label: "Rechteck", titel: "Rechteck ziehen (Shift: Quadrat)" },
-  { id: "ellipse", label: "Kreis", titel: "Kreis oder Ellipse ziehen (Shift: Kreis)" },
+export const FORM_WERKZEUGE: readonly { id: FormWerkzeug; label: string; labelEn: string; titel: string; titelEn: string }[] = [
+  { id: "pfeil", label: "Pfeil", labelEn: "Arrow", titel: "Kraft-/Vektorpfeil ziehen (Shift: 15°-Raster)", titelEn: "Draw force/vector arrow (Shift: 15° snap)" },
+  { id: "rechteck", label: "Rechteck", labelEn: "Rectangle", titel: "Rechteck ziehen (Shift: Quadrat)", titelEn: "Draw rectangle (Shift: square)" },
+  { id: "ellipse", label: "Kreis", labelEn: "Circle", titel: "Kreis oder Ellipse ziehen (Shift: Kreis)", titelEn: "Draw circle or ellipse (Shift: circle)" },
 ];
 
 export const FORM_ELLIPSE_SEGMENTE = 64;

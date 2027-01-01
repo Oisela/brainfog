@@ -4,6 +4,7 @@ import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
 import { notizOeffnen, offenesSchreiben } from "../../ansichten/notiz-offen";
 import { notizSpeicher, type NotizSpeicher } from "../../ansichten/notiz-speicher";
 import { SymbolBild } from "../../design/SymbolBild";
+import { leseAppSprache, pl, uebersetze, useAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import { legeVor, oeffneTutorLeiste } from "../../tutor/anfrage";
 import { CoachZeile } from "../CoachZeile";
 import { useSchreibRand, type SchreibText } from "../useSchreibRand";
@@ -17,7 +18,7 @@ import {
   LAYOUT_GRENZEN,
   liesLatexLayout,
   loescheLatexLayout,
-  PANEL_NAMEN,
+  panelNamenFuer,
   schreibLatexLayout,
   tauschePanels,
   verschiebePanel,
@@ -70,12 +71,19 @@ const pdfPt = (blatt: Element | null | undefined) => {
 // pdf.js draws a page at `--scale-factor` CSS pixels per PDF point.
 const skala = (blatt: HTMLElement) => Number(blatt.style.getPropertyValue("--scale-factor")) || blatt.getBoundingClientRect().width / A4_PT.b || 1;
 
-function badgeText(stand: Stand, e: KompilierErgebnis | null, dirty = false) {
-  if (stand === "laeuft") return "Kompiliert …";
-  if (stand === "fehler") return e?.fehler_anzahl ? `${e.fehler_anzahl} Fehler` : "Fehler";
-  if (dirty) return "Änderungen offen";
-  if (stand === "ok" && e) return `OK · ${(e.dauer_ms / 1000).toFixed(1).replace(".", ",")} s`;
-  return "Bereit";
+function badgeText(stand: Stand, e: KompilierErgebnis | null, dirty = false, sprache: AppSprache = leseAppSprache()) {
+  if (stand === "laeuft") return uebersetze(sprache, "Kompiliert …", "Compiling …");
+  if (stand === "fehler") {
+    return e?.fehler_anzahl
+      ? `${e.fehler_anzahl} ${pl(sprache, e.fehler_anzahl, "Fehler", "Fehler", "error", "errors")}`
+      : uebersetze(sprache, "Fehler", "Error");
+  }
+  if (dirty) return uebersetze(sprache, "Änderungen offen", "Unsaved changes");
+  if (stand === "ok" && e) {
+    const sek = (e.dauer_ms / 1000).toFixed(1);
+    return `OK · ${sprache === "en" ? sek : sek.replace(".", ",")} s`;
+  }
+  return uebersetze(sprache, "Bereit", "Ready");
 }
 
 function useSchmal(ref: RefObject<HTMLElement | null>, bereit: boolean) {
@@ -112,6 +120,9 @@ function useSchmal(ref: RefObject<HTMLElement | null>, bereit: boolean) {
  * pause, SyncTeX both ways, the compiler's console and the writing coach on the prose only.
  */
 export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdfNeu, startAnsicht, kopfAktionen, latex = latexApi }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const panelNamen = panelNamenFuer(sprache);
   const [layout, setLayout] = useState<LatexLayout>(() => liesLatexLayout());
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
@@ -228,7 +239,11 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
               onZustand: (z, f) => {
                 if (!aktiv) return;
                 speichernScheitert.current = z === "fehler";
-                setSpeicherFehler(z === "fehler" ? (f ?? "Speichern fehlgeschlagen.") : null);
+                setSpeicherFehler(
+                  z === "fehler"
+                    ? (f ?? uebersetze(leseAppSprache(), "Speichern fehlgeschlagen.", "Saving failed."))
+                    : null,
+                );
               },
             },
           );
@@ -334,7 +349,12 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
   function springeZu(datei: string | null, zeile: number) {
     // shortcut: a place in another file of the project is named, not opened; open it in the tree.
     if (datei && projekt && ohnePunkt(datei) !== projekt.aktive_datei) {
-      setHinweis(`Die Stelle liegt in ${ohnePunkt(datei)}, Zeile ${zeile}.`);
+      setHinweis(
+        tr(
+          `Die Stelle liegt in ${ohnePunkt(datei)}, Zeile ${zeile}.`,
+          `The location is in ${ohnePunkt(datei)}, line ${zeile}.`,
+        ),
+      );
       return;
     }
     const v = view();
@@ -353,7 +373,14 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
     try {
       const s = await latex.vorwaerts(meinPfad, hauptRef.current, projekt.aktive_datei, zeile);
       if (!montiert.current || pfadRef.current !== meinPfad) return;
-      if (!s) return setHinweis("Zu dieser Zeile gibt es im PDF keine Stelle (erst kompilieren).");
+      if (!s) {
+        return setHinweis(
+          tr(
+            "Zu dieser Zeile gibt es im PDF keine Stelle (erst kompilieren).",
+            "No matching location in the PDF for this line (compile first).",
+          ),
+        );
+      }
       const p = pdfPt(flaeche.current?.querySelector(`.pdf-blatt[data-seite="${s.seite}"]`));
       setSprung({ seite: s.seite, nr: Date.now(), markiere: { bereich: { x: s.x / p.b, y: s.y / p.h, b: s.w / p.b, h: s.h / p.h } } });
       if (ansicht === "editor") waehleAnsicht(schmal ? "pdf" : "split");
@@ -368,7 +395,14 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
       const q = await latex.rueckwaerts(meinPfad, hauptRef.current, stelle.seite, stelle.x, stelle.y);
       if (!montiert.current || pfadRef.current !== meinPfad) return;
       if (q) springeZu(q.datei, q.zeile);
-      else setHinweis("Zu dieser Stelle im PDF gibt es keine Zeile im Quelltext.");
+      else {
+        setHinweis(
+          tr(
+            "Zu dieser Stelle im PDF gibt es keine Zeile im Quelltext.",
+            "No matching source line for this location in the PDF.",
+          ),
+        );
+      }
     } catch (f) {
       if (montiert.current && pfadRef.current === meinPfad) setHinweis(String(f));
     }
@@ -379,7 +413,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
     // Lines of the open file only help when the error is in it.
     const hier = !m.datei || datei === projekt?.aktive_datei;
     const z = m.zeile;
-    const stelle = z !== null ? `, Zeile ${z}` : "";
+    const stelle = z !== null ? tr(`, Zeile ${z}`, `, line ${z}`) : "";
     const von = z !== null ? Math.max(0, z - 6) : 0;
     const ausschnitt =
       hier && z !== null
@@ -392,7 +426,10 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
     // Only into the tutor's field: he sends it himself, and nothing in the text changes.
     oeffneTutorLeiste();
     legeVor(
-      `Mein LaTeX kompiliert nicht. Fehler in ${datei}${stelle}: ${m.text}\n\n${ausschnitt ? `Ausschnitt aus ${datei}:\n${ausschnitt}\n\n` : ""}Was bedeutet der Fehler, und wie behebe ich ihn selbst?`,
+      tr(
+        `Mein LaTeX kompiliert nicht. Fehler in ${datei}${stelle}: ${m.text}\n\n${ausschnitt ? `Ausschnitt aus ${datei}:\n${ausschnitt}\n\n` : ""}Was bedeutet der Fehler, und wie behebe ich ihn selbst?`,
+        `My LaTeX does not compile. Error in ${datei}${stelle}: ${m.text}\n\n${ausschnitt ? `Excerpt from ${datei}:\n${ausschnitt}\n\n` : ""}What does this error mean, and how can I fix it myself?`,
+      ),
     );
   }
 
@@ -405,7 +442,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
     try {
       const r = await latex.exportieren(meinPfad, hauptRef.current, ziel);
       if (!montiert.current || pfadRef.current !== meinPfad) return;
-      setHinweis(`PDF gespeichert: ${r.pfad.replace(/^.*\//, "")}`);
+      setHinweis(`${tr("PDF gespeichert:", "PDF saved:")} ${r.pfad.replace(/^.*\//, "")}`);
       onDateienNeu?.();
     } catch (f) {
       if (montiert.current && pfadRef.current === meinPfad) setHinweis(String(f));
@@ -427,7 +464,9 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
   if (ladeFehler) {
     return (
       <div className="explorer-leer" role="alert">
-        <p className="fehler">Das LaTeX-Projekt lässt sich nicht öffnen: {ladeFehler}</p>
+        <p className="fehler">
+          {tr("Das LaTeX-Projekt lässt sich nicht öffnen:", "Could not open LaTeX project:")} {ladeFehler}
+        </p>
       </div>
     );
   }
@@ -436,6 +475,10 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
   const zeige: Ansicht = schmal && ansicht === "split" ? "editor" : ansicht;
   const texDateien = projekt.dateien.filter((d) => /\.tex$/i.test(d));
   const keinCompiler = ergebnis?.status === "kein_compiler";
+  const kompilierFehlerFallback = tr(
+    "Kompilieren fehlgeschlagen. Prüfe das Compiler-Log.",
+    "Compilation failed. Check the compiler log.",
+  );
   const konsoleMeldungen: LogMeldung[] =
     stand === "fehler" &&
     !keinCompiler &&
@@ -448,10 +491,10 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
             datei: null,
             zeile: null,
             text: speicherFehler
-              ? `Nicht gespeichert: ${speicherFehler}`
+              ? `${tr("Nicht gespeichert:", "Not saved:")} ${speicherFehler}`
               : ergebnis
-                ? (ergebnis.hinweis ?? "Kompilieren fehlgeschlagen. Prüfe das Compiler-Log.")
-                : (hinweis ?? "Kompilieren fehlgeschlagen. Prüfe das Compiler-Log."),
+                ? (ergebnis.hinweis ?? kompilierFehlerFallback)
+                : (hinweis ?? kompilierFehlerFallback),
           },
         ]
       : (ergebnis?.meldungen ?? []);
@@ -474,26 +517,31 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
             {projekt.aktive_datei}
           </span>
           <span className="status latex-stand" data-testid="latex-stand" data-stand={stand} data-dirty={dirty || undefined}>
-            {badgeText(stand, ergebnis, dirty)}
+            {badgeText(stand, ergebnis, dirty, sprache)}
           </span>
         </div>
-        <div className="latex-kopf-gruppe" role="group" aria-label="Kompilieren">
+        <div className="latex-kopf-gruppe" role="group" aria-label={tr("Kompilieren", "Compile")}>
           <button
             type="button"
             className="primaer"
-            title="Strg+Enter"
+            title={tr("Strg+Enter", "Ctrl+Enter")}
             data-dirty={dirty || undefined}
             onClick={() => void kompiliere()}
             disabled={stand === "laeuft"}
           >
-            Kompilieren
-            {dirty && stand !== "laeuft" && <span className="latex-dirty-punkt" aria-label="Änderungen nicht gebaut" />}
+            {tr("Kompilieren", "Compile")}
+            {dirty && stand !== "laeuft" && (
+              <span className="latex-dirty-punkt" aria-label={tr("Änderungen nicht gebaut", "Unbuilt changes")} />
+            )}
           </button>
           <button
             type="button"
             aria-pressed={auto}
-            aria-label={`Auto-Kompilieren ${auto ? "an" : "aus"}`}
-            title="Auto-Kompilieren: nach einer Tipp-Pause und mit Strg+S neu bauen"
+            aria-label={tr(`Auto-Kompilieren ${auto ? "an" : "aus"}`, `Auto-compile ${auto ? "on" : "off"}`)}
+            title={tr(
+              "Auto-Kompilieren: nach einer Tipp-Pause und mit Strg+S neu bauen",
+              "Auto-compile: rebuild after a typing pause and on Ctrl+S",
+            )}
             onClick={() => {
               if (auto) clearTimeout(autoUhr.current);
               latexEinstellung.merkeAuto(!auto);
@@ -503,15 +551,15 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
             Auto
           </button>
         </div>
-        <div className="latex-kopf-gruppe" role="group" aria-label="Ansicht und Navigation">
-          <span className="auswahl" role="group" aria-label="Ansicht">
+        <div className="latex-kopf-gruppe" role="group" aria-label={tr("Ansicht und Navigation", "View and navigation")}>
+          <span className="auswahl" role="group" aria-label={tr("Ansicht", "View")}>
             {ansichten.map(([a, name]) => (
               <button key={a} type="button" aria-pressed={zeige === a} onClick={() => waehleAnsicht(a)}>
                 {name}
               </button>
             ))}
           </span>
-          <button type="button" title="Strg+J" onClick={() => void vorwaerts()}>
+          <button type="button" title={tr("Strg+J", "Ctrl+J")} onClick={() => void vorwaerts()}>
             → PDF
           </button>
           <button
@@ -523,14 +571,14 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
               if (!schmal) aktualisiereLayout((alt) => ({ ...alt, gliederungMinimiert: !neu }));
             }}
           >
-            Gliederung
+            {tr("Gliederung", "Outline")}
           </button>
         </div>
         <div className="latex-kopf-gruppe latex-kopf-neben">
           <label className="latex-kopf-haupt">
-            <span>Hauptdatei</span>
+            <span>{tr("Hauptdatei", "Main file")}</span>
             <select
-              aria-label="Hauptdatei"
+              aria-label={tr("Hauptdatei", "Main file")}
               value={haupt ?? ""}
               onChange={(e) => {
                 setHaupt(e.target.value);
@@ -548,11 +596,11 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
             </select>
           </label>
           <button type="button" onClick={() => void exportiere()} disabled={pdfNr === 0}>
-            PDF exportieren
+            {tr("PDF exportieren", "Export PDF")}
           </button>
           {!istStandardLayout(layout) && (
             <button type="button" onClick={layoutZuruecksetzen}>
-              Layout zurücksetzen
+              {tr("Layout zurücksetzen", "Reset layout")}
             </button>
           )}
           {kopfAktionen}
@@ -560,9 +608,9 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
       </header>
       {(hinweis || speicherFehler) && (
         <p className="latex-hinweis klein" role="status">
-          {speicherFehler ? `Nicht gespeichert: ${speicherFehler}` : hinweis}
+          {speicherFehler ? `${tr("Nicht gespeichert:", "Not saved:")} ${speicherFehler}` : hinweis}
           <button type="button" className="verweis" onClick={() => (setHinweis(null), setSpeicherFehler(null))}>
-            Schließen
+            {tr("Schließen", "Close")}
           </button>
         </p>
       )}
@@ -704,7 +752,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
                     <button
                       type="button"
                       className="latex-panel-btn"
-                      aria-label={`${PANEL_NAMEN[id]} nach links verschieben`}
+                      aria-label={tr(`${panelNamen[id]} nach links verschieben`, `Move ${panelNamen[id]} left`)}
                       disabled={!kannLinks}
                       draggable={false}
                       onClick={() => verschiebe(id, -1)}
@@ -714,7 +762,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
                     <button
                       type="button"
                       className="latex-panel-btn"
-                      aria-label={`${PANEL_NAMEN[id]} nach rechts verschieben`}
+                      aria-label={tr(`${panelNamen[id]} nach rechts verschieben`, `Move ${panelNamen[id]} right`)}
                       disabled={!kannRechts}
                       draggable={false}
                       onClick={() => verschiebe(id, 1)}
@@ -726,7 +774,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
                 <button
                   type="button"
                   className="latex-panel-btn"
-                  aria-label={`${PANEL_NAMEN[id]} minimieren`}
+                  aria-label={tr(`${panelNamen[id]} minimieren`, `Minimize ${panelNamen[id]}`)}
                   disabled={sperreMinimieren}
                   draggable={false}
                   onClick={() => minimieren(id)}
@@ -745,7 +793,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
             className="latex-panel-leiste"
             data-panel={id}
             style={{ order: reihenIndex(id) * 2 }}
-            aria-label={`${PANEL_NAMEN[id]} wiederherstellen`}
+            aria-label={tr(`${panelNamen[id]} wiederherstellen`, `Restore ${panelNamen[id]}`)}
             onClick={() => wiederherstellen(id)}
           >
             <span aria-hidden="true">+</span>
@@ -767,7 +815,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
                     role="separator"
                     tabIndex={0}
                     aria-orientation="vertical"
-                    aria-label="Breite der Gliederung ändern"
+                    aria-label={tr("Breite der Gliederung ändern", "Resize outline width")}
                     aria-valuenow={layout.gliederungBreite}
                     aria-valuemin={LAYOUT_GRENZEN.gliederungMin}
                     aria-valuemax={LAYOUT_GRENZEN.gliederungMax}
@@ -794,7 +842,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
                   role="separator"
                   tabIndex={0}
                   aria-orientation="vertical"
-                  aria-label="Verhältnis zwischen Editor und PDF ändern"
+                  aria-label={tr("Verhältnis zwischen Editor und PDF ändern", "Resize editor and PDF split")}
                   aria-valuenow={layout.splitProzent}
                   aria-valuemin={LAYOUT_GRENZEN.splitMin}
                   aria-valuemax={LAYOUT_GRENZEN.splitMax}
@@ -817,26 +865,26 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
         const beideOffen = !schmal && zeige === "split";
         return (
           <div className="latex-flaeche-teile" ref={teileRef} data-ansicht={zeige} data-zieht-panel={ziehePanel ?? undefined}>
-            {!schmal && !gliederung && layout.gliederungMinimiert && minimiertLeiste("gliederung", "Gliederung")}
+            {!schmal && !gliederung && layout.gliederungMinimiert && minimiertLeiste("gliederung", tr("Gliederung", "Outline"))}
             {!schmal && zeige === "pdf" && minimiertLeiste("editor", ".tex")}
             {!schmal && zeige === "editor" && minimiertLeiste("pdf", "PDF")}
             {gliederung && (
               <aside
                 className="latex-gliederung"
-                aria-label="Gliederung"
+                aria-label={tr("Gliederung", "Outline")}
                 style={{ order: reihenIndex("gliederung") * 2, width: schmal ? undefined : `${layout.gliederungBreite}px` }}
                 {...dragProps("gliederung")}
               >
-                {panelKopf("gliederung", "Gliederung")}
+                {panelKopf("gliederung", tr("Gliederung", "Outline"))}
                 <div className="latex-gliederung-inhalt">
                   {projekt.gliederung.length === 0 ? (
-                    <p className="gedaempft klein">Keine Abschnitte.</p>
+                    <p className="gedaempft klein">{tr("Keine Abschnitte.", "No sections.")}</p>
                   ) : (
                     <ul>
                       {projekt.gliederung.map((g) => (
                         <li key={`${g.zeile}-${g.titel}`} className={g.ebene > 1 ? "sub" : undefined}>
                           <button type="button" className="latex-baum-datei" onClick={() => springeZu(null, g.zeile)}>
-                            {g.titel} <span className="gedaempft">Z.{g.zeile}</span>
+                            {g.titel} <span className="gedaempft">{tr("Z.", "L.")}{g.zeile}</span>
                           </button>
                         </li>
                       ))}
@@ -852,7 +900,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
               style={{ order: reihenIndex("editor") * 2, flex: beideOffen ? `${layout.splitProzent} 1 0` : "1 1 0" }}
               {...dragProps("editor")}
             >
-              {panelKopf("editor", ".tex-Editor", editorSolo)}
+              {panelKopf("editor", panelNamen.editor, editorSolo)}
               <LatexQuelle key={pfad} quelle={projekt.inhalt} aendern={aendern} erweiterungen={editorErweiterungen} />
               {konsole && (
                 <div
@@ -860,7 +908,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
                   role="separator"
                   tabIndex={0}
                   aria-orientation="horizontal"
-                  aria-label="Höhe der Konsole ändern"
+                  aria-label={tr("Höhe der Konsole ändern", "Resize console height")}
                   aria-valuenow={layout.konsoleHoehe ?? LAYOUT_GRENZEN.konsoleStandard}
                   aria-valuemin={LAYOUT_GRENZEN.konsoleMin}
                   aria-valuemax={LAYOUT_GRENZEN.konsoleMax}
@@ -899,14 +947,17 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
                 {keinCompiler ? (
                   <div className="latex-kein-compiler" role="alert">
                     <p>
-                      <strong>Kein LaTeX-Compiler gefunden.</strong>
+                      <strong>{tr("Kein LaTeX-Compiler gefunden.", "No LaTeX compiler found.")}</strong>
                     </p>
                     <p className="klein">
-                      Installiere Tectonic (empfohlen, lädt fehlende Pakete selbst) oder ein System-TeX mit latexmk/pdflatex und kompiliere dann erneut.
+                      {tr(
+                        "Installiere Tectonic (empfohlen, lädt fehlende Pakete selbst) oder ein System-TeX mit latexmk/pdflatex und kompiliere dann erneut.",
+                        "Install Tectonic (recommended, downloads missing packages automatically) or a system TeX with latexmk/pdflatex, then compile again.",
+                      )}
                     </p>
                     {ergebnis?.hinweis && <p className="klein gedaempft">{ergebnis.hinweis}</p>}
                     <button type="button" onClick={() => void kompiliere()}>
-                      Erneut prüfen
+                      {tr("Erneut prüfen", "Check again")}
                     </button>
                   </div>
                 ) : pdfNr > 0 ? (
@@ -921,10 +972,16 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
                     melden={false}
                   />
                 ) : (
-                  <p className="gedaempft explorer-leer">{stand === "laeuft" ? "" : "Noch kein PDF. Strg+Enter kompiliert."}</p>
+                  <p className="gedaempft explorer-leer">
+                    {stand === "laeuft" ? "" : tr("Noch kein PDF. Strg+Enter kompiliert.", "No PDF yet. Press Ctrl+Enter to compile.")}
+                  </p>
                 )}
-                {stand === "laeuft" && langsam && <p className="latex-laedt klein">Kompiliert {haupt} …</p>}
-                {stand !== "laeuft" && ergebnis?.pdf_veraltet && <p className="latex-laedt klein">Stand veraltet</p>}
+                {stand === "laeuft" && langsam && (
+                  <p className="latex-laedt klein">{tr(`Kompiliert ${haupt} …`, `Compiling ${haupt} …`)}</p>
+                )}
+                {stand !== "laeuft" && ergebnis?.pdf_veraltet && (
+                  <p className="latex-laedt klein">{tr("Stand veraltet", "Outdated preview")}</p>
+                )}
               </div>
             </div>
             {trenner}

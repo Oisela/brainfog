@@ -1,6 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import {
   podcastAudioPfad,
@@ -31,12 +32,14 @@ interface Props {
 
 type FormatFilter = "alle" | PodcastFormat;
 
-const FORMAT_FILTER: readonly [FormatFilter, string][] = [
-  ["alle", "Alle"],
-  ["gespraech", formatKurz("gespraech")],
-  ["briefing", formatKurz("briefing")],
-  ["pruefungs_drill", formatKurz("pruefungs_drill")],
-];
+function formatFilterFuer(sprache: AppSprache): readonly [FormatFilter, string][] {
+  return [
+    ["alle", uebersetze(sprache, "Alle", "All")],
+    ["gespraech", formatKurz("gespraech", sprache)],
+    ["briefing", formatKurz("briefing", sprache)],
+    ["pruefungs_drill", formatKurz("pruefungs_drill", sprache)],
+  ];
+}
 
 function passtSuche(folge: PodcastFolge, query: string): boolean {
   if (!query) return true;
@@ -52,6 +55,7 @@ function revokeBlobUrl(url: string | null): void {
 }
 
 export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props) {
+  const [sprache] = useAppSprache();
   const [folgen, setFolgen] = useState<PodcastFolge[]>([]);
   const [laedt, setLaedt] = useState(true);
   const [zeigeLaden, setZeigeLaden] = useState(false);
@@ -275,7 +279,7 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
         <h2>Podcasts · {fachTitel}</h2>
         {(laedt || fehler !== null || folgen.length > 0) && (
           <button type="button" className="primaer" onClick={() => setModus("generator")}>
-            Neuer Podcast
+            {uebersetze(sprache, "Neuer Podcast", "New podcast")}
           </button>
         )}
       </div>
@@ -287,7 +291,7 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
               {job.titel}: {job.meldung}
             </span>
             <button type="button" onClick={() => void podcastJobAbbrechen()}>
-              Abbrechen
+              {uebersetze(sprache, "Abbrechen", "Cancel")}
             </button>
           </div>
           <div className="podcast-fortschritt-balken">
@@ -303,10 +307,16 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
 
       {fehler && (
         <div className="podcast-fehler" role="alert">
-          <p>Die Podcast-Folgen konnten nicht geladen werden: {fehler}</p>
+          <p>
+            {uebersetze(
+              sprache,
+              `Die Podcast-Folgen konnten nicht geladen werden: ${fehler}`,
+              `Could not load podcast episodes: ${fehler}`,
+            )}
+          </p>
           <div className="podcast-aktionen">
             <button type="button" onClick={() => void laden()}>
-              Erneut versuchen
+              {uebersetze(sprache, "Erneut versuchen", "Try again")}
             </button>
           </div>
         </div>
@@ -314,19 +324,29 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
 
       {laedt && zeigeLaden && !fehler && (
         <p className="gedaempft" role="status">
-          Podcast-Folgen werden geladen …
+          {uebersetze(sprache, "Podcast-Folgen werden geladen …", "Loading podcast episodes …")}
         </p>
       )}
 
       {!laedt && !fehler && folgen.length === 0 && (
         <div className="podcast-leer">
-          <p>Noch keine Podcast-Folgen in diesem Fach.</p>
+          <p>
+            {uebersetze(
+              sprache,
+              "Noch keine Podcast-Folgen in diesem Fach.",
+              "No podcast episodes in this subject yet.",
+            )}
+          </p>
           <p className="gedaempft">
-            Verwandle Themen, Notizen oder Skript-Abschnitte in ein Gespräch, Briefing oder Prüfungs-Drill.
+            {uebersetze(
+              sprache,
+              "Verwandle Themen, Notizen oder Skript-Abschnitte in ein Gespräch, Briefing oder Prüfungs-Drill.",
+              "Turn topics, notes, or lecture sections into a conversation, briefing, or exam drill.",
+            )}
           </p>
           <div className="podcast-aktionen">
             <button type="button" className="primaer" onClick={() => setModus("generator")}>
-              Neuer Podcast
+              {uebersetze(sprache, "Neuer Podcast", "New podcast")}
             </button>
           </div>
         </div>
@@ -336,27 +356,31 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
         <>
           <FilterLeiste
             name="podcast"
-            optionen={FORMAT_FILTER.map(([wert, label]) => ({
+            optionen={formatFilterFuer(sprache).map(([wert, label]) => ({
               wert,
               label,
               anzahl: formatZaehler[wert],
             }))}
             wahl={formatFilter}
             onWahl={setFormatFilter}
-            wahlLabel="Format filtern"
+            wahlLabel={uebersetze(sprache, "Format filtern", "Filter format")}
             suche={suche}
             onSuche={setSuche}
-            sucheLabel="Podcasts nach Titel oder Thema durchsuchen"
-            platzhalter="Titel oder Thema suchen …"
+            sucheLabel={uebersetze(
+              sprache,
+              "Podcasts nach Titel oder Thema durchsuchen",
+              "Search podcasts by title or topic",
+            )}
+            platzhalter={uebersetze(sprache, "Titel oder Thema suchen …", "Search title or topic …")}
             sucheRef={sucheRef}
           />
 
           {gefilterteFolgen.length === 0 ? (
             <FilterLeerZustand
               name="podcast"
-              was="Episoden"
+              was={uebersetze(sprache, "Episoden", "episodes")}
               suche={suche}
-              filter={formatFilter === "alle" ? undefined : formatKurz(formatFilter)}
+              filter={formatFilter === "alle" ? undefined : formatKurz(formatFilter, sprache)}
               onZuruecksetzen={filterZuruecksetzen}
             />
           ) : (
@@ -368,10 +392,16 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
                     <div className="podcast-zeile-info">
                       <span className="podcast-zeile-titel">{f.titel}</span>
                       <div className="podcast-meta">
-                        <span className="podcast-badge">{formatKurz(f.format)}</span>
+                        <span className="podcast-badge">{formatKurz(f.format, sprache)}</span>
                         <span>{formatiereZeit(f.dauer_s)}</span>
-                        <span>gehört {prozent} %</span>
-                        <span>{f.audio_datei ? "Audio bereit" : "Nur Skript"}</span>
+                        <span>
+                          {uebersetze(sprache, `gehört ${prozent} %`, `played ${prozent}%`)}
+                        </span>
+                        <span>
+                          {f.audio_datei
+                            ? uebersetze(sprache, "Audio bereit", "Audio ready")
+                            : uebersetze(sprache, "Nur Skript", "Script only")}
+                        </span>
                       </div>
                     </div>
                     <div className="podcast-aktionen">
@@ -379,7 +409,9 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
                         type="button"
                         onClick={() => void folgeOeffnen(f, Boolean(f.audio_datei))}
                       >
-                        {f.audio_datei ? "Abspielen" : "Öffnen"}
+                        {f.audio_datei
+                          ? uebersetze(sprache, "Abspielen", "Play")
+                          : uebersetze(sprache, "Öffnen", "Open")}
                       </button>
                       {sicherLoeschen === f.slug ? (
                         <>
@@ -388,15 +420,15 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
                             className="gefahr"
                             onClick={() => void loeschen(f.slug)}
                           >
-                            Wirklich löschen
+                            {uebersetze(sprache, "Wirklich löschen", "Really delete")}
                           </button>
                           <button type="button" onClick={() => setSicherLoeschen(null)}>
-                            Abbrechen
+                            {uebersetze(sprache, "Abbrechen", "Cancel")}
                           </button>
                         </>
                       ) : (
                         <button type="button" onClick={() => setSicherLoeschen(f.slug)}>
-                          Löschen
+                          {uebersetze(sprache, "Löschen", "Delete")}
                         </button>
                       )}
                     </div>

@@ -142,6 +142,7 @@ export const stillerModus = {
 export const useStillerModus = () => useSyncExternalStore(stillerModus.abonniere, stillerModus.wert);
 /** The stages of the help ladder he can pick at once (0.8.21, A2a), in the core's numbers. */
 export const HILFE_STUFEN = ["Stelle im Skriptum", "Theorie zur Aufgabe", "Leitfrage", "Erster Schritt"] as const;
+export const HILFE_STUFEN_EN = ["Passage in notes", "Theory for exercise", "Guiding question", "First step"] as const;
 /** One of the above is in flight: the whiteboard says the tutor lays the next step. */
 export const istUebungFrage = (f: string) =>
   f === UEBUNG_HILFE || f === UEBUNG_THEORIE || f === UEBUNG_ZEITDRUCK || HILFE_STUFEN.some((t) => f === `${t}.`) || /^Zeile \d+ verstehe ich nicht\.$/.test(f);

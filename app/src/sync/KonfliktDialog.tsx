@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Dialog } from "../design/Dialog";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import {
   syncFehlerText,
   syncV2KonfliktLoesen,
@@ -24,6 +25,8 @@ export function KonfliktDialog({
   onGeloest,
   onSchliessen,
 }: KonfliktDialogProps) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [index, setIndex] = useState(0);
   const [wahlen, setWahlen] = useState<BlockWahlDto[]>([]);
   const [absatzModus, setAbsatzModus] = useState(false);
@@ -64,7 +67,7 @@ export function KonfliktDialog({
       setWahlen([]);
       setAbsatzModus(false);
       if (antwort.kopie_pfad) {
-        setHinweis(`Konfliktkopie angelegt: ${antwort.kopie_pfad}`);
+        setHinweis(`${tr("Konfliktkopie angelegt:", "Conflict copy created:")} ${antwort.kopie_pfad}`);
       }
       onGeloest(konflikt.pfad, antwort);
     } catch (e) {
@@ -82,19 +85,19 @@ export function KonfliktDialog({
       onSchliessen={onSchliessen}
     >
       <div className="sync-dialog-kopf">
-        <h2 id="konflikt-dialog-titel">Sync-Konflikte lösen</h2>
+        <h2 id="konflikt-dialog-titel">{tr("Sync-Konflikte lösen", "Resolve sync conflicts")}</h2>
         <button type="button" onClick={onSchliessen}>
-          Schließen
+          {tr("Schließen", "Close")}
         </button>
       </div>
 
       {!konflikt ? (
         <div className="stapel">
-          <p className="klein gedaempft">Keine offenen Konflikte.</p>
+          <p className="klein gedaempft">{tr("Keine offenen Konflikte.", "No open conflicts.")}</p>
           {hinweis && <p className="klein erfolg">{hinweis}</p>}
           <div className="sync-aktionen">
             <button type="button" className="primaer" onClick={onSchliessen}>
-              Fertig
+              {tr("Fertig", "Done")}
             </button>
           </div>
         </div>
@@ -105,21 +108,21 @@ export function KonfliktDialog({
             {konflikte.length > 1 && (
               <div className="sync-aktionen">
                 <span className="klein gedaempft">
-                  {sicherIndex + 1} von {konflikte.length}
+                  {tr(`${sicherIndex + 1} von ${konflikte.length}`, `${sicherIndex + 1} of ${konflikte.length}`)}
                 </span>
                 <button
                   type="button"
                   disabled={sicherIndex === 0 || laeuft}
                   onClick={() => wechsleIndex(Math.max(0, sicherIndex - 1))}
                 >
-                  Vorheriger
+                  {tr("Vorheriger", "Previous")}
                 </button>
                 <button
                   type="button"
                   disabled={sicherIndex >= konflikte.length - 1 || laeuft}
                   onClick={() => wechsleIndex(Math.min(konflikte.length - 1, sicherIndex + 1))}
                 >
-                  Nächster
+                  {tr("Nächster", "Next")}
                 </button>
               </div>
             )}
@@ -127,8 +130,10 @@ export function KonfliktDialog({
 
           {konflikt.ist_binaer ? (
             <p className="sync-hinweis">
-              Diese Datei ist binär. Wähle, welche Version behalten werden soll, oder behalte beide
-              als separate Kopie.
+              {tr(
+                "Diese Datei ist binär. Wähle, welche Version behalten werden soll, oder behalte beide als separate Kopie.",
+                "This is a binary file. Choose which version to keep, or keep both as separate copies.",
+              )}
             </p>
           ) : absatzModus && konflikt.bloecke.length > 0 ? (
             <div className="konflikt-bloecke">
@@ -144,22 +149,22 @@ export function KonfliktDialog({
                 return (
                   <div key={b.index} className="konflikt-block">
                     <div className="sync-popover-kopf">
-                      <span className="klein">Abschnitt {i + 1}</span>
-                      <div className="auswahl" role="group" aria-label={`Wahl für Abschnitt ${i + 1}`}>
+                      <span className="klein">{tr(`Abschnitt ${i + 1}`, `Section ${i + 1}`)}</span>
+                      <div className="auswahl" role="group" aria-label={tr(`Wahl für Abschnitt ${i + 1}`, `Choice for section ${i + 1}`)}>
                         <button type="button" aria-pressed={wahl === "lokal"} onClick={() => setze("lokal")}>
-                          Lokal
+                          {tr("Lokal", "Local")}
                         </button>
                         <button type="button" aria-pressed={wahl === "remote"} onClick={() => setze("remote")}>
                           Remote
                         </button>
                         <button type="button" aria-pressed={wahl === "beide"} onClick={() => setze("beide")}>
-                          Beide
+                          {tr("Beide", "Both")}
                         </button>
                       </div>
                     </div>
                     <div className="konflikt-vergleich">
                       <div className="konflikt-spalte">
-                        <div className="konflikt-spalte-kopf">Lokal</div>
+                        <div className="konflikt-spalte-kopf">{tr("Lokal", "Local")}</div>
                         <pre className="konflikt-text">{b.lokal || "—"}</pre>
                       </div>
                       <div className="konflikt-spalte">
@@ -174,11 +179,11 @@ export function KonfliktDialog({
           ) : (
             <div className="konflikt-vergleich">
               <div className="konflikt-spalte">
-                <div className="konflikt-spalte-kopf">Lokal (dieses Gerät)</div>
+                <div className="konflikt-spalte-kopf">{tr("Lokal (dieses Gerät)", "Local (this device)")}</div>
                 <pre className="konflikt-text">{konflikt.lokal || "—"}</pre>
               </div>
               <div className="konflikt-spalte">
-                <div className="konflikt-spalte-kopf">Remote (Sync-Ziel)</div>
+                <div className="konflikt-spalte-kopf">{tr("Remote (Sync-Ziel)", "Remote (sync target)")}</div>
                 <pre className="konflikt-text">{konflikt.remote || "—"}</pre>
               </div>
             </div>
@@ -191,12 +196,14 @@ export function KonfliktDialog({
                 disabled={laeuft}
                 onClick={() => setAbsatzModus((m) => !m)}
               >
-                {absatzModus ? "Gesamtansicht zeigen" : "Absatzweise zusammenführen"}
+                {absatzModus
+                  ? tr("Gesamtansicht zeigen", "Show full view")
+                  : tr("Absatzweise zusammenführen", "Merge paragraph by paragraph")}
               </button>
             </div>
           )}
 
-          {zeigeLaden && <p className="klein gedaempft">Lösung wird gespeichert …</p>}
+          {zeigeLaden && <p className="klein gedaempft">{tr("Lösung wird gespeichert …", "Saving resolution …")}</p>}
           {fehler && (
             <p className="klein fehler" role="alert">
               {fehler}
@@ -211,14 +218,14 @@ export function KonfliktDialog({
                 disabled={laeuft}
                 onClick={() => void loese({ strategie: "lokal_behalten" })}
               >
-                Lokal behalten
+                {tr("Lokal behalten", "Keep local")}
               </button>
               <button
                 type="button"
                 disabled={laeuft}
                 onClick={() => void loese({ strategie: "remote_uebernehmen" })}
               >
-                Remote übernehmen
+                {tr("Remote übernehmen", "Use remote")}
               </button>
             </div>
             <div className="sync-aktionen">
@@ -234,7 +241,7 @@ export function KonfliktDialog({
                     })
                   }
                 >
-                  Auswahl übernehmen
+                  {tr("Auswahl übernehmen", "Apply selection")}
                 </button>
               ) : (
                 <button
@@ -243,7 +250,7 @@ export function KonfliktDialog({
                   disabled={laeuft}
                   onClick={() => void loese({ strategie: "beide_behalten" })}
                 >
-                  Beide behalten
+                  {tr("Beide behalten", "Keep both")}
                 </button>
               )}
             </div>

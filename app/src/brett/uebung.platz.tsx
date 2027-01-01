@@ -4,7 +4,7 @@ import { leereBrett } from "./leeren";
 import { OrtMarke, useOrtDa } from "./loesungsort";
 import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
-import { ansatzStand, aufgabeAb, chatFrage, lesenHinweisWeg, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useStillerModus, type AnsatzStand } from "./uebung";
+import { ansatzStand, aufgabeAb, chatFrage, lesenHinweisWeg, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, HILFE_STUFEN_EN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useStillerModus, type AnsatzStand } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { KettenZeichen } from "./KettenZeichen";
 import { UebungKette, UebungKetteKnoepfe } from "./UebungKette";
@@ -12,6 +12,7 @@ import { UebungSelbst } from "./UebungSelbst";
 import { useKette } from "./uebung-kette";
 import { Hilfe } from "../design/Hilfe";
 import { fuelle, Steckplatz, type Plaetze } from "../design/steckplatz";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { fokussiereTutorFeld } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { uebungAufgabeAusPlan, uebungLiveBlick } from "../liveblick/uebungBruecke";
@@ -35,6 +36,7 @@ export function UebungKopfKnoepfe(_: Plaetze["kopf"]) {
 
 /** One-click entry from a running exercise into the existing Live-Blick / writing sheet flow (0.9, SW1889). */
 export function UebungStiftLiveBlick({ ansicht }: Plaetze["rechts"]) {
+  const [sprache] = useAppSprache();
   const aktiverBoard = useSyncExternalStore(tutorBrett.abonniere, brettId);
   const stand = useSyncExternalStore(plan.abonniere, () => plan.stand(aktiverBoard));
   const laeuftUebung = useSyncExternalStore(plan.abonniere, () => uebungLaeuft(aktiverBoard));
@@ -70,7 +72,11 @@ export function UebungStiftLiveBlick({ ansicht }: Plaetze["rechts"]) {
         className="hans-knopf-leise uebung-stift-liveblick"
         data-testid="uebung-stift-liveblick"
         aria-pressed={aktivFuerBrett}
-        title="Aufgabe im Live-Blick mit dem Stift bearbeiten"
+        title={uebersetze(
+          sprache,
+          "Aufgabe im Live-Blick mit dem Stift bearbeiten",
+          "Work on this task with the pen in Live View",
+        )}
         onClick={() => {
           const ok = uebungLiveBlick.oeffne({
             brett: aktiverBoard,
@@ -80,11 +86,15 @@ export function UebungStiftLiveBlick({ ansicht }: Plaetze["rechts"]) {
           setNichtVerfuegbar(!ok);
         }}
       >
-        Mit Stift bearbeiten (Live-Blick)
+        {uebersetze(sprache, "Mit Stift bearbeiten (Live-Blick)", "Edit with pen (Live View)")}
       </button>
       {nichtVerfuegbar && (
         <span className="uebung-still-status" role="status">
-          Live-Blick ist hier gerade nicht verfügbar.
+          {uebersetze(
+            sprache,
+            "Live-Blick ist hier gerade nicht verfügbar.",
+            "Live View is currently unavailable here.",
+          )}
         </span>
       )}
     </>
@@ -115,6 +125,7 @@ function useUebung(ansicht: Plaetze["feld"]["ansicht"]) {
  * After his start a hint to the next line, the second time what to put in.
  */
 function HilfeKnopf({ brett, laeuft, a }: { brett: string; laeuft: boolean; a: AnsatzStand | null }) {
+  const [sprache] = useAppSprache();
   const [menue, setMenue] = useState(false);
   const rahmen = useRef<HTMLSpanElement>(null);
   // Escape or a click beside it closes the menu without choosing.
@@ -131,22 +142,38 @@ function HilfeKnopf({ brett, laeuft, a }: { brett: string; laeuft: boolean; a: A
   }, [menue]);
   const leiter = !!a?.offen;
   const frage = !a?.offen ? undefined : a.stufe === 0 ? "Weiß nicht." : a.stufe >= 3 ? "Zeig mir den ersten Schritt." : "Noch nicht.";
+  const frageAnzeige = !a?.offen
+    ? undefined
+    : a.stufe === 0
+      ? uebersetze(sprache, "Weiß nicht", "Don't know")
+      : a.stufe >= 3
+        ? uebersetze(sprache, "Zeig mir den ersten Schritt", "Show me the first step")
+        : uebersetze(sprache, "Noch nicht", "Not yet");
+  const stufen = sprache === "en" ? HILFE_STUFEN_EN : HILFE_STUFEN;
   return (
     <span className="uebung-hilfe" ref={rahmen}>
       <button
         type="button"
         disabled={laeuft}
-        title={frage ? `Nächste Stufe: „${frage.slice(0, -1)}“` : "Ein Hinweis zur nächsten Zeile, beim zweiten Mal, was einzusetzen ist"}
+        title={
+          frageAnzeige
+            ? uebersetze(sprache, `Nächste Stufe: „${frageAnzeige}“`, `Next level: "${frageAnzeige}"`)
+            : uebersetze(
+                sprache,
+                "Ein Hinweis zur nächsten Zeile, beim zweiten Mal, was einzusetzen ist",
+                "A hint for the next line; the second time, what to plug in",
+              )
+        }
         onClick={() => void uebungFrage(brett, "hilfe", frage)}
       >
-        Hilfe
+        {uebersetze(sprache, "Hilfe", "Help")}
       </button>
       {leiter && (
         <button
           type="button"
           className="uebung-hilfe-pfeil"
-          aria-label="Hilfe-Stufe wählen"
-          title="Hilfe-Stufe direkt wählen"
+          aria-label={uebersetze(sprache, "Hilfe-Stufe wählen", "Choose help level")}
+          title={uebersetze(sprache, "Hilfe-Stufe direkt wählen", "Choose help level directly")}
           aria-haspopup="menu"
           aria-expanded={menue}
           disabled={laeuft}
@@ -157,7 +184,7 @@ function HilfeKnopf({ brett, laeuft, a }: { brett: string; laeuft: boolean; a: A
       )}
       {leiter && menue && (
         <span className="uebung-hilfe-menue" role="menu">
-          {HILFE_STUFEN.map((t, i) => (
+          {stufen.map((t, i) => (
             <button
               key={t}
               type="button"
@@ -186,11 +213,18 @@ export function UebungHilfe({ brett: b, verdeckt }: Plaetze["loesung"]) {
 
 /** „Zeitdruck“ (0.8.21, A2a, test point 16): small, on his word only, no question back; the core counts it `gezeigt`. */
 export function UebungZeitdruck({ ansicht }: Plaetze["rechts"]) {
+  const [sprache] = useAppSprache();
   const { brett, laeuft } = useUebung(ansicht);
   if (!brett) return null;
   return (
-    <button type="button" className="hans-knopf-leise uebung-zeitdruck" disabled={laeuft} title="Die ganze Lösung dieser Aufgabe, sofort" onClick={() => void uebungFrage(brett, "zeitdruck")}>
-      Zeitdruck
+    <button
+      type="button"
+      className="hans-knopf-leise uebung-zeitdruck"
+      disabled={laeuft}
+      title={uebersetze(sprache, "Die ganze Lösung dieser Aufgabe, sofort", "The full solution to this task, right away")}
+      onClick={() => void uebungFrage(brett, "zeitdruck")}
+    >
+      {uebersetze(sprache, "Zeitdruck", "In a hurry")}
     </button>
   );
 }
@@ -222,6 +256,7 @@ export function UebungTheorieFeld({ ansicht }: Plaetze["rechts"]) {
  * run stays in the log. A second press confirms, so a stray tap does not throw the work away.
  */
 export function UebungVonVorn({ ansicht }: Plaetze["rechts"]) {
+  const [sprache] = useAppSprache();
   const { brett, laeuft } = useUebung(ansicht);
   const [sicher, setSicher] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -245,11 +280,25 @@ export function UebungVonVorn({ ansicht }: Plaetze["rechts"]) {
         type="button"
         className="hans-knopf-leise uebung-von-vorn"
         disabled={laeuft}
-        title={sicher ? "Noch einmal drücken: Übung und Whiteboard von vorn" : "Die Übung ganz neu anfangen, das Whiteboard wird geleert"}
+        title={
+          sicher
+            ? uebersetze(
+                sprache,
+                "Noch einmal drücken: Übung und Whiteboard von vorn",
+                "Press again: restart exercise and whiteboard",
+              )
+            : uebersetze(
+                sprache,
+                "Die Übung ganz neu anfangen, das Whiteboard wird geleert",
+                "Start the exercise over from scratch; the whiteboard will be cleared",
+              )
+        }
         onClick={() => (sicher ? void los() : setSicher(true))}
         onBlur={() => setSicher(false)}
       >
-        {sicher ? "Wirklich von vorn?" : "Von vorn"}
+        {sicher
+          ? uebersetze(sprache, "Wirklich von vorn?", "Really restart?")
+          : uebersetze(sprache, "Von vorn", "Restart")}
       </button>
       {fehler && <span className="fehler">{fehler}</span>}
     </>
@@ -261,14 +310,25 @@ export function UebungVonVorn({ ansicht }: Plaetze["rechts"]) {
  * `uebung::theorie` (theory, then back to the same part, logged) is out of reach: typed text goes to the free tutor.
  */
 export function UebungTheorie({ brett: b, verdeckt }: Plaetze["loesung"]) {
+  const [sprache] = useAppSprache();
   const { brett, laeuft } = useUebungAn(b);
   const a = useAnsatz(brett);
   // One place at a time: on the cover while his start is open, else at the foot of the tile.
   // UE5: gone while the short lesson on the theory runs, it would only repeat its step.
   if (!brett || a?.lesen || verdeckt !== !!a?.offen || (a?.theorie ?? 0) > 0) return null;
   return (
-    <button type="button" className="hans-knopf-leise" disabled={laeuft} title="Eine kurze Lektion zur Theorie, dann zurück zur Teilaufgabe" onClick={() => void uebungFrage(brett, "theorie")}>
-      Theorie
+    <button
+      type="button"
+      className="hans-knopf-leise"
+      disabled={laeuft}
+      title={uebersetze(
+        sprache,
+        "Eine kurze Lektion zur Theorie, dann zurück zur Teilaufgabe",
+        "A short theory lesson, then back to the subtask",
+      )}
+      onClick={() => void uebungFrage(brett, "theorie")}
+    >
+      {uebersetze(sprache, "Theorie", "Theory")}
     </button>
   );
 }
@@ -280,6 +340,7 @@ export function UebungTheorie({ brett: b, verdeckt }: Plaetze["loesung"]) {
  * second microphone stood above it). Only while the core's question is open.
  */
 export function UebungAnsatz({ brett: b, verdeckt }: Plaetze["loesung"]) {
+  const [sprache] = useAppSprache();
   const { brett, laeuft } = useUebungAn(b);
   const a = useAnsatz(brett);
   // „Ich erkläre den Schritt selbst“ first (0.8.21, A2b): the next part's question waits until he explained or skipped.
@@ -292,23 +353,33 @@ export function UebungAnsatz({ brett: b, verdeckt }: Plaetze["loesung"]) {
       <button
         type="button"
         className="primaer"
-        title="Deinen Ansatz per Sprache oder Text im Tutor-Feld eingeben"
+        title={uebersetze(
+          sprache,
+          "Deinen Ansatz per Sprache oder Text im Tutor-Feld eingeben",
+          "Enter your approach by voice or text in the tutor field",
+        )}
         disabled={laeuft}
         onClick={() => {
-          fokussiereTutorFeld({ hinweis: "Sprich oder schreib deinen Ansatz …" });
+          fokussiereTutorFeld({
+            hinweis: uebersetze(sprache, "Sprich oder schreib deinen Ansatz …", "Speak or write your approach…"),
+          });
         }}
       >
-        Ansatz sagen
+        {uebersetze(sprache, "Ansatz sagen", "State approach")}
       </button>
       <HilfeKnopf brett={brett} laeuft={laeuft} a={a} />
       <button
         type="button"
         className="hans-knopf-leise"
-        title="Ansatz-Frage überspringen und direkt zum Rechenschritt gehen"
+        title={uebersetze(
+          sprache,
+          "Ansatz-Frage überspringen und direkt zum Rechenschritt gehen",
+          "Skip the approach question and go straight to the calculation step",
+        )}
         disabled={laeuft}
         onClick={() => void uebungFrage(brett, "ueberspringen")}
       >
-        Überspringen ›
+        {uebersetze(sprache, "Überspringen ›", "Skip ›")}
       </button>
     </>
   );
@@ -323,6 +394,7 @@ const chatBeiAufgabe = new Map<string, number>();
  * the tutor bar says he has read it (the core logs `gelesen`, then asks „Wie fängst du an?“).
  */
 export function UebungLesen({ ansicht }: Plaetze["knoepfe"]) {
+  const [sprache] = useAppSprache();
   const { brett } = useUebung(ansicht);
   const a = useAnsatz(brett);
   const erklaeren = useErklaerAngebot(brett);
@@ -340,7 +412,15 @@ export function UebungLesen({ ansicht }: Plaetze["knoepfe"]) {
   if (!brett || !s || !a?.lesen || erklaeren || still || hatChatRunden || lesenHinweisWeg(verlauf, s.plan)) return null;
   return (
     <span className="uebung-lesen" data-testid="uebung-lesen">
-      Lies die Aufgabe durch, dann <kbd>Weiter</kbd>.
+      {sprache === "en" ? (
+        <>
+          Read the task, then <kbd>Continue</kbd>.
+        </>
+      ) : (
+        <>
+          Lies die Aufgabe durch, dann <kbd>Weiter</kbd>.
+        </>
+      )}
     </span>
   );
 }
@@ -351,6 +431,7 @@ export function UebungLesen({ ansicht }: Plaetze["knoepfe"]) {
  * without a word. Also after the exercise's end, for its last part.
  */
 export function UebungErklaeren({ ansicht }: Plaetze["knoepfe"]) {
+  const [sprache] = useAppSprache();
   const brett = useSyncExternalStore(tutorBrett.abonniere, brettId);
   const laeuft = useSyncExternalStore(freiSteuerung.abonniere, () => freiSteuerung.laeuft());
   const teil = useErklaerAngebot(ansicht === "tutor" ? brett : null);
@@ -359,13 +440,27 @@ export function UebungErklaeren({ ansicht }: Plaetze["knoepfe"]) {
   if (!brett || !teil || still) return null;
   return (
     <>
-      <button type="button" className="primaer" disabled={laeuft} title="Du erklärst den Schritt von deinem Blatt, der Tutor hört zu" onClick={() => void uebungFrage(brett, "erklaeren").then((ok) => ok && erklaeren.setze(teil))}>
-        Ich erkläre den Schritt selbst
+      <button
+        type="button"
+        className="primaer"
+        disabled={laeuft}
+        title={uebersetze(
+          sprache,
+          "Du erklärst den Schritt von deinem Blatt, der Tutor hört zu",
+          "You explain the step from your sheet, the tutor listens",
+        )}
+        onClick={() => void uebungFrage(brett, "erklaeren").then((ok) => ok && erklaeren.setze(teil))}
+      >
+        {uebersetze(sprache, "Ich erkläre den Schritt selbst", "I'll explain the step myself")}
       </button>
       <button
         type="button"
         className="hans-knopf-leise"
-        title="Eigene Erklärung für diesen Schritt überspringen"
+        title={uebersetze(
+          sprache,
+          "Eigene Erklärung für diesen Schritt überspringen",
+          "Skip your own explanation for this step",
+        )}
         disabled={laeuft}
         onClick={() => {
           setFehler(null);
@@ -375,7 +470,7 @@ export function UebungErklaeren({ ansicht }: Plaetze["knoepfe"]) {
           );
         }}
       >
-        Überspringen ›
+        {uebersetze(sprache, "Überspringen ›", "Skip ›")}
       </button>
       {fehler && <span className="fehler">{fehler}</span>}
     </>
@@ -387,13 +482,18 @@ export function UebungErklaeren({ ansicht }: Plaetze["knoepfe"]) {
  * The tutor never shows them before, so he explains first.
  */
 export function UebungFeynman({ ansicht }: Plaetze["knoepfe"]) {
+  const [sprache] = useAppSprache();
   const brett = useSyncExternalStore(tutorBrett.abonniere, brettId);
   const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
   const punkte = feynmanStand(useVerlauf(brett), s);
   const still = useStillerModus();
   if (!brett || ansicht !== "tutor" || !punkte || still) return null;
   return (
-    <ul className="uebung-feynman" data-testid="uebung-feynman" aria-label="Feynman-Punkte deiner Erklärung">
+    <ul
+      className="uebung-feynman"
+      data-testid="uebung-feynman"
+      aria-label={uebersetze(sprache, "Feynman-Punkte deiner Erklärung", "Feynman points of your explanation")}
+    >
       {punkte.map((p) => (
         <li key={p.punkt} className={p.gesagt ? "gesagt" : undefined}>
           <span aria-hidden="true">{p.gesagt ? "✓" : "○"}</span> {p.punkt}
@@ -408,6 +508,7 @@ export function UebungFeynman({ ansicht }: Plaetze["knoepfe"]) {
  * sheet and the view followed him; this glides back. The sheet's next line brings it back by itself.
  */
 export function UebungZumBlatt({ ansicht }: Plaetze["knoepfe"]) {
+  const [sprache] = useAppSprache();
   const brett = useSyncExternalStore(tutorBrett.abonniere, brettId);
   const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
   const weg = nebenDemBlatt(useVerlauf(brett)) && s?.ablauf === "uebung" && ansicht === "tutor";
@@ -423,13 +524,17 @@ export function UebungZumBlatt({ ansicht }: Plaetze["knoepfe"]) {
     <button
       type="button"
       className="hans-knopf-leise"
-      title="Kamera zurück zum aktuellen Lösungsblatt bewegen"
+      title={uebersetze(
+        sprache,
+        "Kamera zurück zum aktuellen Lösungsblatt bewegen",
+        "Move camera back to the current solution sheet",
+      )}
       onClick={() => {
         setZurueck(true);
         document.dispatchEvent(new CustomEvent(BLATT_ZEIGEN));
       }}
     >
-      Zurück zum Blatt
+      {uebersetze(sprache, "Zurück zum Blatt", "Back to sheet")}
     </button>
   );
 }
@@ -438,30 +543,52 @@ const farbe = (f: string) => ({ "--c": `var(--farbe-${f})`, "--s": `var(--farbe-
 
 /** The chip at the top right (0.8, A2): „Anfang allein“ with a dot per start found alone, „Hilfe n“, „geführt“, plus the three chain signs when a chain is active (0.8.5, A2). */
 export function UebungMarke({ brett, stand }: Plaetze["marke"]) {
+  const [sprache] = useAppSprache();
   const kette = useKette();
   const a = ansatzStand(useVerlauf(brett), stand);
   if (!a && !kette) return null;
   const gefuehrt = a ? a.urteil === "gezeigt" || a.urteil === "uebersprungen" || (!a.urteil && !stand.selbst) : false;
+  const istAllein = !!a && a.theorie === null && !gefuehrt && !(a.urteil !== "allein" && a.stufe > 0);
   const [text, f, info] = !a
     ? ["", "", ""]
     : a.theorie !== null
       ? [
-          `Theorie ${a.theorie}/${THEORIE_SCHRITTE}`,
+          uebersetze(sprache, `Theorie ${a.theorie}/${THEORIE_SCHRITTE}`, `Theory ${a.theorie}/${THEORIE_SCHRITTE}`),
           "skript",
-          "Aktueller Schritt im kurzen Theorieteil vor den Aufgaben.",
+          uebersetze(
+            sprache,
+            "Aktueller Schritt im kurzen Theorieteil vor den Aufgaben.",
+            "Current step in the short theory part before the tasks.",
+          ),
         ]
       : gefuehrt
-        ? ["geführt", "hilfe", "Der Tutor führt dich Schritt für Schritt durch diese Teilaufgabe."]
+        ? [
+            uebersetze(sprache, "geführt", "guided"),
+            "hilfe",
+            uebersetze(
+              sprache,
+              "Der Tutor führt dich Schritt für Schritt durch diese Teilaufgabe.",
+              "The tutor guides you step by step through this subtask.",
+            ),
+          ]
         : a.urteil !== "allein" && a.stufe > 0
           ? [
-              `Hilfe ${a.stufe}`,
+              uebersetze(sprache, `Hilfe ${a.stufe}`, `Help ${a.stufe}`),
               a.stufe === 2 ? "skript" : "hilfe",
-              "Aktuelle Hilfestufe für diese Teilaufgabe. Über „Hilfe“ holst du den nächsten Hinweis.",
+              uebersetze(
+                sprache,
+                "Aktuelle Hilfestufe für diese Teilaufgabe. Über „Hilfe“ holst du den nächsten Hinweis.",
+                "Current help level for this subtask. Use \"Help\" to get the next hint.",
+              ),
             ]
           : [
-              "Anfang allein",
+              uebersetze(sprache, "Anfang allein", "Start alone"),
               "allein",
-              "Du startest die Aufgabe zuerst selbst ohne Hilfe. Jeder Punkt steht für einen allein gefundenen Ansatz.",
+              uebersetze(
+                sprache,
+                "Du startest die Aufgabe zuerst selbst ohne Hilfe. Jeder Punkt steht für einen allein gefundenen Ansatz.",
+                "You start the task on your own first without help. Each dot stands for an approach found on your own.",
+              ),
             ];
   return (
     <>
@@ -469,8 +596,11 @@ export function UebungMarke({ brett, stand }: Plaetze["marke"]) {
         <Hilfe name={text} text={info}>
           <span className="plan-marke" style={farbe(f)} data-testid="ansatz-marke">
             {text}
-            {text === "Anfang allein" && a.allein > 0 && (
-              <span className="ansatz-punkte" aria-label={`${a.allein}-mal allein`}>
+            {istAllein && a.allein > 0 && (
+              <span
+                className="ansatz-punkte"
+                aria-label={uebersetze(sprache, `${a.allein}-mal allein`, `${a.allein} times alone`)}
+              >
                 {" " + "●".repeat(a.allein)}
               </span>
             )}
@@ -491,6 +621,7 @@ const VERDECKT = { b: 560, h: 240 };
  * covered, with „Rechnen: selbst / nur zeigen“ in its header as in the design.
  */
 export function UebungAnsatzEbene({ stand, kisten }: Plaetze["ebene"]) {
+  const [sprache] = useAppSprache();
   const a = useAnsatz(stand.id);
   const still = useStillerModus();
   // NO9c: when a solution sheet tile lies on the board, its own covered bars replace the old floating cover box.
@@ -508,10 +639,14 @@ export function UebungAnsatzEbene({ stand, kisten }: Plaetze["ebene"]) {
   return (
     <div className="uebung-verdeckt" style={{ left: k.x, top: k.y, width: k.b, height: k.h }}>
       <div className="uebung-verdeckt-kopf">
-        <span>Lösung</span>
+        <span>{uebersetze(sprache, "Lösung", "Solution")}</span>
         <UebungSelbst brett={stand.id} amKasten />
       </div>
-      <div className="uebung-verdeckt-feld">{still ? "Stiller Modus — du rechnest in Ruhe" : "Verdeckt, bis du deinen Ansatz gesagt hast"}</div>
+      <div className="uebung-verdeckt-feld">
+        {still
+          ? uebersetze(sprache, "Stiller Modus — du rechnest in Ruhe", "Quiet mode — you solve in peace")
+          : uebersetze(sprache, "Verdeckt, bis du deinen Ansatz gesagt hast", "Hidden until you state your approach")}
+      </div>
       <div className="uebung-verdeckt-knoepfe" onPointerDown={(e) => e.stopPropagation()}>
         <OrtMarke art="verdeckt" brett={stand.id} />
         <Steckplatz platz="loesung" brett={stand.id} verdeckt />

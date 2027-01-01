@@ -92,6 +92,10 @@ jobs:
             echo "typen/ ist veraltet. Lokal 'scripts/typen.sh' ausführen und das Ergebnis committen."
             exit 1
           fi
+      - name: Didaktik-Canaries (Selbsttest und Kern)
+        run: |
+          scripts/didaktik-canaries.sh --selbsttest
+          scripts/didaktik-canaries.sh --kern-nur
 
   app:
     needs: aendert
@@ -150,6 +154,9 @@ jobs:
         run: |
           cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --features abo-motor -- -D warnings
           cargo test --locked --manifest-path src-tauri/Cargo.toml --features abo-motor
+      - name: Didaktik-Canaries (App)
+        working-directory: .
+        run: scripts/didaktik-canaries.sh --app-nur
       # The release gate (release.yml) on every PR, so a broken gate or a frame that reaches
       # the IPC shows up here and not only after a tag. A debug build is enough: the webview
       # and the bundled UI are the same as in the release.

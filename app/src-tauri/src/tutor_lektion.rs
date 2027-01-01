@@ -1866,6 +1866,7 @@ pub async fn tutor_lektion_go(
     let belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let seit = Local::now().fixed_offset();
     let b = plan::beginne(&vault, &wunsch, &plan, seit).map_err(|e| e.to_string())?;
+    state.prefetch.invalidiere(&b.kopf.id);
     uebernimm_chat(&tutor, &vault, vorbereitung.as_deref(), chat.as_deref())?;
     if !nimm_vorbereitung_mit(&tutor, &vault, &b.kopf.id, chat.as_deref(), seit)? {
         drop(belegt);
@@ -1909,12 +1910,39 @@ pub async fn tutor_lektion_weiter(
     kanal: Channel<TutorStueck>,
 ) -> Result<FreiErgebnis, String> {
     let vault = aktueller_vault(&state)?;
+    if !nochmal {
+        if let Ok(Some((key, _))) = crate::tutor_prefetch::schluessel_fuer(&vault, &tutor, &brett) {
+            if let Some(hit) = state.prefetch.hole_oder_join(&key).await {
+                let index_extern_aktuell = state
+                    .such_index
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_some();
+                let erg = crate::tutor_prefetch::committen(
+                    Some(&app),
+                    &vault,
+                    &tutor,
+                    &brett,
+                    &kontext,
+                    Some(&kanal),
+                    hit,
+                    index_extern_aktuell,
+                    Local::now().fixed_offset(),
+                )?;
+                crate::tutor_prefetch::anstossen(app, brett, kontext);
+                return Ok(erg);
+            }
+        }
+    }
+    state.prefetch.invalidiere(&brett);
     let auftrag = match nochmal {
         true => plan::nochmal(&vault, &brett),
         false => plan::weiter(&vault, &brett, Local::now().fixed_offset()),
     }
     .map_err(|e| e.to_string())?;
-    frage_runde(
+    let app_nach = app.clone();
+    let kontext_nach = kontext.clone();
+    let erg = frage_runde(
         app,
         state,
         &tutor,
@@ -1924,7 +1952,9 @@ pub async fn tutor_lektion_weiter(
         false,
         Zweck::Gespraech,
     )
-    .await
+    .await?;
+    crate::tutor_prefetch::anstossen(app_nach, brett, kontext_nach);
+    Ok(erg)
 }
 
 /// Enter on „daraus mache ich drei Schritte“ in free mode (test point 12): the tutor's answer
@@ -1937,6 +1967,7 @@ pub async fn tutor_plan_frei(
     text: String,
 ) -> Result<String, String> {
     let vault = aktueller_vault(&state)?;
+    state.prefetch.invalidiere(&brett);
     let id = plan::plan_frei(&vault, &brett, &text, Local::now().fixed_offset())
         .map_err(|e| e.to_string())?;
     *tutor
@@ -1988,6 +2019,7 @@ pub async fn tutor_lektion_abschnitt(
     state: State<'_, AppState>,
     brett: String,
 ) -> Result<Option<usize>, String> {
+    state.prefetch.invalidiere(&brett);
     abschnitt_weiter(
         &aktueller_vault(&state)?,
         &brett,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { useNachVerzoegerung } from "../../sync/SyncPopover";
-import { ARTEN } from "../abgleich";
+import { artenFuer } from "../abgleich";
 import { sortierenApi, type SortierRegel, type SortierenApi } from "./api";
 import "./sortieren.css";
 
@@ -23,6 +24,9 @@ export function RegelnListe({
   /** Reports the active rule count once loaded, or `null` while loading or on error. */
   onAnzahl?: (anzahl: number | null) => void;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const arten = artenFuer(sprache);
   const [stand, setStand] = useState<LadeStand>({ art: "laedt" });
   const [loeschtId, setLoeschtId] = useState<string | null>(null);
   const [aktionsFehler, setAktionsFehler] = useState<string | null>(null);
@@ -65,30 +69,32 @@ export function RegelnListe({
   return (
     <section className="sortieren-regeln" aria-labelledby="h-sortieren-regeln">
       <h3 id="h-sortieren-regeln" className="sortieren-abschnitt-titel">
-        Gelernte Sortier-Regeln
+        {tr("Gelernte Sortier-Regeln", "Learned sorting rules")}
       </h3>
       {aktionsFehler && (
         <p className="sortieren-fehler-text" role="alert">
-          Regel konnte nicht gelöscht werden: {aktionsFehler}
+          {tr("Regel konnte nicht gelöscht werden:", "Could not delete rule:")} {aktionsFehler}
         </p>
       )}
       {stand.art === "laedt" ? (
         zeigeLaden ? (
-          <p className="gedaempft klein">Sortier-Regeln werden geladen …</p>
+          <p className="gedaempft klein">{tr("Sortier-Regeln werden geladen …", "Loading sorting rules …")}</p>
         ) : null
       ) : stand.art === "fehler" ? (
         <div className="sortieren-meldung" role="alert">
           <p className="sortieren-fehler-text">
-            Sortier-Regeln konnten nicht geladen werden: {stand.text}
+            {tr("Sortier-Regeln konnten nicht geladen werden:", "Could not load sorting rules:")} {stand.text}
           </p>
           <button type="button" onClick={() => void laden()}>
-            Erneut versuchen
+            {tr("Erneut versuchen", "Try again")}
           </button>
         </div>
       ) : stand.regeln.length === 0 ? (
         <p className="gedaempft klein">
-          Noch keine lokalen Sortier-Regeln. Über „Als Regel merken“ in einem Vorschlag legst du
-          kostenlose Regeln für künftiges Aufräumen an.
+          {tr(
+            "Noch keine lokalen Sortier-Regeln. Über „Als Regel merken“ in einem Vorschlag legst du kostenlose Regeln für künftiges Aufräumen an.",
+            'No local sorting rules yet. Use "Save as rule" in a proposal to create free rules for future cleanups.',
+          )}
         </p>
       ) : (
         <ul className="sortieren-regeln-liste">
@@ -99,16 +105,16 @@ export function RegelnListe({
                 <span className="gedaempft" aria-hidden="true">→</span>
                 <span className="mono sortieren-regel-ziel">{r.ziel_ordner || "/"}</span>
                 {r.art && (
-                  <span className="chip">{ARTEN[r.art] ?? r.art}</span>
+                  <span className="chip">{arten[r.art] ?? r.art}</span>
                 )}
               </div>
               <button
                 type="button"
                 disabled={loeschtId !== null}
-                aria-label={`Regel ${r.muster} löschen`}
+                aria-label={tr(`Regel ${r.muster} löschen`, `Delete rule ${r.muster}`)}
                 onClick={() => void loesche(r)}
               >
-                {loeschtId === r.id ? "Löscht …" : "Löschen"}
+                {loeschtId === r.id ? tr("Löscht …", "Deleting …") : tr("Löschen", "Delete")}
               </button>
             </li>
           ))}

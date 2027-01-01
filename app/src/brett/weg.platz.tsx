@@ -6,6 +6,7 @@ import { bezug, kennung } from "./stand";
 import { ueberarbeite } from "./api";
 import { legeVor, sendeAnTutor } from "../tutor/anfrage";
 import { useState, useSyncExternalStore } from "react";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { zeigeBlockQuelle } from "./pdf-leiste";
 import type { PlanPunkt } from "../../../typen/PlanPunkt";
 import type { WegPunkt } from "../../../typen/WegPunkt";
@@ -99,14 +100,19 @@ export function bedeckt(k: Kiste, kisten: Iterable<Kiste>): boolean {
 }
 
 /** „Skriptum S. 41“: the place in the script in a few words. */
-export const skriptZeile = (q: Quelle): string | null =>
+export const skriptZeile = (q: Quelle, sprache: AppSprache = leseAppSprache()): string | null =>
   q.seite
-    ? `Skriptum S. ${q.seite}`
+    ? sprache === "en"
+      ? `Script p. ${q.seite}`
+      : `Skriptum S. ${q.seite}`
     : q.abschnitt
-      ? `Skriptum: ${q.abschnitt}`
+      ? sprache === "en"
+        ? `Script: ${q.abschnitt}`
+        : `Skriptum: ${q.abschnitt}`
       : null;
 
 export function Weg({ stand, kisten }: Plaetze["ebene"]) {
+  const [sprache] = useAppSprache();
   const plan = usePlanStand(stand.id);
   const legeFehler = useSyncExternalStore(kachelFehler.abonniere, () => kachelFehler.stand(stand.id));
   const [fehler, setFehler] = useState<{ nummer: string; text: string } | null>(null);
@@ -127,7 +133,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
         {/* LK5: a step put in has no place in the plan to go on from. */}
         {!p.eingefuegt && (
           <button type="button" onClick={tu(p.nummer, () => abKachel(stand.id, n, true, undefined, abschnitt))}>
-            Von hier weiter
+            {uebersetze(sprache, "Von hier weiter", "Continue from here")}
           </button>
         )}
         {/* T6l: in the menu row, not below the tile's left corner, where the next tile's number sits. */}
@@ -136,20 +142,35 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
           type="button"
           onClick={() => {
             // KU1 for any tile: it blurs while the tutor redraws it.
-            if (sendeAnTutor({ aktion: "weiter", text: `Zeichne Kachel ${p.nummer} bitte neu, anders erklärt.` }) && p.hauptkachel) void ueberarbeite(stand.id, p.hauptkachel);
-            else setFehler({ nummer: p.nummer, text: "Der Tutor ist gerade nicht offen." });
+            if (
+              sendeAnTutor({
+                aktion: "weiter",
+                text: uebersetze(
+                  sprache,
+                  `Zeichne Kachel ${p.nummer} bitte neu, anders erklärt.`,
+                  `Please redraw tile ${p.nummer} with a different explanation.`,
+                ),
+              }) &&
+              p.hauptkachel
+            )
+              void ueberarbeite(stand.id, p.hauptkachel);
+            else
+              setFehler({
+                nummer: p.nummer,
+                text: uebersetze(sprache, "Der Tutor ist gerade nicht offen.", "The tutor is currently not open."),
+              });
           }}
         >
-          Überarbeiten
+          {uebersetze(sprache, "Überarbeiten", "Revise")}
         </button>
         {el && (
           <button type="button" onClick={() => legeVor(bezug(el), kennung(el))}>
-            Frage dazu
+            {uebersetze(sprache, "Frage dazu", "Ask about this")}
           </button>
         )}
         {rest && !p.eingefuegt && (
           <button type="button" onClick={tu(p.nummer, () => restNeu(stand.id, n, abschnitt))}>
-            Rest neu bauen
+            {uebersetze(sprache, "Rest neu bauen", "Rebuild rest")}
           </button>
         )}
         {fehler?.nummer === p.nummer && <span className="gedaempft klein">{fehler.text}</span>}
@@ -157,7 +178,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
     );
   };
   const skript = (p: Punkt) => {
-    const zeile = p.quelle && skriptZeile(p.quelle);
+    const zeile = p.quelle && skriptZeile(p.quelle, sprache);
     return (
       zeile && (
         <button type="button" className="weg-skript" onClick={() => void zeigeBlockQuelle(p.quelle!, true)}>
@@ -217,10 +238,14 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
                   {punktFehler && (
                     <>
                       <span className="weg-platzhalter-fehler" role="alert">
-                        Kachel konnte nicht gelegt werden: {punktFehler.text}
+                        {uebersetze(
+                          sprache,
+                          `Kachel konnte nicht gelegt werden: ${punktFehler.text}`,
+                          `Tile could not be placed: ${punktFehler.text}`,
+                        )}
                       </span>
                       <button type="button" onClick={() => void wiederholeKachel(stand.id).catch(() => {})}>
-                        Wiederholen
+                        {uebersetze(sprache, "Wiederholen", "Retry")}
                       </button>
                     </>
                   )}
@@ -237,17 +262,25 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
                 another or on the tile's corner; in the overview the row grows against the zoom. */}
             <div className="weg-kopf" style={{ left: x, top: y, ["--weg-b" as string]: `${b}px` }}>
               {!(uebung && p.liegt) && (
-                <span className="weg-nummer" data-zustand={p.zustand} aria-label={`Punkt ${p.nummer}`}>
+                <span
+                  className="weg-nummer"
+                  data-zustand={p.zustand}
+                  aria-label={uebersetze(sprache, `Punkt ${p.nummer}`, `Step ${p.nummer}`)}
+                >
                   {p.nummer}
                 </span>
               )}
               {p.liegt && !uebung && <span className="weg-titel">{p.titel}</span>}
-              {p.liegt && p.eingefuegt && <span className="weg-eingefuegt">eingefügt</span>}
-              {p.liegt && p.relevant && <span className="weg-pruefung">prüfungsrelevant</span>}
+              {p.liegt && p.eingefuegt && (
+                <span className="weg-eingefuegt">{uebersetze(sprache, "eingefügt", "inserted")}</span>
+              )}
+              {p.liegt && p.relevant && (
+                <span className="weg-pruefung">{uebersetze(sprache, "prüfungsrelevant", "exam-relevant")}</span>
+              )}
             </div>
             {p.liegt && p.zustand === "war_dran" && (
               <span className="weg-marke" style={{ left: x + b, top: y }}>
-                war schon dran
+                {uebersetze(sprache, "war schon dran", "already covered")}
               </span>
             )}
             {p.liegt && !uebung && menue(p)}

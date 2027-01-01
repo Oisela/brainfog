@@ -1,4 +1,4 @@
-import { uebersetze, type AppSprache } from "../../einstellungen/appSprache";
+import { leseAppSprache, uebersetze, type AppSprache } from "../../einstellungen/appSprache";
 import { lies, loesche, schreib } from "../../einstellungen/speicher";
 import type { Werkzeug } from "../werkzeug";
 
@@ -233,7 +233,7 @@ export function abonniereHandballen(fn: () => void): () => void {
 }
 
 /** Shared tooltip for palm-rejection buttons, noting automatic palm rejection after pen detection. */
-export function nurStiftTooltip(stand: HandballenStand, sprache: AppSprache = "de"): string {
+export function nurStiftTooltip(stand: HandballenStand, sprache: AppSprache = leseAppSprache()): string {
   if (stand.nurStift) {
     return uebersetze(
       sprache,

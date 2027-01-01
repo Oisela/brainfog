@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Dialog } from "../design/Dialog";
 import { notizSeiteAnlegen } from "../api";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { normalisiere } from "../lernen/liste";
 import { notizBestand, useNotizBestand } from "./bestand";
 import { treffer } from "./wechsler";
@@ -49,6 +50,8 @@ export function Schnellwechsler({ onOeffne, wechsler = notizWechsler }: Props) {
 }
 
 function Wechsler({ onOeffne, wechsler }: Required<Props>) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const { liste } = useNotizBestand();
   const [suche, setSuche] = useState("");
   const [gefilterteSuche, setGefilterteSuche] = useState("");
@@ -119,7 +122,7 @@ function Wechsler({ onOeffne, wechsler }: Required<Props>) {
       schleier
       schleierKlasse="wechsler-schleier"
       className="wechsler"
-      label="Notiz öffnen"
+      label={tr("Notiz öffnen", "Open note")}
       data-testid="wechsler"
       onSchliessen={zu}
     >
@@ -131,8 +134,8 @@ function Wechsler({ onOeffne, wechsler }: Required<Props>) {
         aria-controls={listeId}
         aria-activedescendant={anzahl > 0 ? option(aktuell) : undefined}
         aria-autocomplete="list"
-        aria-label="Titel der Notiz"
-        placeholder="Notiz suchen …"
+        aria-label={tr("Titel der Notiz", "Note title")}
+        placeholder={tr("Notiz suchen …", "Search notes …")}
         data-testid="wechsler-feld"
         value={suche}
         onChange={(e) => {
@@ -142,7 +145,7 @@ function Wechsler({ onOeffne, wechsler }: Required<Props>) {
         }}
         onKeyDown={onTaste}
       />
-      <ul className="wechsler-liste" id={listeId} role="listbox" aria-label="Notizen">
+      <ul className="wechsler-liste" id={listeId} role="listbox" aria-label={tr("Notizen", "Notes")}>
         {gefunden.map((n, i) => (
           <li
             key={`${n.id}:${n.pfad}`}
@@ -153,7 +156,7 @@ function Wechsler({ onOeffne, wechsler }: Required<Props>) {
             onMouseMove={() => setWahl(i)}
             onClick={(e) => void nimm(i, e.ctrlKey || e.metaKey)}
           >
-            <span className="wechsler-titel">{n.titel || "Ohne Titel"}</span>
+            <span className="wechsler-titel">{n.titel || tr("Ohne Titel", "Untitled")}</span>
             <span className="wechsler-pfad klein gedaempft">{n.pfad.replace(/^notizen\//, "").replace(/[^/]*$/, "")}</span>
           </li>
         ))}
@@ -166,11 +169,13 @@ function Wechsler({ onOeffne, wechsler }: Required<Props>) {
             onMouseMove={() => setWahl(gefunden.length)}
             onClick={(e) => void nimm(gefunden.length, e.ctrlKey || e.metaKey)}
           >
-            <span className="wechsler-titel">Neue Notiz „{titel}“</span>
+            <span className="wechsler-titel">{tr(`Neue Notiz „${titel}“`, `New note "${titel}"`)}</span>
           </li>
         )}
       </ul>
-      {liste && anzahl === 0 && <p className="klein gedaempft wechsler-leer">Noch keine Notiz.</p>}
+      {liste && anzahl === 0 && (
+        <p className="klein gedaempft wechsler-leer">{tr("Noch keine Notiz.", "No notes yet.")}</p>
+      )}
       {fehler && (
         <p className="klein fehler" role="alert">
           {fehler}
@@ -178,7 +183,9 @@ function Wechsler({ onOeffne, wechsler }: Required<Props>) {
       )}
       <p className="wechsler-fuss klein gedaempft">
         <kbd>↑</kbd>
-        <kbd>↓</kbd> wählen · <kbd>Enter</kbd> öffnen · <kbd>Strg+Enter</kbd> im neuen Tab · <kbd>Esc</kbd> schließen
+        <kbd>↓</kbd> {tr("wählen", "select")} · <kbd>Enter</kbd> {tr("öffnen", "open")} ·{" "}
+        <kbd>{tr("Strg+Enter", "Ctrl+Enter")}</kbd> {tr("im neuen Tab", "in new tab")} · <kbd>Esc</kbd>{" "}
+        {tr("schließen", "close")}
       </p>
     </Dialog>
   );

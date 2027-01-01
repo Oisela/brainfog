@@ -1,3 +1,4 @@
+import { leseAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import { lies, loesche, schreib } from "../../einstellungen/speicher";
 
 export type LatexPanelId = "gliederung" | "editor" | "pdf";
@@ -9,6 +10,16 @@ export const PANEL_NAMEN: Record<LatexPanelId, string> = {
   editor: ".tex-Editor",
   pdf: "PDF-Vorschau",
 };
+
+const PANEL_NAMEN_EN: Record<LatexPanelId, string> = {
+  gliederung: "Outline",
+  editor: ".tex editor",
+  pdf: "PDF preview",
+};
+
+export function panelNamenFuer(sprache: AppSprache = leseAppSprache()): Record<LatexPanelId, string> {
+  return sprache === "en" ? PANEL_NAMEN_EN : PANEL_NAMEN;
+}
 
 export const LAYOUT_GRENZEN = {
   gliederungMin: 120,

@@ -1,14 +1,26 @@
 import { useState, type FormEvent } from "react";
 import { Dialog } from "../../design/Dialog";
+import { uebersetze, useAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import type { VorlageArt } from "./api";
 
 /** The L1 templates (`lern_core::latex::vorlagen`) in the order of the core. */
-const VORLAGEN: { art: VorlageArt; name: string; text: string }[] = [
+const VORLAGEN_DE: { art: VorlageArt; name: string; text: string }[] = [
   { art: "minimal", name: "Leer", text: "Nur das Grundgerüst" },
   { art: "laborprotokoll", name: "Laborprotokoll", text: "Ziel, Aufbau, Messung, Auswertung, Literatur" },
   { art: "hausuebung", name: "Übungsabgabe", text: "Aufgaben mit Lösungen" },
   { art: "seminararbeit", name: "Wissenschaftliche Arbeit", text: "Abschlussarbeit mit Kapiteln und Literatur" },
 ];
+
+const VORLAGEN_EN: { art: VorlageArt; name: string; text: string }[] = [
+  { art: "minimal", name: "Empty", text: "Basic skeleton only" },
+  { art: "laborprotokoll", name: "Lab report", text: "Goal, setup, measurement, analysis, references" },
+  { art: "hausuebung", name: "Homework", text: "Exercises with solutions" },
+  { art: "seminararbeit", name: "Academic paper", text: "Paper with chapters and references" },
+];
+
+function vorlagenFuer(sprache: AppSprache) {
+  return sprache === "en" ? VORLAGEN_EN : VORLAGEN_DE;
+}
 
 interface Props {
   /** The folder it lands in, as shown in the tree (`""` the vault's top). */
@@ -20,6 +32,8 @@ interface Props {
 
 /** „Neues LaTeX-Projekt“: name and template; the project folder gets the name. */
 export function LatexNeuDialog({ ort, onAnlegen, onSchliessen }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [titel, setTitel] = useState("");
   const [vorlage, setVorlage] = useState<VorlageArt>("laborprotokoll");
   const [laeuft, setLaeuft] = useState(false);
@@ -42,15 +56,23 @@ export function LatexNeuDialog({ ort, onAnlegen, onSchliessen }: Props) {
   return (
     <Dialog aria-labelledby="latex-neu-titel" onSchliessen={onSchliessen} portal>
       <form className="latex-neu" onSubmit={(e) => void anlegen(e)}>
-        <h2 id="latex-neu-titel">Neues LaTeX-Projekt</h2>
-        <p className="klein gedaempft">In {ort || "der obersten Ebene"}</p>
+        <h2 id="latex-neu-titel">{tr("Neues LaTeX-Projekt", "New LaTeX project")}</h2>
+        <p className="klein gedaempft">
+          {tr(`In ${ort || "der obersten Ebene"}`, `In ${ort || "top level"}`)}
+        </p>
         <label>
-          Projektname
-          <input type="text" autoFocus value={titel} onChange={(e) => setTitel(e.target.value)} placeholder="z. B. Pendel-Protokoll" />
+          {tr("Projektname", "Project name")}
+          <input
+            type="text"
+            autoFocus
+            value={titel}
+            onChange={(e) => setTitel(e.target.value)}
+            placeholder={tr("z. B. Pendel-Protokoll", "e.g. Pendulum Lab Report")}
+          />
         </label>
         <fieldset>
-          <legend>Vorlage</legend>
-          {VORLAGEN.map((v) => (
+          <legend>{tr("Vorlage", "Template")}</legend>
+          {vorlagenFuer(sprache).map((v) => (
             <label key={v.art} className="latex-neu-vorlage">
               <input type="radio" name="latex-vorlage" value={v.art} checked={vorlage === v.art} onChange={() => setVorlage(v.art)} />
               <span>
@@ -66,10 +88,10 @@ export function LatexNeuDialog({ ort, onAnlegen, onSchliessen }: Props) {
         )}
         <p className="latex-neu-knoepfe">
           <button type="button" onClick={onSchliessen}>
-            Abbrechen
+            {tr("Abbrechen", "Cancel")}
           </button>
           <button type="submit" className="primaer" disabled={!titel.trim() || laeuft}>
-            Anlegen
+            {tr("Anlegen", "Create")}
           </button>
         </p>
       </form>
@@ -79,11 +101,13 @@ export function LatexNeuDialog({ ort, onAnlegen, onSchliessen }: Props) {
 
 /** The empty state: no `.tex` anywhere yet, and the way to the first project. */
 export function LatexLeer({ onNeu }: { onNeu: () => void }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
     <div className="latex-leer">
-      <p className="gedaempft">Noch keine LaTeX-Projekte.</p>
+      <p className="gedaempft">{tr("Noch keine LaTeX-Projekte.", "No LaTeX projects yet.")}</p>
       <button type="button" onClick={onNeu}>
-        Neues LaTeX-Projekt
+        {tr("Neues LaTeX-Projekt", "New LaTeX project")}
       </button>
     </div>
   );

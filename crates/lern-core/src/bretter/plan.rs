@@ -2849,6 +2849,119 @@ pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
     Ok(a)
 }
 
+/// Target of a speculative background prefetch for the next „Weiter“ click (Karte 3358).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PrefetchZiel {
+    /// Lesson or free-plan step `(schritt, teil)`.
+    LektionSchritt { schritt: usize, teil: Option<usize> },
+    /// Exercise next part `(schritt, teil)`.
+    UebungPunkt { schritt: usize, teil: Option<usize> },
+    /// Exercise next calculation line within `(schritt, teil)`.
+    UebungZeile {
+        schritt: usize,
+        teil: Option<usize>,
+        zeile_nr: usize,
+    },
+    /// Exercise „Theorie zuerst“ step `nr` within `(schritt, teil)`.
+    UebungTheorie {
+        schritt: usize,
+        teil: Option<usize>,
+        nr: usize,
+    },
+    /// Exercise transition after the last „Theorie zuerst“ step within `(schritt, teil)`.
+    UebungNachTheorie { schritt: usize, teil: Option<usize> },
+}
+
+/// Write-free preview of the next „Weiter“ order for `brett`, without mutating the board log or
+/// stage (Karte 3358). Returns `Ok(None)` when no plan runs, the plan ends on the next click, a
+/// prepared `wb_abschnitt` already covers the next step, or an open approach prompt (`ansatz_offen`)
+/// waits for learner input.
+pub fn naechster_auftrag_vorschau(
+    vault: &Vault,
+    brett: &str,
+) -> Result<Option<(PrefetchZiel, String)>> {
+    let Some(l) = laufend(vault, brett)? else {
+        return Ok(None);
+    };
+    if l.ablauf == "uebung" {
+        return super::uebung::naechster_auftrag_vorschau(vault, brett);
+    }
+    let Some((s, t)) = naechster(&l) else {
+        return Ok(None);
+    };
+    let log = protokoll::lesen(vault, Some(brett))?;
+    if hat_vorbereiteten_abschnitt(vault, &l, &log, s)? {
+        return Ok(None);
+    }
+    let mut a = auftrag(vault, brett, &l, s, t, false)?;
+    mit_skriptum_vorschau(
+        vault,
+        brett,
+        &l,
+        s,
+        t,
+        &mut a,
+        chrono::Local::now().fixed_offset(),
+    )?;
+    Ok(Some((
+        PrefetchZiel::LektionSchritt {
+            schritt: s,
+            teil: t,
+        },
+        a,
+    )))
+}
+
+/// Read-only counterpart of [`mit_skriptum`]: appends the same script hint to `auftrag` without
+/// touching the stage (`zeige_gerahmt`).
+fn mit_skriptum_vorschau(
+    vault: &Vault,
+    brett: &str,
+    l: &Lauf,
+    s: usize,
+    t: Option<usize>,
+    auftrag: &mut String,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    let zu = zuletzt_gezeigt(vault, brett, &l.plan)?.is_some()
+        && buehne::zustand_frisch(vault, jetzt).is_some_and(|z| z.pdf.is_none());
+    if zu {
+        for id in l.quellen.iter().filter_map(quelle_ort) {
+            if let Some((pfad, _)) = datei_von(vault, id)? {
+                *auftrag = auftrag.replace(&zeige_pdf(&pfad), "");
+            }
+        }
+        auftrag.push_str(
+            "\nDie PDF hat er geschlossen: die Lektion läuft ohne sie weiter, die Kachel trägt \
+             alles selbst. Öffne sie mit `zeige_pdf` nur, wenn eine Stelle oder Abbildung daraus \
+             wirklich hilft.",
+        );
+        return Ok(());
+    }
+    let Some((pfad, q, zeile)) = stelle(vault, brett, l, s, t)? else {
+        if let Some((pfad, seite)) = zuletzt_gezeigt(vault, brett, &l.plan)? {
+            let name = dateiname(&pfad);
+            *auftrag = auftrag.replace(&zeige_pdf(&pfad), "");
+            auftrag.push_str(&format!(
+                "\nRechts bleibt {name} auf Seite {seite}; dafür kein `zeige_pdf`."
+            ));
+        }
+        return Ok(());
+    };
+    let name = dateiname(&pfad);
+    let rahmen = if zeile.is_some() {
+        ", die Stelle eingerahmt"
+    } else {
+        ""
+    };
+    *auftrag = auftrag.replace(&zeige_pdf(&pfad), "");
+    auftrag.push_str(&format!(
+        "\nRechts steht {name} schon auf Seite {}{rahmen}; dafür kein `zeige_pdf`.",
+        q.seite.unwrap_or(1)
+    ));
+    Ok(())
+}
+
 /// The script goes along by itself (test point 4; Z2: the tutor opened it late or on the wrong
 /// page): the place of the dot ([`stelle`]) goes to the stage, its line framed, and the order
 /// says so. Back comes the place for `wb_schritt`. A stage that cannot show it costs nothing.
@@ -4417,3 +4530,93 @@ pub mod zwischen;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod prefetch_tests {
+    use super::*;
+    use chrono::Local;
+
+    fn test_vault_und_brett(plan_text: &str) -> (tempfile::TempDir, Vault, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir(drive.path().join("T3")).unwrap();
+        let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+        dateien::schalter_setzen(&v, vid, "T3", dateien::Schalter::Cortex, true).unwrap();
+        let wunsch: LektionWunsch = serde_json::from_value(json!({
+            "cortex": "T3",
+            "was": "Gauß",
+            "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}
+        }))
+        .unwrap();
+        let plan = plan_aus(plan_text).unwrap();
+        let b = beginne(&v, &wunsch, &plan, Local::now().fixed_offset()).unwrap();
+        (dir, v, b.kopf.id)
+    }
+
+    #[test]
+    fn vorschau_mutiert_board_log_nicht_und_endet_bei_plan_ende() {
+        let (_dir, v, brett) = test_vault_und_brett("Titel: Gauß\n1. Fluss\n2. Divergenz");
+        let log_vorher = protokoll::lesen(&v, Some(&brett)).unwrap().len();
+        let (ziel, auftrag) = naechster_auftrag_vorschau(&v, &brett).unwrap().unwrap();
+        assert_eq!(
+            ziel,
+            PrefetchZiel::LektionSchritt {
+                schritt: 0,
+                teil: None
+            }
+        );
+        assert!(!auftrag.is_empty());
+        assert_eq!(
+            protokoll::lesen(&v, Some(&brett)).unwrap().len(),
+            log_vorher,
+            "preview must not append to board log"
+        );
+
+        let jetzt = Local::now().fixed_offset();
+        weiter(&v, &brett, jetzt).unwrap();
+        let (ziel2, _) = naechster_auftrag_vorschau(&v, &brett).unwrap().unwrap();
+        assert_eq!(
+            ziel2,
+            PrefetchZiel::LektionSchritt {
+                schritt: 1,
+                teil: None
+            }
+        );
+        weiter(&v, &brett, jetzt).unwrap();
+        // Plan ends on next Weiter -> no prefetch.
+        assert!(naechster_auftrag_vorschau(&v, &brett).unwrap().is_none());
+    }
+
+    #[test]
+    fn vorschau_ueberspringt_vorbereiteten_wb_abschnitt() {
+        let (_dir, v, brett) = test_vault_und_brett("Titel: Gauß\n1. Fluss\n2. Divergenz");
+        let plan_id = laufender_plan(&v, &brett).unwrap().unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let seite = r#"<div data-schritt="1" data-teil="a">A</div>"#;
+        let n = crate::tafeln::neu(
+            &v,
+            "Fluss",
+            crate::tafeln::Quelle::Geruest(seite),
+            None,
+            &[],
+            jetzt,
+        )
+        .unwrap();
+        let tafel = crate::tafeln::schreiben(&v, &n).unwrap().id;
+        let e = json!({
+            "art": "wb_abschnitt",
+            "plan": plan_id,
+            "punkt": 0,
+            "tafel": tafel,
+            "drehbuch": [{"satz": "Hallo"}]
+        });
+        protokoll::schreibe(&v, e.as_object().cloned().unwrap(), jetzt).unwrap();
+
+        assert!(
+            naechster_auftrag_vorschau(&v, &brett).unwrap().is_none(),
+            "prepared wb_abschnitt step must not trigger LLM prefetch"
+        );
+    }
+}

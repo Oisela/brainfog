@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Hilfe } from "../design/Hilfe";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { useNachVerzoegerung } from "../sync/SyncPopover";
 import { RahmenKalibrierung } from "./RahmenKalibrierung";
 import {
@@ -13,11 +14,13 @@ import {
 } from "./typen";
 import "./kamera.css";
 
-const MODI: ReadonlyArray<{ wert: KameraModus; label: string }> = [
-  { wert: "manuell", label: "Manuell" },
-  { wert: "auto", label: "Auto" },
-  { wert: "live", label: "Live" },
-];
+function modiFuer(sprache: AppSprache): ReadonlyArray<{ wert: KameraModus; label: string }> {
+  return [
+    { wert: "manuell", label: uebersetze(sprache, "Manuell", "Manual") },
+    { wert: "auto", label: "Auto" },
+    { wert: "live", label: "Live" },
+  ];
+}
 
 function formatiereUhrzeit(zeitstempel: number): string {
   const d = new Date(zeitstempel);
@@ -28,27 +31,30 @@ function formatiereUhrzeit(zeitstempel: number): string {
 }
 
 function formatiereZuletztGesendet(
+  sprache: AppSprache,
   gesendetVorS?: number | null,
   gesendetAm?: number | null,
 ): { text: string; tooltip?: string } {
   const hatZeitstempel = typeof gesendetAm === "number" && Number.isFinite(gesendetAm);
   const uhrzeit = hatZeitstempel ? formatiereUhrzeit(gesendetAm) : null;
-  const tooltip = uhrzeit ? `Zuletzt gesendet um ${uhrzeit} Uhr` : undefined;
+  const tooltip = uhrzeit
+    ? uebersetze(sprache, `Zuletzt gesendet um ${uhrzeit} Uhr`, `Last sent at ${uhrzeit}`)
+    : undefined;
 
   if (typeof gesendetVorS === "number" && Number.isFinite(gesendetVorS) && gesendetVorS >= 0) {
     const sek = Math.round(gesendetVorS);
     const relativ =
       sek < 60
-        ? `vor ${sek} s`
+        ? uebersetze(sprache, `vor ${sek} s`, `${sek} s ago`)
         : sek < 3600
-          ? `vor ${Math.floor(sek / 60)} min`
-          : `vor ${Math.floor(sek / 3600)} h`;
-    return { text: `Zuletzt gesendet: ${relativ}`, tooltip };
+          ? uebersetze(sprache, `vor ${Math.floor(sek / 60)} min`, `${Math.floor(sek / 60)} min ago`)
+          : uebersetze(sprache, `vor ${Math.floor(sek / 3600)} h`, `${Math.floor(sek / 3600)} h ago`);
+    return { text: `${uebersetze(sprache, "Zuletzt gesendet", "Last sent")}: ${relativ}`, tooltip };
   }
   if (uhrzeit) {
-    return { text: `Zuletzt gesendet: ${uhrzeit}`, tooltip };
+    return { text: `${uebersetze(sprache, "Zuletzt gesendet", "Last sent")}: ${uhrzeit}`, tooltip };
   }
-  return { text: "Noch nicht gesendet" };
+  return { text: uebersetze(sprache, "Noch nicht gesendet", "Not sent yet") };
 }
 
 export interface KameraPanelProps {
@@ -107,7 +113,7 @@ export function KameraPanel({
   liveBildUrl = null,
   videoStream = null,
   laedt = false,
-  ladeText = "Verbinde Kamera …",
+  ladeText,
   fehler = null,
   aufnahmeFehler = null,
   hinweis = null,
@@ -126,14 +132,17 @@ export function KameraPanel({
   onSpiegeln,
   onEigenesFenster,
 }: KameraPanelProps) {
+  const [sprache] = useAppSprache();
   const [kalibrieren, setKalibrieren] = useState(false);
   const [zeigeLetztes, setZeigeLetztes] = useState(true);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const zeigeLaden = useNachVerzoegerung(laedt, 200);
-  const anzeige = statusAnzeige(status, gesendetVorS);
-  const modusLabel = MODI.find((m) => m.wert === modus)?.label ?? modus;
-  const zuletztGesendet = formatiereZuletztGesendet(gesendetVorS, gesendetAm);
+  const anzeige = statusAnzeige(status, gesendetVorS, sprache);
+  const modi = modiFuer(sprache);
+  const modusLabel = modi.find((m) => m.wert === modus)?.label ?? modus;
+  const zuletztGesendet = formatiereZuletztGesendet(sprache, gesendetVorS, gesendetAm);
   const hatBildWerkzeuge = Boolean(onDrehen || onSpiegeln || onKontrastWechsel);
+  const effektiverLadeText = ladeText ?? uebersetze(sprache, "Verbinde Kamera …", "Connecting camera …");
 
   // Ref callback re-attaches `srcObject` whenever `<video>` remounts (e.g. after leaving
   // calibration or finishing a loading/error state) without requiring `videoStream` to change.
@@ -163,13 +172,13 @@ export function KameraPanel({
     return (
       <div className="kamera-waehler">
         <select
-          aria-label="Kamera wählen"
+          aria-label={uebersetze(sprache, "Kamera wählen", "Select camera")}
           value={gewaehlteKamera}
           disabled={kameras.length === 0 || laedt}
           onChange={(e) => onKameraWaehlen(e.target.value)}
         >
           {kameras.length === 0 ? (
-            <option value="">Standard-Kamera</option>
+            <option value="">{uebersetze(sprache, "Standard-Kamera", "Default camera")}</option>
           ) : (
             kameras.map((k) => (
               <option key={k.id} value={k.id}>
@@ -183,10 +192,13 @@ export function KameraPanel({
   }
 
   return (
-    <section className="karte kamera-panel" aria-label="Whiteboard-Kamera">
+    <section
+      className="karte kamera-panel"
+      aria-label={uebersetze(sprache, "Whiteboard-Kamera", "Whiteboard camera")}
+    >
       <header className="kamera-kopf">
         <div className="kamera-kopf-links">
-          <h3 className="kamera-titel">Whiteboard-Kamera</h3>
+          <h3 className="kamera-titel">{uebersetze(sprache, "Whiteboard-Kamera", "Whiteboard camera")}</h3>
           <span className={anzeige.klasse}>{anzeige.text}</span>
         </div>
         {status !== "aus" && !fehler && (
@@ -194,11 +206,11 @@ export function KameraPanel({
             {kameraAuswahl()}
             {onEigenesFenster && (
               <button type="button" onClick={onEigenesFenster}>
-                Eigenes Fenster
+                {uebersetze(sprache, "Eigenes Fenster", "Pop out window")}
               </button>
             )}
             <button type="button" onClick={onKameraAus}>
-              Kamera aus
+              {uebersetze(sprache, "Kamera aus", "Camera off")}
             </button>
           </div>
         )}
@@ -210,7 +222,7 @@ export function KameraPanel({
           <p className="klein gedaempft">{fehler.hinweis}</p>
           <div className="zeile-knoepfe">
             <button type="button" className="primaer" onClick={onErneutPruefen}>
-              Erneut prüfen
+              {uebersetze(sprache, "Erneut prüfen", "Check again")}
             </button>
           </div>
         </div>
@@ -219,21 +231,24 @@ export function KameraPanel({
           {zeigeLaden && (
             <span className="kamera-laden-zeile">
               <span className="dreht" aria-hidden="true" />
-              {ladeText}
+              {effektiverLadeText}
             </span>
           )}
         </div>
       ) : status === "aus" ? (
         <div className="kamera-leer">
-          <p>Keine Kamera aktiv</p>
+          <p>{uebersetze(sprache, "Keine Kamera aktiv", "No camera active")}</p>
           <p className="klein gedaempft">
-            Wähle deine Webcam oder virtuelle Handy-Kamera und rahme dein physisches Whiteboard
-            ein.
+            {uebersetze(
+              sprache,
+              "Wähle deine Webcam oder virtuelle Handy-Kamera und rahme dein physisches Whiteboard ein.",
+              "Choose your webcam or virtual phone camera and frame your physical whiteboard.",
+            )}
           </p>
           <div className="zeile">
             {kameraAuswahl()}
             <button type="button" className="primaer" onClick={onKameraStarten}>
-              Kamera starten
+              {uebersetze(sprache, "Kamera starten", "Start camera")}
             </button>
           </div>
         </div>
@@ -251,10 +266,20 @@ export function KameraPanel({
       ) : (
         <>
           <div className="kamera-datenschutz">
-            <span>Nur der markierte Rahmen wird gesendet · kein Video gespeichert</span>
+            <span>
+              {uebersetze(
+                sprache,
+                "Nur der markierte Rahmen wird gesendet · kein Video gespeichert",
+                "Only the framed area is sent · no video is stored",
+              )}
+            </span>
             <Hilfe
-              name="Datenschutz-Zuschnitt"
-              text="Vor dem Senden wird dein Kamerabild lokal anhand deiner vier Ecken zugeschnitten und entzerrt. Alles außerhalb des Rahmens verlässt deinen Rechner nicht."
+              name={uebersetze(sprache, "Datenschutz-Zuschnitt", "Privacy crop")}
+              text={uebersetze(
+                sprache,
+                "Vor dem Senden wird dein Kamerabild lokal anhand deiner vier Ecken zugeschnitten und entzerrt. Alles außerhalb des Rahmens verlässt deinen Rechner nicht.",
+                "Before sending, your camera image is cropped and rectified locally using your four corners. Nothing outside the frame leaves your computer.",
+              )}
             />
           </div>
 
@@ -270,12 +295,16 @@ export function KameraPanel({
             ) : liveBildUrl ? (
               <img
                 src={liveBildUrl}
-                alt="Aktuelle Kamera-Vorschau"
+                alt={uebersetze(sprache, "Aktuelle Kamera-Vorschau", "Current camera preview")}
                 className="kamera-vorschau-bild"
               />
             ) : (
               <span className="kamera-vorschau-leer">
-                Kamera aktiv · bereit für „Jetzt schauen“
+                {uebersetze(
+                  sprache,
+                  "Kamera aktiv · bereit für „Jetzt schauen“",
+                  "Camera active · ready for “Look now”",
+                )}
               </span>
             )}
           </div>
@@ -293,13 +322,28 @@ export function KameraPanel({
           )}
 
           <div className="kamera-kurzinfo">
-            <div className="kamera-badges" aria-label="Aktiver Kamera-Zustand">
-              <span className="chip">Modus: {modusLabel}</span>
+            <div
+              className="kamera-badges"
+              aria-label={uebersetze(sprache, "Aktiver Kamera-Zustand", "Active camera state")}
+            >
+              <span className="chip">
+                {uebersetze(sprache, "Modus", "Mode")}: {modusLabel}
+              </span>
               {drehungGrad !== 0 && (
-                <span className="chip kamera-badge-aktiv">Drehung {drehungGrad}°</span>
+                <span className="chip kamera-badge-aktiv">
+                  {uebersetze(sprache, "Drehung", "Rotation")} {drehungGrad}°
+                </span>
               )}
-              {spiegeln && <span className="chip kamera-badge-aktiv">Gespiegelt</span>}
-              {kontrastAn && <span className="chip kamera-badge-aktiv">Kontrast an</span>}
+              {spiegeln && (
+                <span className="chip kamera-badge-aktiv">
+                  {uebersetze(sprache, "Gespiegelt", "Mirrored")}
+                </span>
+              )}
+              {kontrastAn && (
+                <span className="chip kamera-badge-aktiv">
+                  {uebersetze(sprache, "Kontrast an", "Contrast on")}
+                </span>
+              )}
             </div>
             <span className="kamera-gesendet" title={zuletztGesendet.tooltip}>
               {zuletztGesendet.text}
@@ -308,10 +352,14 @@ export function KameraPanel({
 
           <div className="kamera-steuerung">
             <button type="button" className="primaer" onClick={onJetztSchauen}>
-              Jetzt schauen
+              {uebersetze(sprache, "Jetzt schauen", "Look now")}
             </button>
-            <div className="auswahl" role="group" aria-label="Kamera-Modus">
-              {MODI.map((m) => (
+            <div
+              className="auswahl"
+              role="group"
+              aria-label={uebersetze(sprache, "Kamera-Modus", "Camera mode")}
+            >
+              {modi.map((m) => (
                 <button
                   key={m.wert}
                   type="button"
@@ -326,16 +374,24 @@ export function KameraPanel({
 
           <div className="kamera-werkzeuge">
             {hatBildWerkzeuge && (
-              <div className="kamera-werkzeug-gruppe" role="group" aria-label="Bild-Werkzeuge">
+              <div
+                className="kamera-werkzeug-gruppe"
+                role="group"
+                aria-label={uebersetze(sprache, "Bild-Werkzeuge", "Image tools")}
+              >
                 {onDrehen && (
                   <button
                     type="button"
                     className="kamera-werkzeug-knopf"
                     aria-pressed={drehungGrad !== 0}
                     onClick={onDrehen}
-                    title={`Bild um 90° drehen (aktuell ${drehungGrad}°)`}
+                    title={uebersetze(
+                      sprache,
+                      `Bild um 90° drehen (aktuell ${drehungGrad}°)`,
+                      `Rotate image by 90° (currently ${drehungGrad}°)`,
+                    )}
                   >
-                    Drehen ({drehungGrad}°)
+                    {uebersetze(sprache, "Drehen", "Rotate")} ({drehungGrad}°)
                   </button>
                 )}
                 {onSpiegeln && (
@@ -344,9 +400,15 @@ export function KameraPanel({
                     className="kamera-werkzeug-knopf"
                     aria-pressed={spiegeln}
                     onClick={onSpiegeln}
-                    title={spiegeln ? "Spiegelung aufheben" : "Bild horizontal spiegeln"}
+                    title={
+                      spiegeln
+                        ? uebersetze(sprache, "Spiegelung aufheben", "Unmirror image")
+                        : uebersetze(sprache, "Bild horizontal spiegeln", "Mirror image horizontally")
+                    }
                   >
-                    {spiegeln ? "Gespiegelt" : "Spiegeln"}
+                    {spiegeln
+                      ? uebersetze(sprache, "Gespiegelt", "Mirrored")
+                      : uebersetze(sprache, "Spiegeln", "Mirror")}
                   </button>
                 )}
                 {onKontrastWechsel && (
@@ -357,47 +419,58 @@ export function KameraPanel({
                     onClick={() => onKontrastWechsel(!kontrastAn)}
                     title={
                       kontrastAn
-                        ? "Whiteboard-Kontrast ausschalten"
-                        : "Whiteboard-Kontrast einschalten"
+                        ? uebersetze(sprache, "Whiteboard-Kontrast ausschalten", "Turn off whiteboard contrast")
+                        : uebersetze(sprache, "Whiteboard-Kontrast einschalten", "Turn on whiteboard contrast")
                     }
                   >
-                    Kontrast
+                    {uebersetze(sprache, "Kontrast", "Contrast")}
                   </button>
                 )}
               </div>
             )}
-            <div className="kamera-werkzeug-gruppe" role="group" aria-label="Rahmen und Foto">
+            <div
+              className="kamera-werkzeug-gruppe"
+              role="group"
+              aria-label={uebersetze(sprache, "Rahmen und Foto", "Frame and photo")}
+            >
               <button type="button" onClick={() => setKalibrieren(true)}>
-                Rahmen kalibrieren
+                {uebersetze(sprache, "Rahmen kalibrieren", "Calibrate frame")}
               </button>
               <button type="button" onClick={onAlsFotoSpeichern}>
-                Als Foto speichern
+                {uebersetze(sprache, "Als Foto speichern", "Save as photo")}
               </button>
             </div>
           </div>
 
           <div className="kamera-letztes">
             <div className="kamera-letztes-kopf">
-              <span className="etikett">Letztes gesendetes Bild</span>
+              <span className="etikett">
+                {uebersetze(sprache, "Letztes gesendetes Bild", "Last sent image")}
+              </span>
               <button
                 type="button"
                 className="verweis"
                 onClick={() => setZeigeLetztes((v) => !v)}
               >
-                {zeigeLetztes ? "Ausblenden" : "Anzeigen"}
+                {zeigeLetztes
+                  ? uebersetze(sprache, "Ausblenden", "Hide")
+                  : uebersetze(sprache, "Anzeigen", "Show")}
               </button>
             </div>
             {zeigeLetztes &&
               (letztesBildUrl ? (
                 <img
                   src={letztesBildUrl}
-                  alt="Letztes gesendetes Whiteboard-Bild"
+                  alt={uebersetze(sprache, "Letztes gesendetes Whiteboard-Bild", "Last sent whiteboard image")}
                   className="kamera-letztes-bild"
                 />
               ) : (
                 <p className="klein gedaempft">
-                  Noch kein Bild gesendet. Klicke auf „Jetzt schauen“, um das zugeschnittene
-                  Whiteboard zu prüfen.
+                  {uebersetze(
+                    sprache,
+                    "Noch kein Bild gesendet. Klicke auf „Jetzt schauen“, um das zugeschnittene Whiteboard zu prüfen.",
+                    "No image sent yet. Click “Look now” to check the cropped whiteboard.",
+                  )}
                 </p>
               ))}
           </div>

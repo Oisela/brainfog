@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { appLocale, leseAppSprache, pl, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import {
   schreibenAuftragSpeichern,
   schreibenAuftragTexte,
@@ -11,17 +12,27 @@ import {
   type SchreibUebWort,
 } from "./api";
 
-/** "25. 1. 2027" from "2027-01-25"; anything else as it is. */
-export function faelligWort(iso: string | null): string {
+/** "25. 1. 2027" (DE) or "Jan 25, 2027" (EN) from "2027-01-25"; anything else as it is. */
+export function faelligWort(iso: string | null, sprache: AppSprache = leseAppSprache()): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso ?? "");
-  return m ? `${Number(m[3])}. ${Number(m[2])}. ${m[1]}` : (iso ?? "");
+  if (!m) return iso ?? "";
+  if (sprache === "en") {
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    return new Intl.DateTimeFormat(appLocale("en"), { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(d);
+  }
+  return `${Number(m[3])}. ${Number(m[2])}. ${m[1]}`;
 }
 
-/** "300 bis 800 Wörter ohne Literaturverzeichnis", or what is given; `null` without limits. */
-export function grenzenText(min: number | null, max: number | null): string | null {
+/** "300 bis 800 Wörter ohne Literaturverzeichnis" / "300 to 800 words without references", or what is given; `null` without limits. */
+export function grenzenText(min: number | null, max: number | null, sprache: AppSprache = leseAppSprache()): string | null {
   if (min === null && max === null) return null;
-  const wo = min !== null && max !== null ? `${min} bis ${max}` : min !== null ? `mindestens ${min}` : `höchstens ${max}`;
-  return `${wo} Wörter ohne Literaturverzeichnis`;
+  const wo =
+    min !== null && max !== null
+      ? uebersetze(sprache, `${min} bis ${max}`, `${min} to ${max}`)
+      : min !== null
+        ? uebersetze(sprache, `mindestens ${min}`, `at least ${min}`)
+        : uebersetze(sprache, `höchstens ${max}`, `at most ${max}`);
+  return uebersetze(sprache, `${wo} Wörter ohne Literaturverzeichnis`, `${wo} words without references`);
 }
 
 const HAKEN = (
@@ -48,22 +59,23 @@ function Punkt({ ok, was, stand }: { ok: boolean; was: string; stand: React.Reac
 }
 
 /** What one point says about itself: checked by „Überdenken“ (A4) or not yet. */
-function standText(p: SchreibAuftragStand["punkte"][number]): string {
-  const alt = p.veraltet ? " (der Text hat sich seitdem geändert)" : "";
+function standText(p: SchreibAuftragStand["punkte"][number], sprache: AppSprache): string {
+  const alt = p.veraltet
+    ? uebersetze(sprache, " (der Text hat sich seitdem geändert)", " (the text changed since then)")
+    : "";
   switch (p.stand) {
     case "erfuellt":
-      return `erfüllt${alt}`;
+      return `${uebersetze(sprache, "erfüllt", "met")}${alt}`;
     case "offen":
-      return `fehlt noch${p.frage ? `: ${p.frage}` : ""}${alt}`;
+      return `${uebersetze(sprache, "fehlt noch", "still missing")}${p.frage ? `: ${p.frage}` : ""}${alt}`;
     case "unklar":
-      return `unklar${p.frage ? `: ${p.frage}` : ""}${alt}`;
+      return `${uebersetze(sprache, "unklar", "unclear")}${p.frage ? `: ${p.frage}` : ""}${alt}`;
     default:
-      return "noch nicht geprüft";
+      return uebersetze(sprache, "noch nicht geprüft", "not checked yet");
   }
 }
 
-const FILTER = { alle: "Alle", offen: "Offen", erledigt: "Erledigt" };
-type Filter = keyof typeof FILTER;
+type Filter = "alle" | "offen" | "erledigt";
 
 interface AuftragProps {
   /** The title of the text, for the line under the heading. */
@@ -74,15 +86,29 @@ interface AuftragProps {
 
 /** The assignment at the margin: where every point stands, the count from the app. */
 export function AuftragListe({ titel, stand, onAendern }: AuftragProps) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const filterLabels: Record<Filter, string> = {
+    alle: tr("Alle", "All"),
+    offen: tr("Offen", "Open"),
+    erledigt: tr("Erledigt", "Done"),
+  };
   const [wahl, setWahl] = useState<Filter>("alle");
-  const grenzen = stand && grenzenText(stand.auftrag.woerter_min, stand.auftrag.woerter_max);
+  const grenzen = stand && grenzenText(stand.auftrag.woerter_min, stand.auftrag.woerter_max, sprache);
   // Done is only a verdict on the text of now: an outdated one has to be checked again.
-  const eintraege = (stand?.punkte ?? []).map((p) => ({ was: p.punkt, ok: p.stand === "erfuellt" && !p.veraltet, stand: standText(p) }));
+  const eintraege = (stand?.punkte ?? []).map((p) => ({
+    was: p.punkt,
+    ok: p.stand === "erfuellt" && !p.veraltet,
+    stand: standText(p, sprache),
+  }));
   if (stand && grenzen) {
     eintraege.push({
       was: grenzen,
       ok: stand.woerter_erfuellt === true,
-      stand: `${stand.woerter.without_references} Wörter, zählt die App`,
+      stand: tr(
+        `${stand.woerter.without_references} Wörter, zählt die App`,
+        `${stand.woerter.without_references} words, counted by the app`,
+      ),
     });
   }
   const mitFilter = eintraege.length > 1;
@@ -91,18 +117,20 @@ export function AuftragListe({ titel, stand, onAendern }: AuftragProps) {
   const gezeigt = passend(filter);
   return (
     <section className="schreiben-rand-inhalt" data-testid="auftrag">
-      <h2>Auftrag</h2>
+      <h2>{tr("Auftrag", "Assignment")}</h2>
       {stand ? (
         <>
           <p className="leise klein">
             {titel}
-            {stand.auftrag.faellig ? `, fällig am ${faelligWort(stand.auftrag.faellig)}` : ""}
+            {stand.auftrag.faellig
+              ? tr(`, fällig am ${faelligWort(stand.auftrag.faellig, sprache)}`, `, due ${faelligWort(stand.auftrag.faellig, sprache)}`)
+              : ""}
           </p>
           {mitFilter && (
-            <div className="auswahl auftrag-filter" role="group" aria-label="Punkte nach Stand filtern" data-testid="auftrag-filter">
-              {(Object.keys(FILTER) as Filter[]).map((f) => (
+            <div className="auswahl auftrag-filter" role="group" aria-label={tr("Punkte nach Stand filtern", "Filter points by status")} data-testid="auftrag-filter">
+              {(Object.keys(filterLabels) as Filter[]).map((f) => (
                 <button key={f} type="button" aria-pressed={filter === f} data-testid={`auftrag-filter-${f}`} onClick={() => setWahl(f)}>
-                  <span>{FILTER[f]}</span>
+                  <span>{filterLabels[f]}</span>
                   <span className="auftrag-filter-zahl">{passend(f).length}</span>
                 </button>
               ))}
@@ -112,19 +140,23 @@ export function AuftragListe({ titel, stand, onAendern }: AuftragProps) {
           {eintraege.map((e, i) => gezeigt.includes(e) && <Punkt key={i} ok={e.ok} was={e.was} stand={e.stand} />)}
           {mitFilter && gezeigt.length === 0 && (
             <div className="auftrag-leer" data-testid="auftrag-leer" role="status">
-              <p className="leise klein">{filter === "erledigt" ? "Gerade ist nichts erledigt." : "Nichts mehr offen."}</p>
+              <p className="leise klein">
+                {filter === "erledigt"
+                  ? tr("Gerade ist nichts erledigt.", "Nothing done yet.")
+                  : tr("Nichts mehr offen.", "Nothing left open.")}
+              </p>
               <button type="button" onClick={() => setWahl("alle")}>
-                Filter zurücksetzen
+                {tr("Filter zurücksetzen", "Reset filter")}
               </button>
             </div>
           )}
         </>
       ) : (
-        <p className="leise klein">Zu diesem Text gibt es noch keinen Auftrag.</p>
+        <p className="leise klein">{tr("Zu diesem Text gibt es noch keinen Auftrag.", "No assignment for this text yet.")}</p>
       )}
       <div className="auftrag-knoepfe">
         <button type="button" onClick={onAendern}>
-          {stand ? "Punkte ändern" : "Auftrag anlegen"}
+          {stand ? tr("Punkte ändern", "Edit points") : tr("Auftrag anlegen", "Create assignment")}
         </button>
       </div>
     </section>
@@ -151,6 +183,8 @@ const zahl = (s: string): number | null => {
 
 /** „Auftrag anlegen“: the task as he got it, the points (proposed, changed, removed), the limits. */
 export function AuftragAnlegen({ text, dateiVault, stand, titelVon, onFertig }: AnlegenProps) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const alt = stand?.auftrag ?? null;
   const [aufgabe, setAufgabe] = useState(alt?.aufgabe ?? "");
   const [punkte, setPunkte] = useState<string[]>(alt?.punkte ?? []);
@@ -212,41 +246,43 @@ export function AuftragAnlegen({ text, dateiVault, stand, titelVon, onFertig }: 
 
   return (
     <section className="schreiben-rand-inhalt" data-testid="auftrag-anlegen">
-      <h2>Auftrag anlegen</h2>
+      <h2>{tr("Auftrag anlegen", "Create assignment")}</h2>
       <label className="leise klein" htmlFor="auftrag-aufgabe">
-        Die Aufgabe, so wie du sie bekommen hast:
+        {tr("Die Aufgabe, so wie du sie bekommen hast:", "The prompt as you received it:")}
       </label>
       <textarea id="auftrag-aufgabe" rows={6} value={aufgabe} onChange={(e) => setAufgabe(e.target.value)} />
       <div className="auftrag-knoepfe">
         <button type="button" disabled={laeuft || aufgabe.trim() === ""} onClick={() => void vorschlagen()}>
-          {laeuft ? "Schlägt vor …" : "Punkte vorschlagen"}
+          {laeuft ? tr("Schlägt vor …", "Suggesting …") : tr("Punkte vorschlagen", "Suggest points")}
         </button>
       </div>
       {punkte.map((p, i) => (
         <div key={i} className="auftrag-punkt-zeile" data-testid="auftrag-punkt-zeile">
           <input
-            aria-label={`Punkt ${i + 1}`}
+            aria-label={tr(`Punkt ${i + 1}`, `Point ${i + 1}`)}
             value={p}
             onChange={(e) => setPunkte(punkte.map((x, j) => (j === i ? e.target.value : x)))}
           />
           <button type="button" className="verweis" onClick={() => setPunkte(punkte.filter((_, j) => j !== i))}>
-            Entfernen
+            {tr("Entfernen", "Remove")}
           </button>
         </div>
       ))}
       <div className="auftrag-knoepfe">
         <button type="button" className="verweis" onClick={() => setPunkte([...punkte, ""])}>
-          Punkt dazu
+          {tr("Punkt dazu", "Add point")}
         </button>
         {!alt && (
           <button type="button" className="verweis" onClick={() => void zeigeAndere()}>
-            Aus einem anderen Text übernehmen
+            {tr("Aus einem anderen Text übernehmen", "Copy from another text")}
           </button>
         )}
       </div>
       {andere && (
         <div className="auftrag-andere" data-testid="auftrag-andere">
-          {andere.length === 0 && <p className="leise klein">Noch kein anderer Text hat einen Auftrag.</p>}
+          {andere.length === 0 && (
+            <p className="leise klein">{tr("Noch kein anderer Text hat einen Auftrag.", "No other text has an assignment yet.")}</p>
+          )}
           {andere.map((id) => (
             <button key={id} type="button" className="verweis" onClick={() => void uebernehmen(id)}>
               {titelVon(id)}
@@ -256,14 +292,16 @@ export function AuftragAnlegen({ text, dateiVault, stand, titelVon, onFertig }: 
       )}
       <div className="auftrag-grenzen">
         <label>
-          Wörter von{" "}
-          <input aria-label="Wörter von" inputMode="numeric" value={min} onChange={(e) => setMin(e.target.value)} />
+          {tr("Wörter von", "Words from")}{" "}
+          <input aria-label={tr("Wörter von", "Words from")} inputMode="numeric" value={min} onChange={(e) => setMin(e.target.value)} />
         </label>
         <label>
-          bis <input aria-label="Wörter bis" inputMode="numeric" value={max} onChange={(e) => setMax(e.target.value)} />
+          {tr("bis", "to")}{" "}
+          <input aria-label={tr("Wörter bis", "Words to")} inputMode="numeric" value={max} onChange={(e) => setMax(e.target.value)} />
         </label>
         <label>
-          fällig <input aria-label="Fällig am" type="date" value={faellig} onChange={(e) => setFaellig(e.target.value)} />
+          {tr("fällig", "due")}{" "}
+          <input aria-label={tr("Fällig am", "Due date")} type="date" value={faellig} onChange={(e) => setFaellig(e.target.value)} />
         </label>
       </div>
       {fehler && (
@@ -273,10 +311,10 @@ export function AuftragAnlegen({ text, dateiVault, stand, titelVon, onFertig }: 
       )}
       <div className="auftrag-knoepfe">
         <button type="button" className="primaer" onClick={() => void speichern()}>
-          Speichern
+          {tr("Speichern", "Save")}
         </button>
         <button type="button" onClick={onFertig}>
-          Abbrechen
+          {tr("Abbrechen", "Cancel")}
         </button>
       </div>
     </section>
@@ -284,16 +322,26 @@ export function AuftragAnlegen({ text, dateiVault, stand, titelVon, onFertig }: 
 }
 
 /** "3 mal", "2 mal, 1 mal mit Lösung", "1 mal im Schnell-Modus": what the coach put right counts apart (SW2). */
-export function malText(w: SchreibUebWort): string {
+export function malText(w: SchreibUebWort, sprache: AppSprache = leseAppSprache()): string {
   const teile = [];
-  if (w.mal > 0) teile.push(`${w.mal} mal`);
-  if (w.mit_loesung > 0) teile.push(`${w.mit_loesung} mal mit Lösung`);
-  if (w.schnell > 0) teile.push(`${w.schnell} mal im Schnell-Modus`);
+  if (w.mal > 0) teile.push(`${w.mal} ${pl(sprache, w.mal, "mal", "mal", "time", "times")}`);
+  if (w.mit_loesung > 0) {
+    teile.push(
+      `${w.mit_loesung} ${pl(sprache, w.mit_loesung, "mal mit Lösung", "mal mit Lösung", "time with solution", "times with solution")}`,
+    );
+  }
+  if (w.schnell > 0) {
+    teile.push(
+      `${w.schnell} ${pl(sprache, w.schnell, "mal im Schnell-Modus", "mal im Schnell-Modus", "time in Quick mode", "times in Quick mode")}`,
+    );
+  }
   return teile.join(", ");
 }
 
 /** „Wörter zum Üben“ at the margin: computed from the log, never stored. */
 export function UebenListe({ liste, onGeuebt }: { liste: SchreibUebWort[] | null; onGeuebt?: () => void }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [abfrage, setAbfrage] = useState(false);
   if (abfrage && liste?.length) {
     return (
@@ -309,14 +357,21 @@ export function UebenListe({ liste, onGeuebt }: { liste: SchreibUebWort[] | null
   }
   return (
     <section className="schreiben-rand-inhalt" data-testid="ueben">
-      <h2>Wörter zum Üben</h2>
-      {liste?.length === 0 && <p className="leise klein">Noch keine. Ein repariertes Wort steht danach hier.</p>}
+      <h2>{tr("Wörter zum Üben", "Words to practice")}</h2>
+      {liste?.length === 0 && (
+        <p className="leise klein">{tr("Noch keine. Ein repariertes Wort steht danach hier.", "None yet. Repaired words appear here.")}</p>
+      )}
       {!!liste?.length && (
         <>
-          <p className="klein">Jedes Wort einzeln: ansehen, abdecken, aus dem Kopf schreiben.</p>
+          <p className="klein">
+            {tr(
+              "Jedes Wort einzeln: ansehen, abdecken, aus dem Kopf schreiben.",
+              "One word at a time: look, cover, write from memory.",
+            )}
+          </p>
           <div>
             <button type="button" className="primaer" onClick={() => setAbfrage(true)}>
-              Jetzt üben
+              {tr("Jetzt üben", "Practice now")}
             </button>
           </div>
         </>
@@ -325,8 +380,12 @@ export function UebenListe({ liste, onGeuebt }: { liste: SchreibUebWort[] | null
         {(liste ?? []).map((w) => (
           <div key={`${w.falsch}→${w.richtig}`} data-testid="ueben-wort">
             {w.falsch} → {w.richtig}
-            <small>{malText(w)}</small>
-            {w.geuebt > 0 && <small>{w.geuebt} mal richtig geübt</small>}
+            <small>{malText(w, sprache)}</small>
+            {w.geuebt > 0 && (
+              <small>
+                {w.geuebt} {pl(sprache, w.geuebt, "mal richtig geübt", "mal richtig geübt", "time practiced correctly", "times practiced correctly")}
+              </small>
+            )}
           </div>
         ))}
       </div>
@@ -340,6 +399,8 @@ export function UebenListe({ liste, onGeuebt }: { liste: SchreibUebWort[] | null
  * the words are fixed at the start, so the list changing meanwhile never moves the round.
  */
 export function UebenAbfrage({ woerter: start, onEnde }: { woerter: string[]; onEnde: () => void }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [woerter] = useState(start);
   const [nr, setNr] = useState(0);
   const [phase, setPhase] = useState<"sehen" | "schreiben" | "geprueft">("sehen");
@@ -365,13 +426,13 @@ export function UebenAbfrage({ woerter: start, onEnde }: { woerter: string[]; on
   if (wort === undefined) {
     return (
       <section className="schreiben-rand-inhalt" data-testid="ueben-abfrage">
-        <h2>Fertig</h2>
+        <h2>{tr("Fertig", "Done")}</h2>
         <p data-testid="ueben-ende">
-          {gewusst} von {woerter.length} richtig geschrieben.
+          {tr(`${gewusst} von ${woerter.length} richtig geschrieben.`, `${gewusst} of ${woerter.length} spelled correctly.`)}
         </p>
         <div>
           <button type="button" className="primaer" autoFocus onClick={onEnde}>
-            Zur Liste
+            {tr("Zur Liste", "Back to list")}
           </button>
         </div>
       </section>
@@ -379,9 +440,9 @@ export function UebenAbfrage({ woerter: start, onEnde }: { woerter: string[]; on
   }
   return (
     <section className="schreiben-rand-inhalt" data-testid="ueben-abfrage">
-      <h2>Wörter zum Üben</h2>
+      <h2>{tr("Wörter zum Üben", "Words to practice")}</h2>
       <p className="leise klein">
-        Wort {nr + 1} von {woerter.length}
+        {tr(`Wort ${nr + 1} von ${woerter.length}`, `Word ${nr + 1} of ${woerter.length}`)}
       </p>
       {phase === "sehen" && (
         <>
@@ -390,7 +451,7 @@ export function UebenAbfrage({ woerter: start, onEnde }: { woerter: string[]; on
           </p>
           <div className="auftrag-knoepfe">
             <button type="button" className="primaer" autoFocus onClick={() => setPhase("schreiben")}>
-              Abdecken
+              {tr("Abdecken", "Cover")}
             </button>
           </div>
         </>
@@ -399,7 +460,7 @@ export function UebenAbfrage({ woerter: start, onEnde }: { woerter: string[]; on
         <form className="auftrag-knoepfe" onSubmit={pruefe}>
           <input
             className="ueben-eingabe"
-            aria-label="Das Wort aus dem Kopf"
+            aria-label={tr("Das Wort aus dem Kopf", "Type the word from memory")}
             autoFocus
             spellCheck={false}
             autoComplete="off"
@@ -408,26 +469,26 @@ export function UebenAbfrage({ woerter: start, onEnde }: { woerter: string[]; on
             onChange={(e) => setEingabe(e.target.value)}
           />
           <button type="submit" className="primaer">
-            Prüfen
+            {tr("Prüfen", "Check")}
           </button>
         </form>
       )}
       {phase === "geprueft" && (
         <>
           <p role="status" data-testid="ueben-urteil">
-            {stimmt ? "Richtig." : "Noch nicht. So schreibt man es:"}
+            {stimmt ? tr("Richtig.", "Correct.") : tr("Noch nicht. So schreibt man es:", "Not quite. Here is the correct spelling:")}
           </p>
           {!stimmt && <p className="ueben-wort">{wort}</p>}
           <div className="auftrag-knoepfe">
             <button type="button" className="primaer" autoFocus onClick={weiter}>
-              {nr + 1 < woerter.length ? "Nächstes Wort" : "Fertig"}
+              {nr + 1 < woerter.length ? tr("Nächstes Wort", "Next word") : tr("Fertig", "Done")}
             </button>
           </div>
         </>
       )}
       <div>
         <button type="button" className="verweis" onClick={onEnde}>
-          Aufhören
+          {tr("Aufhören", "Stop")}
         </button>
       </div>
     </section>

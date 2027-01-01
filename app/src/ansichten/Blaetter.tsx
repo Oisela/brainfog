@@ -27,15 +27,27 @@ import { tutorBrett } from "../brett/seite";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { blattDatei, blattWhiteboard } from "../cortex/aufgaben";
 import { BlattUebung } from "../cortex/BlattUebung";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "./blatt.css";
 import "./faecher.css";
 
 const STAENDE: readonly TeilStand[] = ["allein", "hilfe", "offen"];
 
 /** The ladder: first your own work, the tutor last. Every rung opens with a click. */
-const LEITER = ["Eigener Ansatz", "Eigene Notiz", "Skriptstelle", "Hinweis", "Tutor"] as const;
+function leiterTitel(sprache: AppSprache): readonly string[] {
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  return [
+    tr("Eigener Ansatz", "Own approach"),
+    tr("Eigene Notiz", "Own note"),
+    tr("Skriptstelle", "Script reference"),
+    tr("Hinweis", "Hint"),
+    tr("Tutor", "Tutor"),
+  ];
+}
 
 function Skriptstelle({ teil }: { teil: BlattTeil }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [pdf, setPdf] = useState<{ datei: string; seite: number } | null>(null);
   const [meldung, setMeldung] = useState<string | null>(null);
 
@@ -44,19 +56,24 @@ function Skriptstelle({ teil }: { teil: BlattTeil }) {
     try {
       const s = await pdfStand(link);
       if (s?.vorhanden) setPdf({ datei: s.datei, seite: s.seite ?? 1 });
-      else setMeldung(s ? `${s.datei} liegt nicht auf diesem Gerät.` : "Das ist kein PDF auf diesem Gerät.");
+      else
+        setMeldung(
+          s
+            ? tr(`${s.datei} liegt nicht auf diesem Gerät.`, `${s.datei} is not on this device.`)
+            : tr("Das ist kein PDF auf diesem Gerät.", "That is not a PDF on this device."),
+        );
     } catch (e) {
       setMeldung(String(e));
     }
   }
 
-  if (!teil.quelle && !teil.link) return <p className="klein gedaempft">Keine Stelle hinterlegt.</p>;
+  if (!teil.quelle && !teil.link) return <p className="klein gedaempft">{tr("Keine Stelle hinterlegt.", "No reference saved.")}</p>;
   return (
     <>
       {teil.quelle && <p className="klein">{teil.quelle}</p>}
       {teil.link && !pdf && (
         <button className="klein" onClick={() => void zeige(teil.link!)}>
-          PDF zeigen
+          {tr("PDF zeigen", "Show PDF")}
         </button>
       )}
       {meldung && <p className="klein gedaempft">{meldung}</p>}
@@ -64,7 +81,7 @@ function Skriptstelle({ teil }: { teil: BlattTeil }) {
         <div className="blatt-skript-pdf">
           <div className="blatt-pdf-kopf">
             <button className="klein" onClick={() => setPdf(null)}>
-              Schließen
+              {tr("Schließen", "Close")}
             </button>
           </div>
           <PdfFenster datei={pdf.datei} seite={pdf.seite} onFehler={setMeldung} />
@@ -75,6 +92,9 @@ function Skriptstelle({ teil }: { teil: BlattTeil }) {
 }
 
 function Hilfeleiter({ blatt, teil, onGeaendert }: { blatt: string; teil: BlattTeil; onGeaendert: () => void }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const leiter = leiterTitel(sprache);
   const [stufe, setStufe] = useState(0);
   const [hinweise, setHinweise] = useState(1);
   const { geheZu } = useNavigation();
@@ -84,11 +104,11 @@ function Hilfeleiter({ blatt, teil, onGeaendert }: { blatt: string; teil: BlattT
     <div className="hilfeleiter" data-testid="hilfeleiter">
       <ol>
         <li>
-          <span className="etikett">{LEITER[0]}</span>
+          <span className="etikett">{leiter[0]}</span>
           <Bearbeitfeld
-            name={`Dein Ansatz zu ${teil.nr}`}
+            name={tr(`Dein Ansatz zu ${teil.nr}`, `Your approach for ${teil.nr}`)}
             wert={teil.ansatz ?? ""}
-            platzhalter="Wie würdest du anfangen?"
+            platzhalter={tr("Wie würdest du anfangen?", "How would you start?")}
             onSpeichern={async (text) => {
               await blattAnsatzSetzen(blatt, teil.nr, text);
               onGeaendert();
@@ -97,9 +117,9 @@ function Hilfeleiter({ blatt, teil, onGeaendert }: { blatt: string; teil: BlattT
         </li>
         {stufe >= 1 && (
           <li>
-            <span className="etikett">{LEITER[1]}</span>
+            <span className="etikett">{leiter[1]}</span>
             {teil.notizen.length === 0 ? (
-              <p className="klein gedaempft">Noch keine Notiz zu dieser Aufgabe.</p>
+              <p className="klein gedaempft">{tr("Noch keine Notiz zu dieser Aufgabe.", "No note for this problem yet.")}</p>
             ) : (
               <ul className="liste-schlicht">
                 {teil.notizen.map((n) => (
@@ -115,15 +135,15 @@ function Hilfeleiter({ blatt, teil, onGeaendert }: { blatt: string; teil: BlattT
         )}
         {stufe >= 2 && (
           <li>
-            <span className="etikett">{LEITER[2]}</span>
+            <span className="etikett">{leiter[2]}</span>
             <Skriptstelle teil={teil} />
           </li>
         )}
         {stufe >= 3 && (
           <li>
-            <span className="etikett">{LEITER[3]}</span>
+            <span className="etikett">{leiter[3]}</span>
             {teil.hinweise.length === 0 ? (
-              <p className="klein gedaempft">Kein Hinweis hinterlegt.</p>
+              <p className="klein gedaempft">{tr("Kein Hinweis hinterlegt.", "No hint saved.")}</p>
             ) : (
               <>
                 {teil.hinweise.slice(0, hinweise).map((h) => (
@@ -133,7 +153,7 @@ function Hilfeleiter({ blatt, teil, onGeaendert }: { blatt: string; teil: BlattT
                 ))}
                 {hinweise < teil.hinweise.length && (
                   <button className="klein" onClick={() => setHinweise((n) => n + 1)}>
-                    Noch ein Hinweis
+                    {tr("Noch ein Hinweis", "Another hint")}
                   </button>
                 )}
               </>
@@ -142,14 +162,14 @@ function Hilfeleiter({ blatt, teil, onGeaendert }: { blatt: string; teil: BlattT
         )}
         {stufe >= 4 && (
           <li>
-            <span className="etikett">{LEITER[4]}</span>
-            <button onClick={() => geheZu("tutor")}>Zum Tutor</button>
+            <span className="etikett">{leiter[4]}</span>
+            <button onClick={() => geheZu("tutor")}>{tr("Zum Tutor", "Open tutor")}</button>
           </li>
         )}
       </ol>
-      {stufe < LEITER.length - 1 && (
+      {stufe < leiter.length - 1 && (
         <button className="klein" onClick={() => setStufe((s) => s + 1)}>
-          Weiter: {LEITER[stufe + 1]}
+          {tr("Weiter:", "Next:")} {leiter[stufe + 1]}
         </button>
       )}
     </div>
@@ -176,6 +196,8 @@ function TeilZeile({
   markiert?: boolean;
   teilTick?: number;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [hilfe, setHilfe] = useState(uebung ?? false);
   const [fehler, setFehler] = useState<string | null>(null);
 
@@ -190,7 +212,7 @@ function TeilZeile({
     }
   }
 
-  const titel = teil.titel ?? `Teilaufgabe ${teil.nr}`;
+  const titel = teil.titel ?? tr(`Teilaufgabe ${teil.nr}`, `Sub-problem ${teil.nr}`);
   const zeile = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (uebung) zeile.current?.focus();
@@ -217,7 +239,7 @@ function TeilZeile({
         ) : (
           <Formeltext text={titel} />
         )}
-        {teil.wieder && <span className="status status-hilfe">wieder dran</span>}
+        {teil.wieder && <span className="status status-hilfe">{tr("wieder dran", "due again")}</span>}
         {teil.abgabe && <span className="klein gedaempft">{abgabeText(teil.abgabe, teil.abgabe_ab)}</span>}
         {teil.themen.map((t) => (
           <span key={t} className="chip">
@@ -225,7 +247,7 @@ function TeilZeile({
           </span>
         ))}
       </span>
-      <span className="teil-stand" role="group" aria-label={`Stand von ${teil.nr}`}>
+      <span className="teil-stand" role="group" aria-label={tr(`Stand von ${teil.nr}`, `Status of ${teil.nr}`)}>
         {STAENDE.map((s) => (
           <button key={s} className="segment" aria-pressed={teil.stand === s} onClick={() => void setze(s)}>
             {standWort(s)}
@@ -233,7 +255,7 @@ function TeilZeile({
         ))}
       </span>
       <button className="klein" aria-expanded={hilfe} onClick={() => setHilfe((h) => !h)}>
-        Hilfe
+        {tr("Hilfe", "Help")}
       </button>
       {hilfe && <Hilfeleiter blatt={blatt.id} teil={teil} onGeaendert={onGeaendert} />}
       {fehler && (
@@ -245,7 +267,11 @@ function TeilZeile({
   );
 }
 
-const ZWECK_WORT: Record<Zweck, string> = { verstehen: "zum Verstehen", koennen: "muss ich können" };
+function zweckWort(sprache: AppSprache, z: Zweck): string {
+  return z === "verstehen"
+    ? uebersetze(sprache, "zum Verstehen", "to understand")
+    : uebersetze(sprache, "muss ich können", "must master");
+}
 
 /** Two quiet segments; a click on the pressed one changes nothing. */
 function Zweiwahl<T extends string>({ name, werte, wert, onWahl }: {
@@ -281,19 +307,21 @@ function Zweiwahl<T extends string>({ name, werte, wert, onWahl }: {
 /** The switches of a subject (0.8.21, A3): exercise sheets to understand or to master, and whose
  *  notation the solutions use. Small, above the sheets; each sheet can differ. */
 export function FachSchalter({ fach, onGeaendert }: { fach: FachZeile; onGeaendert: () => void }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
     <p className="fach-schalter klein" data-testid="fach-schalter">
-      <span className="gedaempft">Übungen</span>
+      <span className="gedaempft">{tr("Übungen", "Exercises")}</span>
       <Zweiwahl<Zweck>
-        name="Übungen im Fach"
-        werte={[["verstehen", ZWECK_WORT.verstehen], ["koennen", ZWECK_WORT.koennen]]}
+        name={tr("Übungen im Fach", "Exercises in subject")}
+        werte={[["verstehen", zweckWort(sprache, "verstehen")], ["koennen", zweckWort(sprache, "koennen")]]}
         wert={fach.uebung_zweck ?? "koennen"}
         onWahl={(z) => uebungZweckSetzen(fach.id, z).then(onGeaendert)}
       />
-      <span className="gedaempft">Schreibweise</span>
+      <span className="gedaempft">{tr("Schreibweise", "Notation")}</span>
       <Zweiwahl
-        name="Schreibweise im Fach"
-        werte={[["skriptum", "Skriptum"], ["eigen", "meine Notation"]] as const}
+        name={tr("Schreibweise im Fach", "Notation in subject")}
+        werte={[["skriptum", tr("Skriptum", "Script")], ["eigen", tr("meine Notation", "my notation")]] as const}
         wert={fach.notation ?? "skriptum"}
         onWahl={(n) => notationSetzen(fach.id, n).then(onGeaendert)}
       />
@@ -303,8 +331,9 @@ export function FachSchalter({ fach, onGeaendert }: { fach: FachZeile; onGeaende
 
 /** Per task the boxes of its parts with their state from the whiteboard (0.8.21, A3). */
 function AufgabenKaestchen({ teile }: { teile: readonly BlattTeil[] }) {
+  const [sprache] = useAppSprache();
   return (
-    <ul className="aufgaben-kaestchen" aria-label="Stand je Aufgabe" data-testid="aufgaben-kaestchen">
+    <ul className="aufgaben-kaestchen" aria-label={uebersetze(sprache, "Stand je Aufgabe", "Status per problem")} data-testid="aufgaben-kaestchen">
       {nachAufgabe(teile).map((g) => (
         <li key={g.aufgabe}>
           <span className="nr">{g.aufgabe}</span>
@@ -340,38 +369,40 @@ function BlattOffen({
   teil?: string | null;
   teilTick?: number;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const aendere = (teil: { titel?: string; abgabe?: string; abgabe_ab?: string }) =>
     blattSchreiben({ id: blatt.id, fach: blatt.fach, ...teil }).then(onGeaendert);
   return (
     <div className="blatt-offen">
       <div className="blatt-felder">
         <label>
-          <span className="etikett">Name</span>
-          <Bearbeitfeld name="Name des Blatts" wert={blatt.titel} onSpeichern={(titel) => aendere({ titel })} />
+          <span className="etikett">{tr("Name", "Name")}</span>
+          <Bearbeitfeld name={tr("Name des Blatts", "Sheet name")} wert={blatt.titel} onSpeichern={(titel) => aendere({ titel })} />
         </label>
         <label>
-          <span className="etikett">Abgabe</span>
+          <span className="etikett">{tr("Abgabe", "Due date")}</span>
           <Bearbeitfeld
-            name="Abgabe"
+            name={tr("Abgabe", "Due date")}
             art="date"
             wert={blatt.abgabe?.slice(0, 10) ?? ""}
             onSpeichern={(abgabe) => aendere({ abgabe })}
           />
         </label>
         <label>
-          <span className="etikett">Möglich ab</span>
+          <span className="etikett">{tr("Möglich ab", "Available from")}</span>
           <Bearbeitfeld
-            name="Abgabe möglich ab"
+            name={tr("Abgabe möglich ab", "Submission open from")}
             art="date"
             wert={blatt.abgabe_ab?.slice(0, 10) ?? ""}
             onSpeichern={(abgabe_ab) => aendere({ abgabe_ab })}
           />
         </label>
         <div>
-          <span className="etikett">Übungen</span>
+          <span className="etikett">{tr("Übungen", "Exercises")}</span>
           <Zweiwahl<Zweck>
-            name="Übungen in diesem Blatt"
-            werte={[["verstehen", ZWECK_WORT.verstehen], ["koennen", ZWECK_WORT.koennen]]}
+            name={tr("Übungen in diesem Blatt", "Exercises in this sheet")}
+            werte={[["verstehen", zweckWort(sprache, "verstehen")], ["koennen", zweckWort(sprache, "koennen")]]}
             wert={blatt.zweck}
             onWahl={(z) => blattZweckSetzen(blatt.id, z).then(onGeaendert)}
           />
@@ -379,7 +410,7 @@ function BlattOffen({
       </div>
       {blatt.teile.length > 0 && <AufgabenKaestchen teile={blatt.teile} />}
       {blatt.teile.length === 0 ? (
-        <p className="gedaempft klein">Dieses Blatt hat noch keine Teilaufgaben.</p>
+        <p className="gedaempft klein">{tr("Dieses Blatt hat noch keine Teilaufgaben.", "This sheet has no sub-problems yet.")}</p>
       ) : (
         <ul className="teil-liste">
           {blatt.teile.map((t) => (
@@ -401,13 +432,21 @@ function BlattOffen({
   );
 }
 
-function blattFehlerText(fehler: unknown, pdfName: string): string {
+function blattFehlerText(fehler: unknown, pdfName: string, sprache: AppSprache): string {
   const text = String(fehler);
   if (text.includes("Bitte den Nutzer um einen Screenshot") || text.includes("Durchsucht:")) {
     const name = pdfName.trim();
     return name
-      ? `Das PDF „${name}“ wurde in keinem PDF-Ordner gefunden. Prüfe den Dateinamen oder lege die Datei in einen eingerichteten PDF-Ordner.`
-      : "Das PDF wurde in keinem PDF-Ordner gefunden. Prüfe den Dateinamen oder lege die Datei in einen eingerichteten PDF-Ordner.";
+      ? uebersetze(
+          sprache,
+          `Das PDF „${name}“ wurde in keinem PDF-Ordner gefunden. Prüfe den Dateinamen oder lege die Datei in einen eingerichteten PDF-Ordner.`,
+          `The PDF “${name}” was not found in any PDF folder. Check the filename or place the file in a configured PDF folder.`,
+        )
+      : uebersetze(
+          sprache,
+          "Das PDF wurde in keinem PDF-Ordner gefunden. Prüfe den Dateinamen oder lege die Datei in einen eingerichteten PDF-Ordner.",
+          "The PDF was not found in any PDF folder. Check the filename or place the file in a configured PDF folder.",
+        );
   }
   return text;
 }
@@ -423,6 +462,8 @@ export function BlattNeu({
   onFertig: (blatt: string) => void;
   onAbbrechen: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [titel, setTitel] = useState("");
   const [abgabe, setAbgabe] = useState("");
   const [nummern, setNummern] = useState("");
@@ -450,7 +491,7 @@ export function BlattNeu({
     try {
       await tun();
     } catch (x) {
-      setFehler(blattFehlerText(x, pdf));
+      setFehler(blattFehlerText(x, pdf, sprache));
     } finally {
       legtAnRef.current = false;
       setLegtAn(false);
@@ -479,23 +520,23 @@ export function BlattNeu({
 
   return (
     <form className="blatt-neu" data-testid="blatt-neu" onSubmit={anlegen}>
-      <input aria-label="Name des Blatts" placeholder="Blatt 3" autoFocus value={titel} onChange={(e) => setTitel(e.target.value)} />
-      <input aria-label="Abgabe" type="date" value={abgabe} onChange={(e) => setAbgabe(e.target.value)} />
+      <input aria-label={tr("Name des Blatts", "Sheet name")} placeholder={tr("Blatt 3", "Sheet 3")} autoFocus value={titel} onChange={(e) => setTitel(e.target.value)} />
+      <input aria-label={tr("Abgabe", "Due date")} type="date" value={abgabe} onChange={(e) => setAbgabe(e.target.value)} />
       <input
-        aria-label="Teilaufgaben"
-        placeholder="5 oder 1a, 1b, 2"
+        aria-label={tr("Teilaufgaben", "Sub-problems")}
+        placeholder={tr("5 oder 1a, 1b, 2", "5 or 1a, 1b, 2")}
         value={nummern}
         onChange={(e) => setNummern(e.target.value)}
       />
-      <input aria-label="PDF des Blatts" placeholder="PDF, z. B. blatt3.pdf" value={pdf} onChange={(e) => setPdf(e.target.value)} />
+      <input aria-label={tr("PDF des Blatts", "Sheet PDF")} placeholder={tr("PDF, z. B. blatt3.pdf", "PDF, e.g. sheet3.pdf")} value={pdf} onChange={(e) => setPdf(e.target.value)} />
       <button type="button" disabled={legtAn || !pdf.trim()} onClick={lesen}>
-        Aus PDF lesen
+        {tr("Aus PDF lesen", "Read from PDF")}
       </button>
       <button className="primaer" type="submit" disabled={legtAn || (!titel.trim() && !pdf.trim())}>
-        Anlegen
+        {tr("Anlegen", "Create")}
       </button>
       <button type="button" onClick={onAbbrechen}>
-        Abbrechen
+        {tr("Abbrechen", "Cancel")}
       </button>
       {fehler && (
         <p className="klein fehler" role="alert">
@@ -530,15 +571,20 @@ export function Blaetter({
   teil?: string | null;
   teilTick?: number;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const titelVon = themenNamen(themen);
   return (
     <section className="blaetter" aria-labelledby="blaetter-titel" data-testid="blaetter">
       <h3 id="blaetter-titel">
         <Hilfe
-          name="Blätter"
-          text="„Allein“ zählt als guter Beleg, „mit Hilfe“ höchstens wie „schwer“ und kommt später wieder dran. Abgaben änderst du hier jederzeit."
+          name={tr("Blätter", "Sheets")}
+          text={tr(
+            "„Allein“ zählt als guter Beleg, „mit Hilfe“ höchstens wie „schwer“ und kommt später wieder dran. Abgaben änderst du hier jederzeit.",
+            "“Alone” counts as solid evidence; “with help” counts at most as “hard” and comes back later. You can change due dates anytime.",
+          )}
         >
-          Blätter
+          {tr("Blätter", "Sheets")}
         </Hilfe>
       </h3>
       {kapitel.map((k) => (
@@ -587,6 +633,8 @@ function BlattKachel({
   teil?: string | null;
   teilTick?: number;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const { geheZu } = useNavigation();
   const kachelRef = useRef<HTMLLIElement>(null);
   const sprungRef = useRef(0);
@@ -630,6 +678,7 @@ function BlattKachel({
   const naechste = blatt.teile.find((t) => t.nr === blatt.weiter);
   const alleAllein = blatt.teile.length > 0 && blatt.allein === blatt.teile.length;
   const stand = alleAllein ? "fertig" : blatt.begonnen ? "angefangen" : "offen";
+  const standAnzeige = alleAllein ? tr("fertig", "done") : blatt.begonnen ? tr("angefangen", "in progress") : tr("offen", "open");
   const link = blatt.link;
   const pdfQuelle = pdf?.quelle;
 
@@ -644,7 +693,7 @@ function BlattKachel({
     const lektion = naechste.lektionen[0];
     if (lektion) {
       setFehler(null);
-      onLektion(lektion, naechste.titel ?? `Teilaufgabe ${nr}`);
+      onLektion(lektion, naechste.titel ?? tr(`Teilaufgabe ${nr}`, `Sub-problem ${nr}`));
       return;
     }
     const nummer = /^(?:\d+\.)?(\d+)([a-z]?)$/i.exec(nr.trim());
@@ -694,16 +743,22 @@ function BlattKachel({
         </h5>
         {naechste && blatt.begonnen && (
           <button className="klein blatt-weiter" disabled={wartet} onClick={starte}>
-            Weitermachen
+            {tr("Weitermachen", "Continue")}
           </button>
         )}
         {f && <span className={nah ? "blatt-frist nah klein" : "blatt-frist klein"}>{abgabeText(f.bis, f.ab)}</span>}
-        <span className="blatt-stand klein" aria-label={`${blatt.allein} allein, ${blatt.hilfe} mit Hilfe, ${blatt.offen} offen`}>
-          {blatt.teile.length} {blatt.teile.length === 1 ? "Aufgabe" : "Aufgaben"} · {stand}
+        <span
+          className="blatt-stand klein"
+          aria-label={tr(
+            `${blatt.allein} allein, ${blatt.hilfe} mit Hilfe, ${blatt.offen} offen`,
+            `${blatt.allein} alone, ${blatt.hilfe} with help, ${blatt.offen} open`,
+          )}
+        >
+          {blatt.teile.length} {blatt.teile.length === 1 ? tr("Aufgabe", "problem") : tr("Aufgaben", "problems")} · {standAnzeige}
         </span>
-        <ul className="blatt-punkte" aria-label="Stand der Aufgaben">
+        <ul className="blatt-punkte" aria-label={tr("Stand der Aufgaben", "Problem status")}>
           {blatt.teile.map((t) => {
-            const text = `Aufgabe ${t.nr}: ${standWort(t.stand)}`;
+            const text = `${tr("Aufgabe", "Problem")} ${t.nr}: ${standWort(t.stand)}`;
             return <li key={t.nr} className={`${t.stand} uebung-${t.uebung}`} aria-label={text} title={text} />;
           })}
         </ul>
@@ -719,7 +774,7 @@ function BlattKachel({
                   return;
                 }
                 const s = await pdfStand(link);
-                if (!s?.vorhanden) throw new Error(s?.hinweis ?? "Das PDF liegt nicht auf diesem Gerät.");
+                if (!s?.vorhanden) throw new Error(s?.hinweis ?? tr("Das PDF liegt nicht auf diesem Gerät.", "The PDF is not on this device."));
                 if (!signal.aborted) setPdf({ datei: s.datei, seite: s.seite ?? 1 });
               })}>PDF</button>
               <button className="klein" disabled={wartet} onClick={() => void aktion(async (signal) => {
@@ -737,7 +792,7 @@ function BlattKachel({
                 ];
                 const brett = await blattWhiteboard(ziele, signal, blatt.id);
                 if (signal.aborted) return;
-                if (!brett) throw new Error("Zu diesem Blatt gibt es noch kein Übungs-Whiteboard.");
+                if (!brett) throw new Error(tr("Zu diesem Blatt gibt es noch kein Übungs-Whiteboard.", "There is no exercise whiteboard for this sheet yet."));
                 const wb = await whiteboardOeffnen(brett.id);
                 tutorBrett.setze({ art: "brett", brett: wb.id, titel: wb.titel });
                 await freiSteuerung.frisch();
@@ -746,7 +801,7 @@ function BlattKachel({
             </>
           )}
           {naechste && !blatt.begonnen && (
-            <button className="primaer klein" disabled={wartet} onClick={starte}>Übung starten</button>
+            <button className="primaer klein" disabled={wartet} onClick={starte}>{tr("Übung starten", "Start exercise")}</button>
           )}
         </div>
         {fehler && <p className="fehler klein" role="alert">{fehler}</p>}
@@ -755,9 +810,9 @@ function BlattKachel({
         <BlattOffen blatt={blatt} titelVon={titelVon} onLektion={onLektion} onGeaendert={onGeaendert} uebung={teilUebung} teil={teil} teilTick={teilTick} />
       )}
       {pdf && (
-        <Dialog className="blatt-pdf-dialog" label={`PDF zu ${blatt.titel}`} onSchliessen={() => setPdf(null)} portal>
+        <Dialog className="blatt-pdf-dialog" label={tr(`PDF zu ${blatt.titel}`, `PDF for ${blatt.titel}`)} onSchliessen={() => setPdf(null)} portal>
           <div className="blatt-pdf-kopf">
-            <button onClick={() => setPdf(null)}>Schließen</button>
+            <button onClick={() => setPdf(null)}>{tr("Schließen", "Close")}</button>
           </div>
           <PdfFenster
             datei={pdf.datei}

@@ -7,22 +7,31 @@ import { datumText } from "../ansichten/faecher-darstellung";
 import { FristNeu, inTagen } from "../tag/Home";
 import type { Datei } from "../../../typen/Datei";
 import { explorerApi } from "../explorer/api";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { fristenLaden, lernmittelListe, lernmittelSetzen, type Entscheidung, type LernmittelZeile } from "./fachApi";
 
 // "Fach: Prüfung" (0.8.20, S5; docs/entwurf/v0.8.20/semesterplan/index.html, "Fach: Prüfung"): what
 // is decided for the subject. The exam details, what we learn with, the past exams. Tutor, Claude
 // and the mock exams read the same details from `fach.md` and the journal.
 
-const WAHL: { wert: Entscheidung; text: string }[] = [
-  { wert: "durcharbeiten", text: "durcharbeiten" },
-  { wert: "nachschlagen", text: "nur nachschlagen" },
-  { wert: "nicht", text: "nicht" },
-];
+function wahlOptionen(sprache: AppSprache): { wert: Entscheidung; text: string }[] {
+  return [
+    { wert: "durcharbeiten", text: uebersetze(sprache, "durcharbeiten", "work through") },
+    { wert: "nachschlagen", text: uebersetze(sprache, "nur nachschlagen", "reference only") },
+    { wert: "nicht", text: uebersetze(sprache, "nicht", "skip") },
+  ];
+}
 
-const ART: Record<LernmittelZeile["art"], string> = { blatt: "Blatt", altpruefung: "Altprüfung", datei: "Datei" };
+function artText(sprache: AppSprache, art: LernmittelZeile["art"]): string {
+  if (art === "blatt") return uebersetze(sprache, "Blatt", "Sheet");
+  if (art === "altpruefung") return uebersetze(sprache, "Altprüfung", "Past exam");
+  return uebersetze(sprache, "Datei", "File");
+}
 
 /** "Womit wir lernen": a choice per file; "nicht" keeps it out of the proposals (core, F2). */
 export function Lernmittel({ fachId }: { fachId: string }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [zeilen, setZeilen] = useState<LernmittelZeile[] | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [stand, setStand] = useState(0);
@@ -67,6 +76,7 @@ export function Lernmittel({ fachId }: { fachId: string }) {
 
   const alle = zeilen && [...zeilen, ...neu.filter((n) => !zeilen.some((z) => z.datei === n.datei))];
   const waehlbar = dateien.filter((d) => !alle?.some((z) => z.datei === d.kennung));
+  const optionen = wahlOptionen(sprache);
 
   function dazu(kennung: string) {
     const d = dateien.find((x) => x.kennung === kennung);
@@ -78,29 +88,33 @@ export function Lernmittel({ fachId }: { fachId: string }) {
   return (
     <section className="stapel lernmittel" aria-labelledby={`womit-${fachId}`}>
       <h2 id={`womit-${fachId}`}>
-        Womit wir lernen <small className="klein gedaempft">was entschieden ist</small>
+        {tr("Womit wir lernen", "Study materials")} <small className="klein gedaempft">{tr("was entschieden ist", "what has been decided")}</small>
       </h2>
       {fehler && (
         <p className="klein fehler" role="alert">
           {fehler}
         </p>
       )}
-      {alle && alle.length === 0 && <p className="gedaempft klein">Noch keine Blätter, Altprüfungen oder Dateien im Plan.</p>}
+      {alle && alle.length === 0 && (
+        <p className="gedaempft klein">
+          {tr("Noch keine Blätter, Altprüfungen oder Dateien im Plan.", "No sheets, past exams, or files in the plan yet.")}
+        </p>
+      )}
       {alle && alle.length > 0 && (
         <ul className="liste-schlicht lernmittel-liste">
           {alle.map((z) => (
             <li key={z.datei} className={z.entscheidung === "durcharbeiten" || !z.entscheidung ? undefined : "gedaempft"} data-testid="lernmittel">
               <span>
-                {z.titel} <span className="klein gedaempft">· {ART[z.art]}</span>
+                {z.titel} <span className="klein gedaempft">· {artText(sprache, z.art)}</span>
                 {z.text && <span className="klein gedaempft"> · {z.text}</span>}
               </span>
               <select
-                aria-label={`${z.titel}: womit wir lernen`}
+                aria-label={tr(`${z.titel}: womit wir lernen`, `${z.titel}: study material`)}
                 value={z.entscheidung ?? ""}
                 onChange={(e) => e.target.value && void setzen(z, e.target.value as Entscheidung)}
               >
-                {!z.entscheidung && <option value="">offen</option>}
-                {WAHL.map((w) => (
+                {!z.entscheidung && <option value="">{tr("offen", "open")}</option>}
+                {optionen.map((w) => (
                   <option key={w.wert} value={w.wert}>
                     {w.text}
                   </option>
@@ -111,8 +125,8 @@ export function Lernmittel({ fachId }: { fachId: string }) {
         </ul>
       )}
       {waehlbar.length > 0 && (
-        <select aria-label="Datei dazunehmen" value="" onChange={(e) => e.target.value && dazu(e.target.value)}>
-          <option value="">+ Datei</option>
+        <select aria-label={tr("Datei dazunehmen", "Add file")} value="" onChange={(e) => e.target.value && dazu(e.target.value)}>
+          <option value="">{tr("+ Datei", "+ File")}</option>
           {waehlbar.map((d) => (
             <option key={d.kennung} value={d.kennung}>
               {d.pfad}
@@ -127,6 +141,8 @@ export function Lernmittel({ fachId }: { fachId: string }) {
 /** "Anmeldung" (Entwurf "Fach: Prüfung"): the registration is a deadline, so this shows the
  *  subject's to-dos with a deadline and "+ Frist" preset with the subject; there is no own field. */
 export function Anmeldung({ fach, onGeaendert }: { fach: FachZeile; onGeaendert?: () => void }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [fristen, setFristen] = useState<Frist[] | null>(null);
   // The learning day for "bis Freitag" comes from the core (day change at 4 am), not from the app.
   const [lerntag, setLerntag] = useState<string | null>(null);
@@ -151,14 +167,17 @@ export function Anmeldung({ fach, onGeaendert }: { fach: FachZeile; onGeaendert?
   return (
     <div className="anmeldung" data-testid="anmeldung">
       <p>
-        <span className="etikett">Anmeldung</span>{" "}
+        <span className="etikett">{tr("Anmeldung", "Registration")}</span>{" "}
         {fristen.length === 0 ? (
-          <span className="gedaempft">keine Frist angelegt</span>
+          <span className="gedaempft">{tr("keine Frist angelegt", "no deadline set")}</span>
         ) : (
           fristen.map((f, i) => (
             <span key={`${f.id}-${i}`}>
               {i > 0 && " · "}
-              {f.titel} <span className="klein gedaempft">bis {datumText(f.tag)} · {inTagen(f.tage)}</span>
+              {f.titel}{" "}
+              <span className="klein gedaempft">
+                {tr("bis", "until")} {datumText(f.tag)} · {inTagen(f.tage)}
+              </span>
             </span>
           ))
         )}
@@ -193,8 +212,9 @@ export function FachPruefung({
   blattZiel?: string | null;
   zielTick?: number;
 }) {
+  const [sprache] = useAppSprache();
   return (
-    <div role="tabpanel" aria-label="Prüfung" className="stapel fach-pruefung">
+    <div role="tabpanel" aria-label={uebersetze(sprache, "Prüfung", "Exam")} className="stapel fach-pruefung">
       <Pruefungsangaben fach={fach} onGeaendert={onGeaendert} immerOffen />
       <Anmeldung fach={fach} onGeaendert={onGeaendert} />
       <Lernmittel fachId={fach.id} />

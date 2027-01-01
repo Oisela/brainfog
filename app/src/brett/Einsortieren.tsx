@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { whiteboardEinsortieren } from "./api";
 import type { BrettKopf } from "../../../typen/BrettKopf";
 import "./einsortieren.css";
@@ -17,6 +18,7 @@ export function Einsortieren({
   disabled?: boolean;
   onEinsortiert: (kopf: BrettKopf) => void;
 }) {
+  const [sprache] = useAppSprache();
   const [wartet, setWartet] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
 
@@ -40,12 +42,12 @@ export function Einsortieren({
     <div className="wb-einsortieren">
       <select
         className="wb-einsortieren-wahl"
-        aria-label={`${titel} einsortieren`}
+        aria-label={uebersetze(sprache, `${titel} einsortieren`, `File ${titel}`)}
         value=""
         disabled={disabled || wartet}
         onChange={(e) => void waehle(e.target.value)}
       >
-        <option value="">Einsortieren …</option>
+        <option value="">{uebersetze(sprache, "Einsortieren …", "File into …")}</option>
         {cortexe.map((c) => (
           <option key={c} value={c}>
             {c}

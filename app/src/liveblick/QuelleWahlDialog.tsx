@@ -1,5 +1,6 @@
 import type { KeyboardEvent } from "react";
 import { Dialog } from "../design/Dialog";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { useNachVerzoegerung } from "../sync/SyncPopover";
 import type { Quelle, QuelleInfo } from "./api";
 import "./liveblick.css";
@@ -10,6 +11,19 @@ export const QUELLEN_TEXT: Record<Quelle, { name: string; text: string }> = {
   blatt: { name: "Brainfog-Schreibblatt", text: "Mit dem Stift direkt in Brainfog schreiben" },
   boox: { name: "Boox-Ordner", text: "Neue Bildschirmfotos aus dem Handschrift-Ordner" },
 };
+
+const QUELLEN_TEXT_EN: Record<Quelle, { name: string; text: string }> = {
+  fenster: { name: "App window", text: "Only the chosen window; all others stay hidden" },
+  bereich: { name: "Screen region", text: "Draw a frame on the screen" },
+  blatt: { name: "Brainfog writing pad", text: "Write with your stylus directly in Brainfog" },
+  boox: { name: "Boox folder", text: "New screenshots from the handwriting folder" },
+};
+
+export function quellenTextFuer(
+  sprache: AppSprache = leseAppSprache(),
+): Record<Quelle, { name: string; text: string }> {
+  return sprache === "en" ? QUELLEN_TEXT_EN : QUELLEN_TEXT;
+}
 
 interface Props {
   /** The sources from the backend; `null` while they are asked for. */
@@ -39,26 +53,34 @@ function pfeiltasten(e: KeyboardEvent<HTMLUListElement>) {
 
 /** Start of the live view: exactly one source the tutor watches. */
 export function QuelleWahlDialog({ quellen, aktiveQuelle = null, standardQuelle = null, fehler, onWaehlen, onSchliessen }: Props) {
+  const [sprache] = useAppSprache();
+  const quellenText = quellenTextFuer(sprache);
   const ladenSichtbar = useNachVerzoegerung(quellen === null);
   const verfuegbar = quellen?.filter((q) => q.verfuegbar).map((q) => q.quelle) ?? [];
   const vorgewaehlt = [aktiveQuelle, standardQuelle].find((q) => q && verfuegbar.includes(q)) ?? verfuegbar[0];
   return (
     <Dialog aria-labelledby="liveblick-wahl-titel" onSchliessen={onSchliessen} portal>
       <div className="liveblick-wahl">
-        <h2 id="liveblick-wahl-titel">Was soll der Tutor sehen?</h2>
-        <p className="klein gedaempft">Wähle ein Fenster, einen Bereich oder das Schreibblatt.</p>
+        <h2 id="liveblick-wahl-titel">{uebersetze(sprache, "Was soll der Tutor sehen?", "What should the tutor see?")}</h2>
+        <p className="klein gedaempft">
+          {uebersetze(
+            sprache,
+            "Wähle ein Fenster, einen Bereich oder das Schreibblatt.",
+            "Choose a window, a screen region, or the writing pad.",
+          )}
+        </p>
         {fehler && (
           <div className="liveblick-fehler">
             <p className="fehler" role="alert">
               {fehler}
             </p>
             <button type="button" onClick={() => onWaehlen("blatt")}>
-              Schreibblatt nutzen
+              {uebersetze(sprache, "Schreibblatt nutzen", "Use writing pad")}
             </button>
           </div>
         )}
         {quellen === null ? (
-          ladenSichtbar && <p className="gedaempft">Sucht Quellen …</p>
+          ladenSichtbar && <p className="gedaempft">{uebersetze(sprache, "Sucht Quellen …", "Looking for sources …")}</p>
         ) : (
           <ul className="liveblick-quellen" onKeyDown={pfeiltasten}>
             {quellen.map((q) => (
@@ -71,11 +93,15 @@ export function QuelleWahlDialog({ quellen, aktiveQuelle = null, standardQuelle 
                   onClick={() => onWaehlen(q.quelle)}
                 >
                   <span className="liveblick-quelle-name">
-                    {QUELLEN_TEXT[q.quelle].name}
-                    {aktiveQuelle === q.quelle && <span className="chip liveblick-badge aktiv">Aktiv</span>}
-                    {standardQuelle === q.quelle && <span className="chip">Standard</span>}
+                    {quellenText[q.quelle].name}
+                    {aktiveQuelle === q.quelle && (
+                      <span className="chip liveblick-badge aktiv">{uebersetze(sprache, "Aktiv", "Active")}</span>
+                    )}
+                    {standardQuelle === q.quelle && (
+                      <span className="chip">{uebersetze(sprache, "Standard", "Default")}</span>
+                    )}
                   </span>
-                  <span className="klein gedaempft">{q.hinweis ?? QUELLEN_TEXT[q.quelle].text}</span>
+                  <span className="klein gedaempft">{q.hinweis ?? quellenText[q.quelle].text}</span>
                 </button>
               </li>
             ))}
@@ -83,7 +109,7 @@ export function QuelleWahlDialog({ quellen, aktiveQuelle = null, standardQuelle 
         )}
         <p className="liveblick-knoepfe">
           <button type="button" onClick={onSchliessen}>
-            Abbrechen
+            {uebersetze(sprache, "Abbrechen", "Cancel")}
           </button>
         </p>
       </div>

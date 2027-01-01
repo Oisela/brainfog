@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FachZeile } from "../api";
-import { bekannteIds, cortexVon, dokumenteFuerFach, lernmodusVon, lerntageVon, neuSeit, planAuftrag, wiesoText, zeitVorschau, zuWizardSchritt } from "./logik";
+import { bekannteIds, cortexVon, dokumenteFuerFach, istPdfDokument, kurzQuelle, lernmodusVon, lerntageVon, neuSeit, planAuftrag, wiesoText, zeitVorschau, zuWizardSchritt } from "./logik";
 
 const T3: FachZeile = { id: "F-T3", titel: "Theoretische Physik 3", kurz: "T3", datum: null, tage_bis: 12, themen: [], prio: "hoch" };
 const OPTIK: FachZeile = { id: "F-OP", titel: "Optik", kurz: null, datum: null, tage_bis: null, themen: [] };
@@ -104,6 +104,31 @@ describe("planAuftrag", () => {
     expect(text).toContain("Planungs-Chat-Kontext:");
     expect(text).toContain("- Prüfungstermin bereitet mir Druck");
     expect(text).toContain("- Lieber erst Grundlagen festigen");
+  });
+  it("includes hauptskriptum (Prio 1) in the prompt when set in FachKontext (3469)", () => {
+    const text = planAuftrag("neu", [T3], {}, {
+      "F-T3": {
+        regeln: [],
+        quellen: [],
+        hauptskriptum: "10-Theoretische Physik IV/Skriptum Theorie IV (Version 2026-03-16).pdf",
+      },
+    });
+    expect(text).toContain("Hauptskriptum (Prio 1): Skriptum Theorie IV (Version 2026-03-16).pdf");
+  });
+});
+
+describe("istPdfDokument & kurzQuelle", () => {
+  it("accepts present PDFs and rejects non-PDFs, missing files, backups and app types (3469)", () => {
+    expect(istPdfDokument({ da: true, pfad: "10-Theoretische Physik IV/Skriptum (Version 2026-03-16).pdf", dateiArt: "skript" })).toBe(true);
+    expect(istPdfDokument({ da: true, pfad: "T3/OhneArt.PDF", dateiArt: null })).toBe(true);
+    expect(istPdfDokument({ da: false, pfad: "T3/Fehlt.pdf", dateiArt: "skript" })).toBe(false);
+    expect(istPdfDokument({ da: true, pfad: "T3/Skript.original.pdf", dateiArt: "skript" })).toBe(false);
+    expect(istPdfDokument({ da: true, pfad: "T3/Notizen.md", dateiArt: "notiz" })).toBe(false);
+    expect(istPdfDokument({ da: true, pfad: null, dateiArt: "skript" })).toBe(false);
+    expect(istPdfDokument({ da: true, pfad: "T3/Brett.pdf", dateiArt: "whiteboard" })).toBe(false);
+    expect(kurzQuelle("10-Theoretische Physik IV/Skriptum (Version 2026-03-16).pdf#page=3")).toBe(
+      "skriptum (version 2026-03-16).pdf",
+    );
   });
 });
 

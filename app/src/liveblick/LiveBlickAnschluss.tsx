@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MutableRefObject } from "react";
 import { obersterDialog } from "../design/Dialog";
+import { leseAppSprache, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { fehlerText } from "../einstellungen/meldungen";
 import {
   istLiveBlickMikroTaste,
@@ -9,7 +10,7 @@ import {
 import { leiste } from "../sprache/LeisteKnoepfe";
 import { liveModus } from "../sprache/live";
 import { BegleitStreifen } from "./BegleitStreifen";
-import { QUELLEN_TEXT, QuelleWahlDialog } from "./QuelleWahlDialog";
+import { quellenTextFuer, QuelleWahlDialog } from "./QuelleWahlDialog";
 import { SchreibblattFenster } from "./SchreibblattFenster";
 import {
   liveblickFensterOeffnen,
@@ -125,6 +126,7 @@ export function LiveBlickAnschluss({
   onSchreibblattOeffnen,
   onBeendet,
 }: LiveBlickAnschlussProps) {
+  const [sprache] = useAppSprache();
   const [quellen, setQuellen] = useState<QuelleInfo[] | null>(null);
   const [wahlFehler, setWahlFehler] = useState<string | null>(null);
   const [quelle, setQuelle] = useState<Quelle | null>(null);
@@ -473,7 +475,7 @@ export function LiveBlickAnschluss({
     const sitzung = sitzungRef.current;
     const schauLauf = ++schauLaufRef.current;
     schauLaeuftRef.current = true;
-    setLaden("Prüft Ausschnitt …");
+    setLaden(uebersetze(leseAppSprache(), "Prüft Ausschnitt …", "Checking region …"));
     setFehler(null);
     try {
       const ergebnis = await apiRef.current.schauen();
@@ -485,7 +487,7 @@ export function LiveBlickAnschluss({
           pngBase64: ergebnis.png_base64,
           zeile: ergebnis.zeile,
           erzwungen,
-          quelleTitel: QUELLEN_TEXT[q].name,
+          quelleTitel: quellenTextFuer(leseAppSprache())[q].name,
         };
         if (eigenesFenster) {
           kanalRef.current?.postMessage({ art: "blick", ...blick } satisfies LiveBlickNachricht);
@@ -755,7 +757,9 @@ export function LiveBlickAnschluss({
   }
 
   function frageSenden(text: string) {
-    const titel = quelle ? QUELLEN_TEXT[quelle].name : "Live-Blick";
+    const titel = quelle
+      ? quellenTextFuer(leseAppSprache())[quelle].name
+      : uebersetze(leseAppSprache(), "Live-Blick", "Live View");
     if (eigenesFenster) {
       kanalRef.current?.postMessage({
         art: "frage",
@@ -800,7 +804,7 @@ export function LiveBlickAnschluss({
         <>
           <BegleitStreifen
             quelle={quelle}
-            quelleTitel={quelle ? QUELLEN_TEXT[quelle].name : ""}
+            quelleTitel={quelle ? quellenTextFuer(sprache)[quelle].name : ""}
             laden={laden}
             fehler={fehler}
             eingeklappt={eingeklappt}

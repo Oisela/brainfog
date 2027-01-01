@@ -6,6 +6,7 @@ import type { MuendlichKonfig, MuendlichProtokoll, PrueferStil } from "./api";
 import { MuendlichProtokollAnsicht } from "./MuendlichProtokoll";
 import { MuendlichSitzung, type MuendlichAbschluss } from "./MuendlichSitzung";
 import { MuendlichStart } from "./MuendlichStart";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import "./pruefung.css";
 
 type Schritt =
@@ -60,6 +61,8 @@ export function MuendlichDialog({
   initialThemen?: string[];
   onSchliessen: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const titelId = useId();
   const [schritt, setSchritt] = useState<Schritt>({ art: "start" });
   const [kiBereit, setKiBereit] = useState(false);
@@ -91,11 +94,16 @@ export function MuendlichDialog({
     <Dialog className="pruefung-dialog" aria-labelledby={titelId} onSchliessen={onSchliessen} portal>
       <div className="pruefung-dialog-kopf">
         <div>
-          <h2 id={titelId}>Mündliche Prüfung · {fachTitel}</h2>
-          <p className="gedaempft klein">Feynman-Prüfer-Modus ohne Hilfe während der laufenden Runde.</p>
+          <h2 id={titelId}>{tr("Mündliche Prüfung", "Oral exam")} · {fachTitel}</h2>
+          <p className="gedaempft klein">
+            {tr(
+              "Feynman-Prüfer-Modus ohne Hilfe während der laufenden Runde.",
+              "Feynman examiner mode without help during the active round.",
+            )}
+          </p>
         </div>
         <button type="button" onClick={onSchliessen}>
-          Schließen
+          {tr("Schließen", "Close")}
         </button>
       </div>
 
