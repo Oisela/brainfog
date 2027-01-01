@@ -69,15 +69,23 @@
   white-space: nowrap;
   cursor: pointer;
 }
+.lb-unterbrett-knopf,
 .lb-split-knopf {
   font: 500 var(--t-xs) var(--sans);
   color: var(--muted);
   background: none;
   border: 1px solid var(--rule);
   border-radius: var(--r-xs);
+  min-height: var(--knopf-h-klein);
+  min-width: var(--knopf-h-klein);
   padding: 0 var(--s2);
   white-space: nowrap;
   cursor: pointer;
+}
+.lb-unterbrett-knopf[aria-pressed="true"] {
+  color: var(--kachel-akzent-aufgabe);
+  background: var(--farbe-aufgabe-soft);
+  border-color: color-mix(in srgb, var(--kachel-akzent-aufgabe) 55%, var(--rule));
 }
 .lb-nur-stift[aria-pressed="true"],
 .lb-schreibblatt-knopf[aria-pressed="true"] {
@@ -87,6 +95,7 @@
 }
 .lb-nur-stift:focus-visible,
 .lb-schreibblatt-knopf:focus-visible,
+.lb-unterbrett-knopf:focus-visible,
 .lb-split-knopf:focus-visible,
 .lb-pdf:focus-visible {
   outline: 2px solid var(--accent);

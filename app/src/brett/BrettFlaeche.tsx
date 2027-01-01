@@ -70,6 +70,8 @@ import { STANDARD_OVERSCAN_PX, ermittleSichtbareKacheln, type KachelGeometrie, t
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { splitAnsicht } from "./splitAnsicht";
 import { SplitArbeitsSpalte, SplitTheoriePin } from "./SplitArbeitsSpalte";
+import { UnterbrettLeiste } from "./UnterbrettLeiste";
+import { filtereUnterbrettElemente, unterbrettAnsicht } from "./unterbrettAnsicht";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { Stelle } from "../../../typen/Stelle";
@@ -339,6 +341,23 @@ export function BrettFlaeche({
   const [sprache] = useAppSprache();
   const split = useSyncExternalStore(splitAnsicht.abonniere, splitAnsicht.zustand);
   const splitAktiv = split.modus === "split";
+  const unterbrett = useSyncExternalStore(unterbrettAnsicht.abonniere, unterbrettAnsicht.zustand);
+  const aktivePinId =
+    split.angepinnteTheorieId &&
+    (!split.angepinnteTheorieBrett || split.angepinnteTheorieBrett === stand.id)
+      ? split.angepinnteTheorieId
+      : null;
+  const aktivAufgabeId =
+    unterbrett.brettId === stand.id &&
+    unterbrett.aufgabeId &&
+    elemente.some((el) => el.id === unterbrett.aufgabeId)
+      ? unterbrett.aufgabeId
+      : null;
+  const hatAufgaben = useMemo(() => elemente.some((el) => el.art === "loesungsblatt"), [elemente]);
+  const anzeigeElemente = useMemo(
+    () => filtereUnterbrettElemente(elemente, aktivAufgabeId, planStand, aktivePinId),
+    [elemente, aktivAufgabeId, planStand, aktivePinId],
+  );
   const abdecken = useAbdeckModus(stand.id, elemente);
   // Matrix-Raster `aufdecken: true` tiles stay blurred until tapped (0.9, WBB1).
   const [aufgedecktZellen, setAufgedecktZellen] = useState<ReadonlySet<string>>(() => new Set());
@@ -2866,7 +2885,7 @@ export function BrettFlaeche({
       return neu;
     };
     // Fail open before initial board framing or when viewport is 0x0 (first render, jsdom tests).
-    if (!gerahmtStand || viewport.breite <= 0 || viewport.hoehe <= 0) return behalteStabil(elemente);
+    if (!gerahmtStand || viewport.breite <= 0 || viewport.hoehe <= 0) return behalteStabil([...anzeigeElemente]);
     const immerSichtbar = new Set<string>();
     if (fokusKachelId) immerSichtbar.add(fokusKachelId);
     for (const id of mehr) immerSichtbar.add(id);
@@ -2886,7 +2905,7 @@ export function BrettFlaeche({
     }
     for (const w of wartend) immerSichtbar.add(w.id);
 
-    const kacheln = elemente.map((el) => {
+    const kacheln = anzeigeElemente.map((el) => {
       const gespeichert = rohKistenRef.current.get(el.id);
       // Unmeasured or modified elements mount once so messen() records their fresh DOM box before culling.
       const veraendert = !kistenJetzt.has(el.id) || (gespeichert !== undefined && gespeichert.sig !== elementSignatur.get(el.id));
@@ -2907,7 +2926,7 @@ export function BrettFlaeche({
     );
   }, [
     gerahmtStand,
-    elemente,
+    anzeigeElemente,
     elementSignatur,
     viewport,
     kam.x,
@@ -2970,11 +2989,13 @@ export function BrettFlaeche({
     }
   }, [ebene, waechst]);
   const strecken = useMemo(() => {
-    const kacheln = elemente.filter((e) => VERBINDUNGS_KACHELN.has(e.art) && kistenJetzt.has(e.id));
+    const erlaubteIds = aktivAufgabeId ? new Set(anzeigeElemente.map((e) => e.id)) : null;
+    const kacheln = anzeigeElemente.filter((e) => VERBINDUNGS_KACHELN.has(e.art) && kistenJetzt.has(e.id));
     const boxen = kacheln.map((e) => kistenJetzt.get(e.id)!);
     // A label keeps off the tiles, their feedback flags and the labels placed before it (BL1).
     const hindernisse = [...boxen, ...boxen.map(flagge)];
     return verbindungen.flatMap((v) => {
+      if (erlaubteIds && (!erlaubteIds.has(v.von) || !erlaubteIds.has(v.nach))) return [];
       const a = kistenJetzt.get(v.von), b = kistenJetzt.get(v.nach);
       if (!a || !b) return [];
       const weg = umweg(a, b, boxen.filter((k) => k !== a && k !== b), EINHEIT, v.seite, v.von_seite);
@@ -2988,7 +3009,7 @@ export function BrettFlaeche({
       if (v.wer === "tutor" && zeichen) hindernisse.push({ x: ecke[0], y: ecke[1], b: groesse[0], h: groesse[1] });
       return [{ v, weg, kurve, ecke, zentrum }];
     });
-  }, [verbindungen, kistenJetzt, elemente]);
+  }, [verbindungen, kistenJetzt, anzeigeElemente, aktivAufgabeId]);
   const verbindungsLeisteBei = verbindung && strecken.find(({ v }) => v.id === verbindung.id)?.zentrum;
   const leisteSchluessel = verbindung && verbindungsLeisteBei ? `v:${verbindung.id}` : kachel && leisteBei ? `k:${kachel.id}` : null;
   useLayoutEffect(() => {
@@ -3175,7 +3196,12 @@ export function BrettFlaeche({
   );
 
   return (
-    <div className={`brett${splitAktiv ? " brett-split-aktiv" : ""}`} data-split={splitAktiv ? "1" : undefined} onKeyDown={taste}>
+    <div
+      className={`brett${splitAktiv ? " brett-split-aktiv" : ""}`}
+      data-split={splitAktiv ? "1" : undefined}
+      data-unterbrett={aktivAufgabeId ?? undefined}
+      onKeyDown={taste}
+    >
       <div
         ref={raum}
         className={`brett-raum${aendern ? " schreibbar" : ""}`}
@@ -3700,7 +3726,12 @@ export function BrettFlaeche({
           {fremde} {fremde === 1 ? "Element" : "Elemente"} kennt diese Version nicht
         </p>
       )}
-      {splitAktiv && <SplitTheoriePin stand={stand} />}
+      {(hatAufgaben || splitAktiv) && (
+        <div className="wb-links-stapel">
+          <UnterbrettLeiste stand={stand} />
+          {splitAktiv && <SplitTheoriePin stand={stand} />}
+        </div>
+      )}
       {splitAktiv && (
         <BrettKontext.Provider value={stand}>
           <SplitArbeitsSpalte stand={stand} />

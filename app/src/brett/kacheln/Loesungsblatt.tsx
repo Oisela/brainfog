@@ -18,6 +18,7 @@ import { lies, schreib } from "../../einstellungen/speicher";
 import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { pdfLeiste } from "../pdf-leiste";
 import { splitAnsicht } from "../splitAnsicht";
+import { unterbrettAnsicht } from "../unterbrettAnsicht";
 import {
   SchreibLeinwand,
   abonniereHandballen,
@@ -448,6 +449,9 @@ export function LoesungsblattKachel({
   const brett = useContext(BrettKontext)?.id ?? null;
   const kamZoom = useContext(KamSkalaKontext);
   const planStand = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
+  const unterbrett = useSyncExternalStore(unterbrettAnsicht.abonniere, unterbrettAnsicht.zustand);
+  const unterbrettZielBrett = brett ?? el.ziel;
+  const imUnterbrett = unterbrett.brettId === unterbrettZielBrett && unterbrett.aufgabeId === el.id;
   const aktuellNr = aktuelleAufgabeNr(planStand);
   const istAktuell = !el.aufgabe || !aktuellNr || el.aufgabe === aktuellNr;
 
@@ -781,6 +785,36 @@ export function LoesungsblattKachel({
             }}
           >
             {uebersetze(sprache, "Handschrift-Blatt", "Handwriting pad")}
+          </button>
+        )}
+        {!imSplit && (
+          <button
+            type="button"
+            className="lb-unterbrett-knopf"
+            data-testid="lb-unterbrett-knopf"
+            aria-pressed={imUnterbrett}
+            title={
+              imUnterbrett
+                ? uebersetze(
+                    sprache,
+                    "Zurück zum Hauptbrett (alle Aufgaben & Theorie anzeigen)",
+                    "Back to main board (show all tasks & theory)",
+                  )
+                : uebersetze(
+                    sprache,
+                    "Aufgaben-Unter-Whiteboard öffnen (fokussierte Ansicht nur für diese Aufgabe)",
+                    "Open task sub-whiteboard (focused view for this task only)",
+                  )
+            }
+            onClick={() =>
+              imUnterbrett
+                ? unterbrettAnsicht.schliesse()
+                : unterbrettAnsicht.oeffne(unterbrettZielBrett, el.id)
+            }
+          >
+            {imUnterbrett
+              ? uebersetze(sprache, "Hauptbrett", "Main board")
+              : uebersetze(sprache, "Unterbrett", "Sub-board")}
           </button>
         )}
         {!imSplit && (
