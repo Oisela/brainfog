@@ -403,7 +403,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "kachel_zeigen",
         klasse: Klasse::Stunde,
-        beschreibung: "Feste Kacheln einer Lektion: Erst Denkfrage (`frage_stellen`, `form` „denkfrage“), nachhaken, dann aufdecken (`tat` zeigen). Fall A (nicht verstanden): Tafel daneben (`tat` tafel, Fassung 1–3), hilfreiche ersetzt sie (`tat` wird_kachel). Fall B (Vorwissen fehlt): bleibt Nebenkachel.",
+        beschreibung: "Feste Kacheln einer Lektion: Erst Denkfrage (`frage_stellen`, `form` „denkfrage“), dann aufdecken (`tat` zeigen). Bei „Weiß ich nicht“ kurz in 1–2 Sätzen auflösen und die Kachel direkt aufdecken (`tat` zeigen), statt Textwand oder zweiter offener Textfrage. Fall A (nicht verstanden): Tafel daneben (`tat` tafel, Fassung 1–3), hilfreiche ersetzt sie (`tat` wird_kachel). Fall B (Vorwissen fehlt): bleibt Nebenkachel.",
         schema: schema_kachel_zeigen,
     },
     Werkzeug {
