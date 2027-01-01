@@ -270,7 +270,9 @@ export function geometrie(popoverSelektor) {
     const r = e.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) continue;
     const hatText = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
-    if (!hatText && e.scrollHeight <= 1 && e.scrollWidth <= 1) continue;
+    const kollabiertH = r.height === 0 && (hatText || e.scrollHeight > 1);
+    const kollabiertW = r.width === 0 && (hatText || e.scrollWidth > 1);
+    if (!kollabiertH && !kollabiertW) continue;
     if (istVerstecktKette(e)) continue;
     melde("kollabiert", e, `${Math.round(r.width)} × ${Math.round(r.height)} px bei Inhalt (scroll ${e.scrollWidth} × ${e.scrollHeight} px)`);
   }

@@ -175,3 +175,67 @@ test("geometrie: offscreen meldet Bedienelemente unterhalb innerHeight in Dialog
     ["button.dialog-unten", "button.fixed-unten"],
   );
 });
+
+test("geometrie: kollabiert ignoriert leere 0-px-Wrapper wie div.t-popover trotz scrollWidth > 0, meldet aber echten kollabierten Inhalt", () => {
+  const mkDiv = ({ cls, width, height, scrollWidth, scrollHeight, text = "" }) => ({
+    tagName: "DIV",
+    id: "",
+    classList: [cls],
+    dataset: {},
+    disabled: false,
+    textContent: text,
+    childNodes: text ? [{ nodeType: 3, textContent: text }] : [],
+    clientWidth: width,
+    clientHeight: height,
+    clientLeft: 0,
+    clientTop: 0,
+    scrollWidth,
+    scrollHeight,
+    parentElement: null,
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: width, bottom: height, width, height }),
+    matches: () => false,
+    closest: () => null,
+    contains: () => false,
+    querySelectorAll: () => [],
+    querySelector: () => null,
+  });
+  const leerWrapper = mkDiv({ cls: "t-popover", width: 1024, height: 0, scrollWidth: 1024, scrollHeight: 0 });
+  const kollabiertH = mkDiv({ cls: "kollabiert-h", width: 120, height: 0, scrollWidth: 120, scrollHeight: 20, text: "Inhalt" });
+  const kollabiertW = mkDiv({ cls: "kollabiert-w", width: 0, height: 40, scrollWidth: 80, scrollHeight: 40 });
+  const doc = {
+    documentElement: { scrollWidth: 1024 },
+    body: { querySelectorAll: () => [leerWrapper, kollabiertH, kollabiertW] },
+    createRange: () => ({ selectNodeContents() {}, getClientRects: () => [] }),
+    createElement: () => ({ getContext: () => ({ measureText: () => ({ width: 0 }) }) }),
+    getElementById: () => null,
+    querySelector: () => null,
+  };
+  const getComputedStyle = () => ({
+    visibility: "visible",
+    opacity: "1",
+    display: "block",
+    overflowX: "hidden",
+    overflowY: "hidden",
+    position: "static",
+    clip: "auto",
+    clipPath: "none",
+    color: "rgb(0, 0, 0)",
+    backgroundColor: "rgb(255, 255, 255)",
+    textOverflow: "clip",
+  });
+  const fn = new Function(
+    "window",
+    "document",
+    "getComputedStyle",
+    "innerWidth",
+    "innerHeight",
+    `return (${geometrie.toString()})();`,
+  );
+  const funde = fn({ scrollY: 0 }, doc, getComputedStyle, 1024, 900).filter((f) => f.grund === "kollabiert");
+  assert.deepEqual(
+    funde.map((f) => f.element).sort(),
+    ["div.kollabiert-h", "div.kollabiert-w"],
+  );
+});
+
