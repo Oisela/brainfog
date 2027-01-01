@@ -728,16 +728,35 @@
   align-items: center;
   gap: var(--s2);
 }
-.notiz-konflikt {
+.notiz-konflikt,
+.notiz-live-sync {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s2) var(--s3);
   padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+}
+.notiz-konflikt {
   border-left: 2px solid var(--bad);
 }
-.notiz-konflikt > p {
-  flex: 1 1 24em;
+.notiz-live-sync-hinweis {
+  border-left: 2px solid var(--accent);
+  background: var(--accent-soft);
+}
+.notiz-konflikt > p,
+.notiz-live-sync > p {
+  flex: 1 1 20em;
+  min-width: 0;
+  margin: 0;
+}
+.notiz-konflikt-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
 }
 
 /* The text: no frame and no scroll bar of its own, it is the page. */
