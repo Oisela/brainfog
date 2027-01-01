@@ -362,7 +362,7 @@ export function CortexUebersicht({
                       <b>{c.ordner}</b>
                     </button>
                     <span className="klein gedaempft">
-                      Cortex · {c.dateien.length} {c.dateien.length === 1 ? "Datei" : "Dateien"}
+                      Cortex · {c.dateien.length} {c.dateien.length === 1 ? t("Datei", "file") : t("Dateien", "files")}
                     </span>
                     {steckbriefe[c.ordner] && (
                       <span className="klein gedaempft" title={steckbriefe[c.ordner]!.klartext}>

@@ -124,6 +124,8 @@ describe("baueAnhang", () => {
     const a = await baueAnhang(null, true, { bild: null, fehler: "Screenshot zu groß" }, []);
     expect(a.screenshot).toBeUndefined();
     expect(a.screenshot_hinweis).toBe("Kein Screenshot: Screenshot zu groß.");
+    const en = await baueAnhang(null, true, null, [], undefined, "en");
+    expect(en.screenshot_hinweis).toBe("No screenshot: not captured.");
   });
 });
 
