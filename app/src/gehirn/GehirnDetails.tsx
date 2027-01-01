@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { Beherrschung } from "../../../typen/Beherrschung";
 import type { Beleg } from "../../../typen/Beleg";
 import type { BelegArt } from "../../../typen/BelegArt";
@@ -10,6 +11,7 @@ import type { ThemaStand } from "../../../typen/ThemaStand";
 import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { Markdown } from "../markdown/Markdown";
 import { artWort, baumZeilen, BEHERRSCHUNG, belegWort, BELEG_ART, KOENNEN, prozent, tagKurz } from "./darstellung";
+import { zweiteGradNachbarn } from "./graphFilter";
 import { ThemaInfo, type ThemaOption } from "./SternbildTafel";
 
 const KOENNEN_EN: Record<Koennen, string> = {
@@ -64,6 +66,8 @@ interface Props {
   alle: ReadonlyMap<string, GehirnKnoten>;
   /** The lines of this node. */
   kanten: readonly KantenStand[];
+  /** Full graph edges for 2nd-degree neighbor discovery; falls back to `kanten`. */
+  alleKanten?: readonly KantenStand[];
   themaStand?: ThemaStand | null;
   eintraege?: readonly GehirnEintrag[];
   themenWahlFuer?: (fach: string | null) => readonly ThemaOption[];
@@ -188,6 +192,7 @@ export function GehirnDetails({
   ort,
   alle,
   kanten,
+  alleKanten,
   themaStand,
   eintraege = [],
   themenWahlFuer,
@@ -203,6 +208,10 @@ export function GehirnDetails({
   const b = BEHERRSCHUNG[k.beherrschung];
   const stand = KOENNEN[k.stand.koennen];
   const zeilen = baumZeilen(k.voraussetzungen);
+  const indirekt = useMemo(
+    () => zweiteGradNachbarn(k.id, alle, alleKanten ?? kanten, 6),
+    [k.id, alle, alleKanten, kanten],
+  );
   return (
     <aside className="gehirn-details" aria-label={uebersetze(sprache, "Knoten", "Node")} data-testid="gehirn-details">
       <header className="gd-kopf">
@@ -276,6 +285,24 @@ export function GehirnDetails({
         </section>
       )}
 
+      {indirekt.length > 0 && (
+        <section data-testid="gd-indirekt">
+          <h3 className="etikett">
+            {uebersetze(sprache, "Indirekt verbunden (2. Grad)", "Indirectly connected (2nd degree)")}
+          </h3>
+          <ul className="gd-liste">
+            {indirekt.map(({ knoten: n, gemeinsame }) => (
+              <li key={n.id} className="gd-verbindung">
+                <KnotenZeile id={n.id} alle={alle} onWaehle={onWaehle} sprache={sprache} />
+                <span className="klein gedaempft gd-zaehler">
+                  {sprache === "en" ? `via ${gemeinsame} shared` : `über ${gemeinsame} gemeinsame`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section>
         <h3 className="etikett">{uebersetze(sprache, "Lernen und nachschlagen", "Study and reference")}</h3>
         {k.verweise.length === 0 ? (
@@ -314,7 +341,12 @@ export function GehirnDetails({
       )}
 
       <section>
-        <h3 className="etikett">{uebersetze(sprache, "Was brauche ich dafür?", "What do I need for this?")}</h3>
+        <div className="gd-abschnitt-kopf">
+          <h3 className="etikett">{uebersetze(sprache, "Was brauche ich dafür?", "What do I need for this?")}</h3>
+          <span className="klein gedaempft gd-zaehler" data-testid="gd-zaehler-braucht">
+            {uebersetze(sprache, `Braucht zuerst (${zeilen.length})`, `Needs first (${zeilen.length})`)}
+          </span>
+        </div>
         {zeilen.length === 0 ? (
           <p className="gedaempft klein">
             {uebersetze(sprache, "Nichts, das ist eine Grundlage.", "Nothing — this is a foundation.")}
@@ -339,7 +371,12 @@ export function GehirnDetails({
       </section>
 
       <section>
-        <h3 className="etikett">{uebersetze(sprache, "Was hängt daran?", "What depends on this?")}</h3>
+        <div className="gd-abschnitt-kopf">
+          <h3 className="etikett">{uebersetze(sprache, "Was hängt daran?", "What depends on this?")}</h3>
+          <span className="klein gedaempft gd-zaehler" data-testid="gd-zaehler-backlinks">
+            {uebersetze(sprache, `Verweist hierher (${k.haengt_an.length})`, `Links here (${k.haengt_an.length})`)}
+          </span>
+        </div>
         {k.haengt_an.length === 0 ? (
           <p className="gedaempft klein">
             {uebersetze(sprache, "Noch nichts baut darauf auf.", "Nothing builds on this yet.")}

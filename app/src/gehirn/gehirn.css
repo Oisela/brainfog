@@ -820,12 +820,78 @@ button.chronik-zeile:active:not(:disabled) {
   font-weight: 600;
 }
 
+/* Second-Brain detail counters and 2nd-degree metadata (FT1891). */
+.gd-abschnitt-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s1) var(--s2);
+  margin: 0 0 var(--s1);
+}
+.gd-abschnitt-kopf > h3 {
+  margin: 0;
+}
+.gd-zaehler {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Compact Second-Brain filter chips below NeugierLeiste (DESIGN.md #1/#10, no z-index). */
+.gehirn-sb-leiste {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+  padding: var(--s1) var(--seite-rand) var(--s2);
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+}
+.gehirn-sb-gruppe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+.gehirn-sb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 24px;
+  padding: var(--s-fein) var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.gehirn-sb-chip:hover {
+  background: var(--faint);
+  border-color: var(--rule-stark);
+}
+.gehirn-sb-chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.gehirn-sb-reset {
+  margin-left: auto;
+}
+
 @media (max-width: 760px) {
   .gehirn-kopf {
     padding: var(--s2) var(--s4) 0;
   }
   .gehirn-neugier {
     padding: var(--s2) var(--s4);
+  }
+  .gehirn-sb-leiste {
+    padding: var(--s1) var(--s4) var(--s2);
   }
   .gehirn-details {
     position: absolute;
