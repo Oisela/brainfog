@@ -49,6 +49,7 @@ mod kette;
 mod latex;
 mod lektionen_archiv;
 mod leseplan;
+mod mini_browser;
 mod mini_vault;
 mod nachuebung;
 mod panic_log;
@@ -2311,7 +2312,8 @@ fn fenster_farbe_speichern_in(daten: &Path, farbe: &str) -> Result<tauri::window
 #[tauri::command]
 async fn fenster_farbe(
     app: tauri::AppHandle,
-    fenster: tauri::WebviewWindow,
+    // Not `WebviewWindow`: that fails while the live web tile shares the window (#3123).
+    fenster: tauri::Window,
     farbe: String,
 ) -> Result<(), String> {
     let daten = sicherung::daten_ordner(&app)?;
@@ -2517,7 +2519,8 @@ fn nur_hauptfenster<R: tauri::Runtime>(
 
 fn darf_befehl(label: &str, befehl: &str) -> bool {
     match label {
-        "main" | "kamera" => true,
+        "main" => true,
+        "kamera" => !befehl.starts_with("mini_browser_"),
         "liveblick" | "schreibblatt" => matches!(
             befehl,
             "liveblick_quellen"
@@ -2628,12 +2631,20 @@ pub fn run() {
         .manage(brett::BrettState::default())
         .manage(schreiben::SchreibState::default())
         .manage(AbwurfPfade::default())
+        .manage(mini_browser::MiniBrowserState::default())
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
-                window.state::<AbwurfPfade>().merken(paths);
+            #[cfg(windows)]
+            if let tauri::WindowEvent::Moved(_) = event {
+                mini_browser::fenster_bewegt(window);
             }
             if let tauri::WindowEvent::Destroyed = event {
                 inspektor::glassbox::fenster_zerstoert(window.app_handle(), window.label());
+            }
+        })
+        // With Tauri's `unstable` feature a drop reaches the webview, no longer the window.
+        .on_webview_event(|webview, event| {
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                webview.state::<AbwurfPfade>().merken(paths);
             }
         })
         .setup(|app| {
@@ -2654,6 +2665,11 @@ pub fn run() {
                 fenster = fenster.background_color(farbe);
             }
             let _window = fenster
+                .on_page_load(|fenster, laden| {
+                    if laden.event() == tauri::webview::PageLoadEvent::Started {
+                        mini_browser::app_laedt(fenster.app_handle());
+                    }
+                })
                 .on_web_resource_request(|anfrage, antwort| {
                     let pfad = anfrage.uri().path();
                     schrift_fuer_rahmen(pfad, antwort.headers_mut());
@@ -2747,6 +2763,12 @@ pub fn run() {
             brett::brett_dateien,
             brett::web_kachel_laden,
             brett::web_bild_ablegen,
+            mini_browser::mini_browser_oeffnen,
+            mini_browser::mini_browser_lage,
+            mini_browser::mini_browser_laden,
+            mini_browser::mini_browser_schritt,
+            mini_browser::mini_browser_stand,
+            mini_browser::mini_browser_schliessen,
             brett::brett_notiz_schreiben,
             brett::brett_ausschnitt_pdf,
             brett::brett_bild_ablegen,
@@ -3411,6 +3433,13 @@ mod tests {
         assert!(!darf_befehl("Main", "vault_oeffnen"));
         assert!(!darf_befehl("Kamera", "kamera_frame_verarbeiten"));
         assert!(!darf_befehl("applet", "liveblick_status"));
+        // The live web tile shows foreign pages: no command at all, and only the app itself steers it.
+        let fremd = mini_browser::label(1);
+        for befehl in ["vault_open", "liveblick_status", "mini_browser_stand", ""] {
+            assert!(!darf_befehl(&fremd, befehl), "{befehl}");
+        }
+        assert!(darf_befehl("main", "mini_browser_oeffnen"));
+        assert!(!darf_befehl("kamera", "mini_browser_oeffnen"));
         let glassbox = inspektor::glassbox::LABEL;
         assert!(darf_befehl(glassbox, "inspektor_glassbox_abonnieren"));
         assert!(darf_befehl(glassbox, "inspektor_glasbox_blob"));

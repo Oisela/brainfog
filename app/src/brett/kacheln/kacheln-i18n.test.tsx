@@ -22,6 +22,7 @@ import { leereWebCache, WebAusschnittKarte, WebKachel } from "./Web";
 import WhiteboardKachel, { Miniatur } from "./Whiteboard";
 
 vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => false,
   convertFileSrc: (p: string) => p,
   invoke: async (befehl: string) => {
     if (befehl === "wb_protokoll") return;
