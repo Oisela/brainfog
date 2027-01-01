@@ -23,6 +23,7 @@ import {
   type SpeicherZustand,
 } from "../ansichten/notiz-speicher";
 import { BildKontext } from "../bild/BildDialog";
+import { appLocale, leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { useNavigation } from "../layout/navigation";
 import { Markdown } from "../markdown/Markdown";
@@ -63,13 +64,32 @@ export const SCHMAL = "(max-width: 860px)";
 /** How often an open note looks whether its file changed outside the app (Obsidian, Git, MCP). */
 export const AUSSEN_MS = 2000;
 
+const ZUSTAND_EN: Record<SpeicherZustand, string> = {
+  ruhe: "Saved",
+  gespeichert: "Saved",
+  ungespeichert: "Unsaved changes",
+  speichert: "Saving …",
+  fehler: "Save failed",
+};
+
 /** The word in the tab row: always there, with the time of the last write once there was one. */
-export function standWort(zustand: SpeicherZustand, um: Date | null, fehler: string | null, neuGeladen: boolean): string {
-  if (neuGeladen && zustand === "ruhe") return "Von außen neu geladen";
-  if (zustand === "gespeichert" || zustand === "ruhe") {
-    return um ? `Gespeichert ${um.toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" })}` : "Gespeichert";
+export function standWort(
+  zustand: SpeicherZustand,
+  um: Date | null,
+  fehler: string | null,
+  neuGeladen: boolean,
+  sprache: AppSprache = leseAppSprache(),
+): string {
+  if (neuGeladen && zustand === "ruhe") {
+    return uebersetze(sprache, "Von außen neu geladen", "Reloaded from outside");
   }
-  return `${zustandText(zustand)}${fehler ? `: ${fehler}` : ""}`;
+  if (zustand === "gespeichert" || zustand === "ruhe") {
+    const zeit = um ? um.toLocaleTimeString(appLocale(sprache), { hour: "2-digit", minute: "2-digit" }) : null;
+    const basis = uebersetze(sprache, "Gespeichert", "Saved");
+    return zeit ? `${basis} ${zeit}` : basis;
+  }
+  const wort = sprache === "en" ? ZUSTAND_EN[zustand] : zustandText(zustand);
+  return `${wort}${fehler ? `: ${fehler}` : ""}`;
 }
 
 /** A move from the three dots that can still be taken back. */
@@ -124,6 +144,8 @@ export function Seite({
   ohneDiktat = false,
   onLesen,
 }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const { lernpfad, oeffneFach, oeffneKnoten } = useNavigation();
   const [seite, setSeite] = useState<NotizSeite | null>(null);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
@@ -258,14 +280,22 @@ export function Seite({
       }
       if (gilt() && !fensterSchliesst()) {
         setKonflikt({ text: r.text, stand: r.stand });
-        throw "Die Datei wurde außerhalb der App geändert.";
+        throw uebersetze(
+          leseAppSprache(),
+          "Die Datei wurde außerhalb der App geändert.",
+          "The file was modified outside the app.",
+        );
       }
       // Nobody is left to decide: the text goes into a note of its own instead of getting lost.
       const kopieTitel = (eigenerTitel || titelRef.current || "Ohne Titel").trim();
       const kopie = await notizSeiteAnlegen(`${kopieTitel} (Konfliktkopie)`, null, [], []);
       const gespeichert = await notizSeiteSpeichern(kopie.id, t, kopie.stand);
       if (gespeichert && gespeichert.art !== "ok") {
-        throw "Konfliktkopie konnte nicht gespeichert werden.";
+        throw uebersetze(
+          leseAppSprache(),
+          "Konfliktkopie konnte nicht gespeichert werden.",
+          "Could not save conflict copy.",
+        );
       }
     }
 
@@ -460,12 +490,25 @@ export function Seite({
   function folge(ziel: string) {
     setMeldung(null);
     const z = zielVon(ziele, ziel);
-    if (!z) setMeldung("Dieser Link führt ins Leere: Das Ziel gibt es nicht mehr.");
-    else if (z.art === "notiz") onOeffne(z.id);
+    if (!z) {
+      setMeldung(
+        tr(
+          "Dieser Link führt ins Leere: Das Ziel gibt es nicht mehr.",
+          "This link leads nowhere: the target no longer exists.",
+        ),
+      );
+    } else if (z.art === "notiz") onOeffne(z.id);
     else if (z.art === "lektion") lernpfad({ thema: z.thema ?? "", titel: z.titel, lektion: z.id });
     else if (z.art === "thema" && z.fach) oeffneFach({ fach: z.fach, thema: z.id });
     else if (z.art === "knoten") oeffneKnoten(z.id);
-    else setMeldung(`${artWort(z.art)} „${z.titel}“ lässt sich von hier nicht öffnen.`);
+    else {
+      setMeldung(
+        tr(
+          `${artWort(z.art, sprache)} „${z.titel}“ lässt sich von hier nicht öffnen.`,
+          `${artWort(z.art, sprache)} "${z.titel}" cannot be opened from here.`,
+        ),
+      );
+    }
   }
 
   const zuordnenKette = useRef<Promise<void>>(Promise.resolve());
@@ -525,7 +568,7 @@ export function Seite({
 
   async function loeschen() {
     const zielId = id;
-    const loeschTitel = titel.trim() || "Ohne Titel";
+    const loeschTitel = titel.trim() || tr("Ohne Titel", "Untitled");
     setMeldung(null);
     try {
       await textSpeicher.current?.sofort();
@@ -547,10 +590,10 @@ export function Seite({
             {ladeFehler ? (
               <>
                 <p className="fehler">{ladeFehler}</p>
-                <button onClick={onZurueck}>Zur Liste</button>
+                <button onClick={onZurueck}>{tr("Zur Liste", "Back to list")}</button>
               </>
             ) : (
-              <p className="gedaempft">Notiz wird gelesen …</p>
+              <p className="gedaempft">{tr("Notiz wird gelesen …", "Loading note …")}</p>
             )}
           </div>
         </div>
@@ -558,7 +601,7 @@ export function Seite({
     );
   }
 
-  const status = standWort(zustand, gespeichertUm, fehler, neuGeladen);
+  const status = standWort(zustand, gespeichertUm, fehler, neuGeladen, sprache);
   const rechts = (
     <>
       <span
@@ -583,10 +626,10 @@ export function Seite({
         className="klein"
         aria-pressed={a4}
         data-testid="notiz-a4"
-        title="Text auf zentrierte A4-Seitenbreite umschalten"
+        title={tr("Text auf zentrierte A4-Seitenbreite umschalten", "Toggle centered A4 page width")}
         onClick={() => setA4((v) => !v)}
       >
-        A4-Seite
+        {tr("A4-Seite", "A4 page")}
       </button>
       {(a4 || a4Standard) && (
         <button
@@ -594,15 +637,18 @@ export function Seite({
           className="klein"
           aria-pressed={a4Standard}
           data-testid="notiz-a4-standard"
-          title="A4-Seitenlayout dauerhaft als Standard für Markdown-Dateien merken"
+          title={tr(
+            "A4-Seitenlayout dauerhaft als Standard für Markdown-Dateien merken",
+            "Remember A4 page layout as default for Markdown files",
+          )}
           onClick={schalteA4Standard}
         >
-          Als Standard
+          {tr("Als Standard", "Set default")}
         </button>
       )}
       {onGliederung && (
         <button type="button" className="klein" aria-pressed={gliederung} data-testid="notiz-gliederung" onClick={onGliederung}>
-          Gliederung <kbd>L</kbd>
+          {tr("Gliederung", "Outline")} <kbd>L</kbd>
         </button>
       )}
       <NotizMenue
@@ -629,7 +675,7 @@ export function Seite({
             <input
               className="notiz-umbenennen"
               data-testid="notiz-umbenennen"
-              aria-label="Neuer Titel der Notiz"
+              aria-label={tr("Neuer Titel der Notiz", "New note title")}
               autoFocus
               value={neuerTitel}
               onChange={(e) => setNeuerTitel(e.target.value)}
@@ -655,11 +701,13 @@ export function Seite({
           {konflikt && (
             <div className="notiz-konflikt" role="alert" data-testid="notiz-konflikt">
               <p className="klein">
-                Die Datei hat sich außerhalb der App geändert, etwa in Obsidian oder durch einen Sync. Es wurde nichts
-                überschrieben.
+                {tr(
+                  "Die Datei hat sich außerhalb der App geändert, etwa in Obsidian oder durch einen Sync. Es wurde nichts überschrieben.",
+                  "The file was modified outside the app, e.g. in Obsidian or via sync. Nothing was overwritten.",
+                )}
               </p>
-              <button onClick={eigeneFassung}>Meine Fassung behalten</button>
-              <button onClick={andereFassung}>Andere Fassung laden</button>
+              <button onClick={eigeneFassung}>{tr("Meine Fassung behalten", "Keep my version")}</button>
+              <button onClick={andereFassung}>{tr("Andere Fassung laden", "Load other version")}</button>
             </div>
           )}
           {wohin && (
@@ -673,22 +721,25 @@ export function Seite({
           {gezogen && (
             <p className="notiz-rueckgaengig klein" role="status" data-testid="notiz-gezogen">
               <span>
-                „{titel.trim()}“ liegt jetzt in {gezogen.wohin}.
+                {tr(
+                  `„${titel.trim()}“ liegt jetzt in ${gezogen.wohin}.`,
+                  `"${titel.trim()}" is now in ${gezogen.wohin}.`,
+                )}
               </span>
               <button className="verweis" onClick={() => void verschiebenZurueck(gezogen)}>
-                Rückgängig
+                {tr("Rückgängig", "Undo")}
               </button>
             </p>
           )}
           <div className="kommentar-layout">
             <div className="kommentar-haupt">
               <div className="notiz-text" onKeyDown={onTextTaste} hidden={lesen}>
-                <Suspense fallback={<p className="klein gedaempft notiz-laedt">Editor wird geladen …</p>}>
+                <Suspense fallback={<p className="klein gedaempft notiz-laedt">{tr("Editor wird geladen …", "Loading editor …")}</p>}>
                   <SeitenEditor
                     key={id}
                     anfang={seite.text}
                     eigeneId={id}
-                    bereich={`Text von ${seite.titel}`}
+                    bereich={tr(`Text von ${seite.titel}`, `Text of ${seite.titel}`)}
                     ziele={() => zieleRef.current}
                     zieleStand={ziele}
                     onAendern={aendern}
@@ -703,9 +754,9 @@ export function Seite({
                 </Suspense>
               </div>
               {lesen && (
-                <div className="notiz-lesen" data-testid="notiz-vorschau" role="region" aria-label="Lesen">
+                <div className="notiz-lesen" data-testid="notiz-vorschau" role="region" aria-label={tr("Lesen", "Read")}>
                   {text.trim() === "" ? (
-                    <p className="klein gedaempft">Diese Seite ist noch leer.</p>
+                    <p className="klein gedaempft">{tr("Diese Seite ist noch leer.", "This page is still empty.")}</p>
                   ) : (
                     <Markdown text={text} onLink={folge} titelVon={titelVon} titelStand={ziele} />
                   )}
@@ -730,15 +781,29 @@ export function Seite({
       </div>
       {gliederung && (
         <NotizInfo text={verzText} notizId={id} onOeffne={onOeffne} onSpringeZu={springeZu} onSchliessen={onGliederung}>
-          <h2>Schreiben</h2>
+          <h2>{tr("Schreiben", "Writing")}</h2>
           <p className="klein gedaempft">
-            Die Zeile mit dem Cursor zeigt den Quelltext, alles andere steht da wie fertig; Esc beendet das Schreiben.
-            Formeln mit <span className="mono">$…$</span> oder <span className="mono">mk</span> und Tab, auf eigenen
-            Zeilen mit <span className="mono">dm</span> und Tab. In Formeln wird <span className="mono">@a</span> zu α
-            und <span className="mono">x/</span> zum Bruch; <span className="mono">dv</span>,{" "}
-            <span className="mono">vb</span>, <span className="mono">ket</span> oder <span className="mono">pmat</span>{" "}
-            mit Tab setzen die Makros. Tab springt weiter, Strg+Z nimmt eine Ersetzung zurück, Strg+Enter folgt einem
-            Link. <kbd>U</kbd> zeigt die Ordner, <kbd>L</kbd> diese Spalte.
+            {sprache === "en" ? (
+              <>
+                The cursor line shows the source, everything else renders as finished; Esc exits editing. Formulas with{" "}
+                <span className="mono">$…$</span> or <span className="mono">mk</span> and Tab, block formulas with{" "}
+                <span className="mono">dm</span> and Tab. Inside formulas <span className="mono">@a</span> becomes α and{" "}
+                <span className="mono">x/</span> becomes a fraction; <span className="mono">dv</span>,{" "}
+                <span className="mono">vb</span>, <span className="mono">ket</span>, or{" "}
+                <span className="mono">pmat</span> with Tab insert macros. Tab jumps ahead, Ctrl+Z undoes a replacement,
+                Ctrl+Enter follows a link. <kbd>U</kbd> toggles folders, <kbd>L</kbd> toggles this pane.
+              </>
+            ) : (
+              <>
+                Die Zeile mit dem Cursor zeigt den Quelltext, alles andere steht da wie fertig; Esc beendet das Schreiben.
+                Formeln mit <span className="mono">$…$</span> oder <span className="mono">mk</span> und Tab, auf eigenen
+                Zeilen mit <span className="mono">dm</span> und Tab. In Formeln wird <span className="mono">@a</span> zu α
+                und <span className="mono">x/</span> zum Bruch; <span className="mono">dv</span>,{" "}
+                <span className="mono">vb</span>, <span className="mono">ket</span> oder <span className="mono">pmat</span>{" "}
+                mit Tab setzen die Makros. Tab springt weiter, Strg+Z nimmt eine Ersetzung zurück, Strg+Enter folgt einem
+                Link. <kbd>U</kbd> zeigt die Ordner, <kbd>L</kbd> diese Spalte.
+              </>
+            )}
           </p>
         </NotizInfo>
       )}

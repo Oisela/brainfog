@@ -1,18 +1,26 @@
 import type { Datei } from "../../../typen/Datei";
 import type { VerweisZiel } from "../api";
+import { leseAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { artWort as dateiArtWort } from "../explorer/ArtZeichen";
 import { falte, normalisiere } from "../lernen/liste";
 import { linkZiel } from "../markdown/link-ziel";
 
-const ART_WORT: Record<string, string> = {
+const ART_WORT_DE: Record<string, string> = {
   notiz: "Notiz",
   lektion: "Lektion",
   knoten: "Knoten",
   thema: "Thema",
 };
 
-export function artWort(art: string): string {
-  return ART_WORT[art] ?? art;
+const ART_WORT_EN: Record<string, string> = {
+  notiz: "Note",
+  lektion: "Lesson",
+  knoten: "Node",
+  thema: "Topic",
+};
+
+export function artWort(art: string, sprache: AppSprache = leseAppSprache()): string {
+  return (sprache === "en" ? ART_WORT_EN[art] : ART_WORT_DE[art]) ?? art;
 }
 
 const nameVon = (pfad: string) => pfad.slice(pfad.lastIndexOf("/") + 1);

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { hilfsmittelSetzen, pruefungsdatumSetzen, prueferSetzen } from "../api";
+import { leseAppSprache, uebersetze } from "../einstellungen/appSprache";
 import type { DateiAufgenommen } from "../../../typen/DateiAufgenommen";
 import type { DateiRolle } from "../../../typen/DateiRolle";
 import type { FachBestand } from "../../../typen/FachBestand";
@@ -34,7 +35,7 @@ export interface AnlegenApi {
 async function dateienWaehlen(): Promise<string[]> {
   const wahl = await open({
     multiple: true,
-    title: "PDFs wählen",
+    title: uebersetze(leseAppSprache(), "PDFs wählen", "Choose PDFs"),
     filters: [{ name: "PDF", extensions: ["pdf"] }],
   });
   return wahl ?? [];

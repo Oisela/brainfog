@@ -1,5 +1,6 @@
 import type { KeyboardEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { Zeichen } from "./Zeichen";
 import "./reiter.css";
 
@@ -21,6 +22,8 @@ interface Props {
  * On the right it shows the save status and the actions of the page (entwuerfe/gesamt, UI-G-8).
  */
 export function TabLeiste({ tabs, aktiv, titelVon, onWaehle, onSchliesse, status, links, aktionen }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   function onTaste(e: KeyboardEvent<HTMLButtonElement>, i: number) {
     const zu = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : null;
     if (zu !== null) {
@@ -41,7 +44,7 @@ export function TabLeiste({ tabs, aktiv, titelVon, onWaehle, onSchliesse, status
   return (
     <div className="tab-leiste">
       {links && <div className="tab-rand-links">{links}</div>}
-      <div className="tabs" role="tablist" aria-label="Offene Notizen" data-testid="notiz-tabs">
+      <div className="tabs" role="tablist" aria-label={tr("Offene Notizen", "Open notes")} data-testid="notiz-tabs">
         {tabs.map((id, i) => {
           const titel = titelVon(id);
           const an = id === aktiv;
@@ -73,8 +76,8 @@ export function TabLeiste({ tabs, aktiv, titelVon, onWaehle, onSchliesse, status
               </button>
               <button
                 className="tab-zu"
-                aria-label={`${titel} schließen`}
-                title="Schließen"
+                aria-label={tr(`${titel} schließen`, `Close ${titel}`)}
+                title={tr("Schließen", "Close")}
                 tabIndex={-1}
                 data-testid="notiz-tab-zu"
                 onClick={() => onSchliesse(id)}

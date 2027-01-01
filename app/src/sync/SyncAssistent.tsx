@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import {
   standardKonfig,
   syncFehlerText,
@@ -15,7 +16,8 @@ import { syncV2Store } from "./store";
 import { useNachVerzoegerung } from "./SyncPopover";
 import "./sync.css";
 
-const SCHRITTE = ["Ziel", "Verbindung", "Verschlüsselung", "Testen"] as const;
+const SCHRITTE_DE = ["Ziel", "Verbindung", "Verschlüsselung", "Testen"] as const;
+const SCHRITTE_EN = ["Target", "Connection", "Encryption", "Test"] as const;
 
 export interface SyncAssistentProps {
   initial?: SyncV2KonfigAntwort | null;
@@ -30,6 +32,9 @@ export function SyncAssistent({
   onGespeichert,
   onSchliessen,
 }: SyncAssistentProps) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
+  const schritte = sprache === "en" ? SCHRITTE_EN : SCHRITTE_DE;
   const [gespeicherteBasis, setGespeicherteBasis] = useState<SyncV2KonfigAntwort | null>(
     initial ?? null,
   );
@@ -83,25 +88,25 @@ export function SyncAssistent({
     if (aktuell === 1) {
       if (!endpoint.trim()) {
         return ziel === "s3"
-          ? "Bitte gib einen S3/R2-Endpoint an."
-          : "Bitte gib eine WebDAV-Adresse an.";
+          ? tr("Bitte gib einen S3/R2-Endpoint an.", "Please enter an S3/R2 endpoint.")
+          : tr("Bitte gib eine WebDAV-Adresse an.", "Please enter a WebDAV address.");
       }
       if (ziel === "s3") {
-        if (!bucket.trim()) return "Bitte gib einen S3/R2-Bucket an.";
-        if (!zugang.trim()) return "Bitte gib eine Access-Key-ID an.";
+        if (!bucket.trim()) return tr("Bitte gib einen S3/R2-Bucket an.", "Please enter an S3/R2 bucket.");
+        if (!zugang.trim()) return tr("Bitte gib eine Access-Key-ID an.", "Please enter an Access Key ID.");
       } else if (!webdavBearer && !zugang.trim()) {
-        return "Bitte gib einen WebDAV-Benutzernamen an.";
+        return tr("Bitte gib einen WebDAV-Benutzernamen an.", "Please enter a WebDAV username.");
       }
       if (!geheimnis.trim() && !kannAltesGeheimnisBehalten) {
         return ziel === "s3"
-          ? "Bitte gib deinen Secret Access Key ein."
+          ? tr("Bitte gib deinen Secret Access Key ein.", "Please enter your Secret Access Key.")
           : webdavBearer
-            ? "Bitte gib dein Bearer-Token ein."
-            : "Bitte gib dein WebDAV-Passwort ein.";
+            ? tr("Bitte gib dein Bearer-Token ein.", "Please enter your bearer token.")
+            : tr("Bitte gib dein WebDAV-Passwort ein.", "Please enter your WebDAV password.");
       }
       const parsedTakt = Number.parseInt(taktS, 10);
       if (!Number.isFinite(parsedTakt) || parsedTakt < 5) {
-        return "Der Sync-Takt muss mindestens 5 Sekunden betragen.";
+        return tr("Der Sync-Takt muss mindestens 5 Sekunden betragen.", "The sync interval must be at least 5 seconds.");
       }
     }
     if (
@@ -111,7 +116,10 @@ export function SyncAssistent({
       !e2eEingabe.trim() &&
       !hatGespeichertenSchluessel
     ) {
-      return "Bitte erzeuge einen E2E-Schlüssel, gib einen vorhandenen Wiederherstellungs-Schlüssel ein oder schalte E2E aus.";
+      return tr(
+        "Bitte erzeuge einen E2E-Schlüssel, gib einen vorhandenen Wiederherstellungs-Schlüssel ein oder schalte E2E aus.",
+        "Please generate an E2E key, enter an existing recovery key, or turn E2E off.",
+      );
     }
     return null;
   }
@@ -123,7 +131,7 @@ export function SyncAssistent({
       return;
     }
     setFehler(null);
-    setSchritt((s) => Math.min(SCHRITTE.length - 1, s + 1));
+    setSchritt((s) => Math.min(schritte.length - 1, s + 1));
   }
 
   async function schluesselErzeugen() {
@@ -156,7 +164,7 @@ export function SyncAssistent({
       await navigator.clipboard.writeText(erzeugterSchluessel);
       setKopiert(true);
     } catch {
-      setFehler("Kopieren nicht möglich. Bitte markiere den Schlüssel von Hand.");
+      setFehler(tr("Kopieren nicht möglich. Bitte markiere den Schlüssel von Hand.", "Could not copy. Please select the key manually."));
     }
   }
 
@@ -206,18 +214,29 @@ export function SyncAssistent({
           syncV2Store.setzeKonfigAntwort(zurueck);
           const hinweis =
             altesGeheimnisUeberschrieben && alterE2eUeberschrieben
-              ? " (Konfiguration zurückgesetzt; das vorherige Geheimnis und der E2E-Schlüssel im Schlüsselbund wurden bereits überschrieben und müssen ggf. neu eingegeben werden.)"
+              ? tr(
+                  " (Konfiguration zurückgesetzt; das vorherige Geheimnis und der E2E-Schlüssel im Schlüsselbund wurden bereits überschrieben und müssen ggf. neu eingegeben werden.)",
+                  " (Configuration rolled back; the previous secret and E2E key in the keychain were already overwritten and may need to be re-entered.)",
+                )
               : altesGeheimnisUeberschrieben
-                ? " (Konfiguration zurückgesetzt; das vorherige Geheimnis im Schlüsselbund wurde bereits überschrieben und muss neu eingegeben werden.)"
+                ? tr(
+                    " (Konfiguration zurückgesetzt; das vorherige Geheimnis im Schlüsselbund wurde bereits überschrieben und muss neu eingegeben werden.)",
+                    " (Configuration rolled back; the previous secret in the keychain was already overwritten and needs to be re-entered.)",
+                  )
                 : alterE2eUeberschrieben
-                  ? " (Konfiguration zurückgesetzt; der vorherige E2E-Schlüssel im Schlüsselbund wurde bereits überschrieben und muss ggf. neu eingegeben werden.)"
+                  ? tr(
+                      " (Konfiguration zurückgesetzt; der vorherige E2E-Schlüssel im Schlüsselbund wurde bereits überschrieben und muss ggf. neu eingegeben werden.)",
+                      " (Configuration rolled back; the previous E2E key in the keychain was already overwritten and may need to be re-entered.)",
+                    )
                   : "";
           setFehler(`${meldung}${hinweis}`);
         } catch {
           // Rollback failed: keep UI and store consistent with what stayed on disk.
           setGespeicherteBasis(gespeichert);
           onGespeichert(gespeichert);
-          setFehler(`${meldung} (Zurücksetzen fehlgeschlagen — Konfiguration bleibt gespeichert.)`);
+          setFehler(
+            `${meldung} ${tr("(Zurücksetzen fehlgeschlagen — Konfiguration bleibt gespeichert.)", "(Rollback failed — configuration remains saved.)")}`,
+          );
         }
       } else {
         setFehler(meldung);
@@ -235,14 +254,14 @@ export function SyncAssistent({
       onSchliessen={onSchliessen}
     >
       <div className="sync-dialog-kopf">
-        <h2 id="sync-assistent-titel">Sync einrichten</h2>
+        <h2 id="sync-assistent-titel">{tr("Sync einrichten", "Set up sync")}</h2>
         <button type="button" onClick={onSchliessen}>
-          Schließen
+          {tr("Schließen", "Close")}
         </button>
       </div>
 
-      <ol className="sync-schritte liste-schlicht" aria-label="Einrichtungsschritte">
-        {SCHRITTE.map((name, idx) => (
+      <ol className="sync-schritte liste-schlicht" aria-label={tr("Einrichtungsschritte", "Setup steps")}>
+        {schritte.map((name, idx) => (
           <li
             key={name}
             className={idx === schritt ? "sync-schritt-aktiv" : undefined}
@@ -256,7 +275,7 @@ export function SyncAssistent({
       {schritt === 0 && (
         <div className="stapel">
           <p className="klein gedaempft">
-            Wähle, wo dein verschlüsselter Vault-Spiegel gespeichert wird.
+            {tr("Wähle, wo dein verschlüsselter Vault-Spiegel gespeichert wird.", "Choose where your encrypted vault mirror is stored.")}
           </p>
           <div className="sync-ziel-liste">
             <button
@@ -267,7 +286,10 @@ export function SyncAssistent({
             >
               <strong>S3 / Cloudflare R2</strong>
               <span className="klein gedaempft">
-                Objektspeicher wie Cloudflare R2, Backblaze B2 oder AWS S3.
+                {tr(
+                  "Objektspeicher wie Cloudflare R2, Backblaze B2 oder AWS S3.",
+                  "Object storage such as Cloudflare R2, Backblaze B2, or AWS S3.",
+                )}
               </span>
             </button>
             <button
@@ -278,13 +300,18 @@ export function SyncAssistent({
             >
               <strong>WebDAV</strong>
               <span className="klein gedaempft">
-                Eigener Server, Nextcloud, OwnCloud oder NAS mit WebDAV-Zugang.
+                {tr(
+                  "Eigener Server, Nextcloud, OwnCloud oder NAS mit WebDAV-Zugang.",
+                  "Self-hosted server, Nextcloud, ownCloud, or NAS with WebDAV access.",
+                )}
               </span>
             </button>
           </div>
           <p className="sync-hinweis">
-            Zugangsdaten und der optionale E2E-Schlüssel landen ausschließlich im
-            System-Schlüsselbund deines Geräts und niemals im Klartext in der Konfiguration.
+            {tr(
+              "Zugangsdaten und der optionale E2E-Schlüssel landen ausschließlich im System-Schlüsselbund deines Geräts und niemals im Klartext in der Konfiguration.",
+              "Credentials and the optional E2E key are stored exclusively in your device's system keychain and never in plain text in the configuration.",
+            )}
           </p>
         </div>
       )}
@@ -293,7 +320,7 @@ export function SyncAssistent({
         <div className="stapel">
           <div className="sync-feld">
             <label htmlFor="sync-endpoint">
-              {ziel === "s3" ? "Endpoint-URL" : "WebDAV-Basis-URL"}
+              {ziel === "s3" ? tr("Endpoint-URL", "Endpoint URL") : tr("WebDAV-Basis-URL", "WebDAV base URL")}
             </label>
             <input
               id="sync-endpoint"
@@ -302,7 +329,7 @@ export function SyncAssistent({
               placeholder={
                 ziel === "s3"
                   ? "https://account.r2.cloudflarestorage.com"
-                  : "https://cloud.beispiel.de/remote.php/dav/files/name/brainfog"
+                  : "https://cloud.example.com/remote.php/dav/files/name/brainfog"
               }
               onChange={(e) => setEndpoint(e.target.value)}
             />
@@ -329,7 +356,7 @@ export function SyncAssistent({
                 />
               </div>
               <div className="sync-feld">
-                <label htmlFor="sync-prefix">Präfix (optional)</label>
+                <label htmlFor="sync-prefix">{tr("Präfix (optional)", "Prefix (optional)")}</label>
                 <input
                   id="sync-prefix"
                   type="text"
@@ -338,7 +365,7 @@ export function SyncAssistent({
                 />
               </div>
               <div className="sync-feld">
-                <label htmlFor="sync-zugang">Access-Key-ID</label>
+                <label htmlFor="sync-zugang">{tr("Access-Key-ID", "Access Key ID")}</label>
                 <input
                   id="sync-zugang"
                   type="text"
@@ -349,25 +376,25 @@ export function SyncAssistent({
             </div>
           ) : (
             <div className="stapel">
-              <div className="auswahl" role="group" aria-label="WebDAV-Authentifizierung">
+              <div className="auswahl" role="group" aria-label={tr("WebDAV-Authentifizierung", "WebDAV authentication")}>
                 <button
                   type="button"
                   aria-pressed={!webdavBearer}
                   onClick={() => setWebdavBearer(false)}
                 >
-                  Benutzer &amp; Passwort
+                  {tr("Benutzer & Passwort", "Username & password")}
                 </button>
                 <button
                   type="button"
                   aria-pressed={webdavBearer}
                   onClick={() => setWebdavBearer(true)}
                 >
-                  Bearer-Token
+                  {tr("Bearer-Token", "Bearer token")}
                 </button>
               </div>
               {!webdavBearer && (
                 <div className="sync-feld">
-                  <label htmlFor="sync-zugang">Benutzername</label>
+                  <label htmlFor="sync-zugang">{tr("Benutzername", "Username")}</label>
                   <input
                     id="sync-zugang"
                     type="text"
@@ -385,8 +412,8 @@ export function SyncAssistent({
                 {ziel === "s3"
                   ? "Secret Access Key"
                   : webdavBearer
-                    ? "Bearer-Token"
-                    : "WebDAV-Passwort"}
+                    ? tr("Bearer-Token", "Bearer token")
+                    : tr("WebDAV-Passwort", "WebDAV password")}
               </label>
               <input
                 id="sync-geheimnis"
@@ -395,14 +422,14 @@ export function SyncAssistent({
                 value={geheimnis}
                 placeholder={
                   kannAltesGeheimnisBehalten
-                    ? "Im Schlüsselbund gespeichert (leer lassen zum Behalten)"
+                    ? tr("Im Schlüsselbund gespeichert (leer lassen zum Behalten)", "Saved in keychain (leave blank to keep)")
                     : ""
                 }
                 onChange={(e) => setGeheimnis(e.target.value)}
               />
             </div>
             <div className="sync-feld">
-              <label htmlFor="sync-takt">Sync-Takt (Sekunden)</label>
+              <label htmlFor="sync-takt">{tr("Sync-Takt (Sekunden)", "Sync interval (seconds)")}</label>
               <input
                 id="sync-takt"
                 type="number"
@@ -418,12 +445,13 @@ export function SyncAssistent({
       {schritt === 2 && (
         <div className="stapel">
           <Schalter an={e2eAktiv} onWechsel={setE2eAktiv}>
-            Ende-zu-Ende-Verschlüsselung (empfohlen)
+            {tr("Ende-zu-Ende-Verschlüsselung (empfohlen)", "End-to-end encryption (recommended)")}
           </Schalter>
           <p className="sync-hinweis">
-            Mit E2E-Verschlüsselung verlässt keine Datei unverschlüsselt dein Gerät. Der
-            Wiederherstellungs-Schlüssel wird im System-Schlüsselbund gespeichert — bewahre eine
-            Kopie sicher auf, sonst sind entfernte Daten auf einem neuen Gerät nicht lesbar.
+            {tr(
+              "Mit E2E-Verschlüsselung verlässt keine Datei unverschlüsselt dein Gerät. Der Wiederherstellungs-Schlüssel wird im System-Schlüsselbund gespeichert — bewahre eine Kopie sicher auf, sonst sind entfernte Daten auf einem neuen Gerät nicht lesbar.",
+              "With E2E encryption, no file leaves your device unencrypted. The recovery key is saved in your system keychain — keep a backup copy safe, otherwise remote data cannot be read on a new device.",
+            )}
           </p>
 
           {e2eAktiv && (
@@ -432,31 +460,37 @@ export function SyncAssistent({
                 <div className="sync-schluessel-box">
                   <span className="mono">{erzeugterSchluessel}</span>
                   <button type="button" onClick={() => void schluesselKopieren()}>
-                    {kopiert ? "Kopiert" : "Kopieren"}
+                    {kopiert ? tr("Kopiert", "Copied") : tr("Kopieren", "Copy")}
                   </button>
                 </div>
               ) : hatGespeichertenSchluessel ? (
                 <p className="klein erfolg">
-                  Im System-Schlüsselbund ist bereits ein E2E-Schlüssel gespeichert.
+                  {tr(
+                    "Im System-Schlüsselbund ist bereits ein E2E-Schlüssel gespeichert.",
+                    "An E2E key is already saved in the system keychain.",
+                  )}
                 </p>
               ) : (
                 <div className="sync-aktionen">
                   <button type="button" disabled={laeuft} onClick={() => void schluesselErzeugen()}>
-                    Schlüssel erzeugen
+                    {tr("Schlüssel erzeugen", "Generate key")}
                   </button>
                 </div>
               )}
 
               <div className="sync-feld">
                 <label htmlFor="sync-e2e-eingabe">
-                  Vorhandenen Wiederherstellungs-Schlüssel eingeben (optional)
+                  {tr(
+                    "Vorhandenen Wiederherstellungs-Schlüssel eingeben (optional)",
+                    "Enter existing recovery key (optional)",
+                  )}
                 </label>
                 <input
                   id="sync-e2e-eingabe"
                   type="password"
                   autoComplete="off"
                   value={e2eEingabe}
-                  placeholder="Nur nötig, um ein weiteres Gerät anzubinden"
+                  placeholder={tr("Nur nötig, um ein weiteres Gerät anzubinden", "Only needed to link another device")}
                   onChange={(e) => setE2eEingabe(e.target.value)}
                 />
               </div>
@@ -468,9 +502,9 @@ export function SyncAssistent({
       {schritt === 3 && (
         <div className="stapel">
           <dl className="sync-info-liste">
-            <dt>Ziel</dt>
+            <dt>{tr("Ziel", "Target")}</dt>
             <dd>{ziel === "s3" ? "S3 / Cloudflare R2" : "WebDAV"}</dd>
-            <dt>Adresse</dt>
+            <dt>{tr("Adresse", "Address")}</dt>
             <dd className="mono">{endpoint}</dd>
             {ziel === "s3" && (
               <>
@@ -478,22 +512,22 @@ export function SyncAssistent({
                 <dd className="mono">{bucket}</dd>
               </>
             )}
-            <dt>E2E-Schutz</dt>
-            <dd>{e2eAktiv ? "Aktiv" : "Aus"}</dd>
-            <dt>Schlüsselbund</dt>
+            <dt>{tr("E2E-Schutz", "E2E protection")}</dt>
+            <dd>{e2eAktiv ? tr("Aktiv", "Active") : tr("Aus", "Off")}</dd>
+            <dt>{tr("Schlüsselbund", "Keychain")}</dt>
             <dd>
               {geheimnis.trim()
-                ? "Wird beim Speichern im Schlüsselbund abgelegt"
+                ? tr("Wird beim Speichern im Schlüsselbund abgelegt", "Will be saved to keychain on save")
                 : kannAltesGeheimnisBehalten
-                  ? "Vorhandenes Geheimnis bleibt gespeichert"
-                  : "Kein Geheimnis eingegeben"}
+                  ? tr("Vorhandenes Geheimnis bleibt gespeichert", "Existing secret remains saved")
+                  : tr("Kein Geheimnis eingegeben", "No secret entered")}
             </dd>
           </dl>
 
-          {zeigeLaden && <p className="klein gedaempft">Speichert und prüft Verbindung …</p>}
+          {zeigeLaden && <p className="klein gedaempft">{tr("Speichert und prüft Verbindung …", "Saving and testing connection …")}</p>}
           {testErfolg && (
             <p className="klein erfolg" role="status">
-              Verbindung erfolgreich getestet und Konfiguration gespeichert.
+              {tr("Verbindung erfolgreich getestet und Konfiguration gespeichert.", "Connection tested successfully and configuration saved.")}
             </p>
           )}
         </div>
@@ -516,14 +550,14 @@ export function SyncAssistent({
                 setSchritt((s) => Math.max(0, s - 1));
               }}
             >
-              Zurück
+              {tr("Zurück", "Back")}
             </button>
           )}
         </div>
         <div className="sync-aktionen">
-          {schritt < SCHRITTE.length - 1 ? (
+          {schritt < schritte.length - 1 ? (
             <button type="button" className="primaer" onClick={weiter}>
-              Weiter
+              {tr("Weiter", "Next")}
             </button>
           ) : (
             <>
@@ -532,7 +566,7 @@ export function SyncAssistent({
                 disabled={laeuft}
                 onClick={() => void speichernUndOptionalTesten(false)}
               >
-                Ohne Test speichern
+                {tr("Ohne Test speichern", "Save without testing")}
               </button>
               <button
                 type="button"
@@ -540,7 +574,7 @@ export function SyncAssistent({
                 disabled={laeuft}
                 onClick={() => void speichernUndOptionalTesten(true)}
               >
-                {testErfolg ? "Erneut testen" : "Speichern & testen"}
+                {testErfolg ? tr("Erneut testen", "Test again") : tr("Speichern & testen", "Save & test")}
               </button>
             </>
           )}

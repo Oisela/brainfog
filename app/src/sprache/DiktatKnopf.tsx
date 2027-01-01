@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { SymbolBild } from "../design/SymbolBild";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { istDiktatTaste, istImeKomposition } from "../layout/tastatur";
 import { hashFuer } from "../einstellungen/seiten";
 import { fehltModell, sprachAufnahme, type Aufnahme, type AufnahmeZustand } from "./aufnahme";
@@ -39,9 +40,13 @@ export function useLaufzeit(laeuft: boolean): string {
   return `${Math.floor(sekunden / 60)}:${String(sekunden % 60).padStart(2, "0")}`;
 }
 
-export function schreibtText(stand: AufnahmeZustand["stand"]): string {
-  if (!stand || stand.gesamt < 2) return "Wird aufgeschrieben …";
-  return `Wird aufgeschrieben … Teil ${stand.fertig + 1} von ${stand.gesamt}`;
+export function schreibtText(stand: AufnahmeZustand["stand"], sprache: AppSprache = leseAppSprache()): string {
+  if (!stand || stand.gesamt < 2) return uebersetze(sprache, "Wird aufgeschrieben …", "Transcribing …");
+  return uebersetze(
+    sprache,
+    `Wird aufgeschrieben … Teil ${stand.fertig + 1} von ${stand.gesamt}`,
+    `Transcribing … part ${stand.fertig + 1} of ${stand.gesamt}`,
+  );
 }
 
 /**
@@ -49,12 +54,13 @@ export function schreibtText(stand: AufnahmeZustand["stand"]): string {
  * in the same live region the clock would speak every second and the words over the speaker.
  */
 export function AufnahmeStatus({ z, children }: { z: AufnahmeZustand; children: ReactNode }) {
+  const [sprache] = useAppSprache();
   const hoert = z.phase === "hoert";
   const laufzeit = useLaufzeit(hoert);
   return (
     <>
       <span className="klein aufnahme-status" role="status" aria-live="polite" data-testid="aufnahme-status">
-        {hoert ? "Ich höre zu" : schreibtText(z.stand)}
+        {hoert ? uebersetze(sprache, "Ich höre zu", "Listening") : schreibtText(z.stand, sprache)}
       </span>
       {hoert && (
         <span className="klein gedaempft">
@@ -77,6 +83,8 @@ export function AufnahmeStatus({ z, children }: { z: AufnahmeZustand; children: 
  * `children` are further actions in the same row.
  */
 export function SpracheFehler({ text, onErneut, onSchliessen, children }: { text: string; onErneut?: () => void; onSchliessen?: () => void; children?: ReactNode }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const ziel = fehltModell(text)
     ? hashFuer("tutor")
     : /Schlüssel|Verbindung zu ElevenLabs/i.test(text)
@@ -88,17 +96,17 @@ export function SpracheFehler({ text, onErneut, onSchliessen, children }: { text
       <span className="sprache-aktionen">
         {ziel && (
           <a className="verweis" href={ziel}>
-            Zu den Einstellungen
+            {tr("Zu den Einstellungen", "Open settings")}
           </a>
         )}{" "}
         {onErneut && !fehltModell(text) && (
           <button type="button" className="verweis" onMouseDown={(e) => e.preventDefault()} onClick={onErneut}>
-            Erneut versuchen
+            {tr("Erneut versuchen", "Try again")}
           </button>
         )}{" "}
         {onSchliessen && (
           <button type="button" className="verweis" onMouseDown={(e) => e.preventDefault()} onClick={onSchliessen}>
-            Schließen
+            {tr("Schließen", "Close")}
           </button>
         )}
         {children}
@@ -124,6 +132,8 @@ interface Props {
  * microphone never stays on behind the learner's back.
  */
 export function DiktatKnopf({ onText, ziel, deaktiviert = false, enterSendet = false, aufnahme = sprachAufnahme }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const id = useId();
   const z = useAufnahme(aufnahme);
   const meins = z.besitzer === id;
@@ -191,8 +201,8 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, enterSendet = f
 
   useEffect(() => () => aufnahme.breche(id), [aufnahme, id]);
 
-  const name = hoert ? "Diktat beenden (Alt+D)" : "Diktieren (Alt+D)";
-  const enterTat = enterSendet ? "sendet" : "beendet";
+  const name = hoert ? tr("Diktat beenden (Alt+D)", "Stop dictation (Alt+D)") : tr("Diktieren (Alt+D)", "Dictate (Alt+D)");
+  const enterTat = enterSendet ? tr("sendet", "sends") : tr("beendet", "stops");
   return (
     <span className="diktat" data-testid="diktat">
       <button
@@ -213,13 +223,13 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, enterSendet = f
       </button>
       {/* Always there, shown by CSS: the row of a bar keeps its elements in every state. The button's name says it to screen readers. */}
       <span className="klein diktat-bereit" aria-hidden="true">
-        Bereit <kbd>Alt+D</kbd>
+        {tr("Bereit", "Ready")} <kbd>Alt+D</kbd>
       </span>
       <Meldung>
         {hoert && <MikrofonPegel />}
         {(hoert || schreibt) && (
           <AufnahmeStatus z={z}>
-            <kbd>Enter</kbd> {enterTat}, <kbd>Esc</kbd> verwirft.
+            <kbd>Enter</kbd> {enterTat}, <kbd>Esc</kbd> {tr("verwirft.", "cancels.")}
           </AufnahmeStatus>
         )}
         {hinweis && (

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Token } from "marked";
 import { notizRueckverweise, type NotizZeile } from "../api";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { erstelleMarked } from "../markdown/render";
 import { useNotizBestand } from "./bestand";
 import { Zeichen } from "./Zeichen";
@@ -60,6 +61,8 @@ interface Props {
  * as in entwuerfe/gesamt.
  */
 export function NotizInfo({ text, notizId, onOeffne, onSpringeZu, children, onSchliessen }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const gliederung = useMemo(() => parseGliederung(text), [text]);
   const [links, setLinks] = useState<NotizZeile[]>([]);
   const { liste } = useNotizBestand();
@@ -85,18 +88,18 @@ export function NotizInfo({ text, notizId, onOeffne, onSpringeZu, children, onSc
   }
 
   return (
-    <aside className="notiz-info" aria-label="Zu dieser Notiz" data-testid="notiz-info">
+    <aside className="notiz-info" aria-label={tr("Zu dieser Notiz", "About this note")} data-testid="notiz-info">
       {onSchliessen && (
         <button type="button" className="notizen-zu klein" onClick={onSchliessen}>
-          Zurück zur Seite <kbd>L</kbd>
+          {tr("Zurück zur Seite", "Back to page")} <kbd>L</kbd>
         </button>
       )}
       <div className="notiz-info-abschnitt">
-        <h2>Gliederung</h2>
+        <h2>{tr("Gliederung", "Outline")}</h2>
         {gliederung.length === 0 ? (
-          <p className="klein gedaempft">Keine Überschriften</p>
+          <p className="klein gedaempft">{tr("Keine Überschriften", "No headings")}</p>
         ) : (
-          <nav aria-label="Gliederung" className="notiz-gliederung">
+          <nav aria-label={tr("Gliederung", "Outline")} className="notiz-gliederung">
             {gliederung.map((g, i) => (
               <a
                 key={`${g.anker}-${i}`}
@@ -115,9 +118,9 @@ export function NotizInfo({ text, notizId, onOeffne, onSpringeZu, children, onSc
         )}
       </div>
       <div className="notiz-info-abschnitt">
-        <h2>Verlinkt von</h2>
+        <h2>{tr("Verlinkt von", "Linked from")}</h2>
         {links.length === 0 ? (
-          <p className="klein gedaempft">Keine Rückverweise</p>
+          <p className="klein gedaempft">{tr("Keine Rückverweise", "No backlinks")}</p>
         ) : (
           <ul className="notiz-info-links">
             {links.map((l) => (
@@ -129,7 +132,7 @@ export function NotizInfo({ text, notizId, onOeffne, onSpringeZu, children, onSc
                   onClick={() => onOeffne(l.id)}
                 >
                   <Zeichen name="notiz" groesse={18} />
-                  <span>{l.titel || "Ohne Titel"}</span>
+                  <span>{l.titel || tr("Ohne Titel", "Untitled")}</span>
                 </button>
               </li>
             ))}

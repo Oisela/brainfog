@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { leseAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 
 /**
@@ -73,8 +74,9 @@ export interface TextZustand {
 /** Percent of the recording that has text. */
 export const prozent = (bis: number, dauer: number) => (dauer > 0 ? Math.min(100, Math.floor((bis / dauer) * 100)) : 100);
 
-/** `0,38 $`: German decimal comma, two places. */
-export const dollar = (usd: number) => `${usd.toFixed(2).replace(".", ",")} $`;
+/** `0,38 $` in German, `$0.38` in English. */
+export const dollar = (usd: number, sprache: AppSprache = leseAppSprache()) =>
+  sprache === "en" ? `$${usd.toFixed(2)}` : `${usd.toFixed(2).replace(".", ",")} $`;
 
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 

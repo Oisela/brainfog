@@ -4,6 +4,7 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { Compartment, EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, keymap, lineNumbers, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { SymbolBild } from "../../design/SymbolBild";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import "../schreiben.css";
 import "./latex.css";
 
@@ -26,13 +27,14 @@ export interface LatexKarteProps {
 
 /** A LaTeX project as a card on the whiteboard: its PDF's first page; a click zooms into the workplace. */
 export function LatexKarte({ titel, seite, stand, oeffne }: LatexKarteProps) {
+  const [sprache] = useAppSprache();
   const karte = useRef<HTMLButtonElement>(null);
   return (
     <button
       type="button"
       ref={karte}
       className="latex-karte"
-      aria-label={`${titel} öffnen`}
+      aria-label={uebersetze(sprache, `${titel} öffnen`, `Open ${titel}`)}
       onClick={() => {
         if (karte.current) oeffne(karte.current.getBoundingClientRect());
       }}
@@ -249,6 +251,8 @@ export function LatexArbeitsplatz({
   fehler,
   marken,
 }: LatexArbeitsplatzProps) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [daneben, setDaneben] = useState(false);
   const [baumOffen, setBaumOffen] = useState(Boolean(dateien && dateien.length > 0));
   const [neuName, setNeuName] = useState<string | null>(null);
@@ -342,28 +346,36 @@ export function LatexArbeitsplatz({
         </button>
         {dateien && dateien.length > 0 && (
           <button type="button" aria-pressed={mitBaum} onClick={() => setBaumOffen((v) => !v)}>
-            <SymbolBild name="ordner" /> Dateien ({dateien.length})
+            <SymbolBild name="ordner" /> {tr("Dateien", "Files")} ({dateien.length})
           </button>
         )}
         <span className="latex-platz-titel">{titel}</span>
         <span className="latex-platz-status">{status}</span>
         {einstellungen}
         {whiteboard && (
-          <button type="button" aria-pressed={daneben} onClick={() => setDaneben((d) => !d)} title="Das Whiteboard klein links daneben, Klick darauf zoomt zurück">
-            Whiteboard daneben
+          <button
+            type="button"
+            aria-pressed={daneben}
+            onClick={() => setDaneben((d) => !d)}
+            title={tr(
+              "Das Whiteboard klein links daneben, Klick darauf zoomt zurück",
+              "Show the whiteboard miniature on the left; click it to zoom back",
+            )}
+          >
+            {tr("Whiteboard daneben", "Whiteboard beside")}
           </button>
         )}
       </header>
       <div className={`latex-platz-teile${daneben ? " mit-brett" : ""}${mitBaum ? " mit-baum" : ""}`}>
         {daneben && (
-          <button type="button" className="latex-brett" onClick={schliesse} aria-label="Zurück aufs Whiteboard">
+          <button type="button" className="latex-brett" onClick={schliesse} aria-label={tr("Zurück aufs Whiteboard", "Back to whiteboard")}>
             {whiteboard}
           </button>
         )}
         {mitBaum && (
-          <aside className="latex-baum" aria-label="LaTeX-Projektdateien">
+          <aside className="latex-baum" aria-label={tr("LaTeX-Projektdateien", "LaTeX project files")}>
             <div className="latex-baum-kopf">
-              <strong>Projekt</strong>
+              <strong>{tr("Projekt", "Project")}</strong>
               {onDateiNeu && (
                 <button type="button" className="latex-baum-plus" onClick={() => setNeuName("kapitel/neu.tex")}>
                   + .tex
@@ -384,8 +396,8 @@ export function LatexArbeitsplatz({
                   autoFocus
                   value={neuName}
                   onChange={(e) => setNeuName(e.target.value)}
-                  aria-label="Neue LaTeX-Datei"
-                  placeholder="ordner/datei.tex"
+                  aria-label={tr("Neue LaTeX-Datei", "New LaTeX file")}
+                  placeholder={tr("ordner/datei.tex", "folder/file.tex")}
                 />
                 <button type="submit">OK</button>
               </form>
@@ -433,7 +445,7 @@ export function LatexArbeitsplatz({
             </div>
             {gliederung.length > 0 && (
               <div className="latex-gliederung">
-                <strong className="gedaempft klein">Gliederung</strong>
+                <strong className="gedaempft klein">{tr("Gliederung", "Outline")}</strong>
                 <ul>
                   {gliederung.map((g) => (
                     <li key={`${g.zeile}-${g.titel}`} className={g.ebene === 2 ? "sub" : undefined}>

@@ -7,8 +7,9 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import {
-  ECKEN_NAMEN,
+  eckenNamenFuer,
   STANDARD_ECKEN,
   istGueltigesViereck,
   normiereWert,
@@ -56,6 +57,8 @@ export function RahmenKalibrierung({
   onSpeichern,
   onAbbrechen,
 }: RahmenKalibrierungProps) {
+  const [sprache] = useAppSprache();
+  const eckenNamen = eckenNamenFuer(sprache);
   const [entwurf, setEntwurf] = useState<Ecken>(() => kopiereEcken(ecken));
   const [medienGroesse, setMedienGroesse] = useState<{ breite: number; hoehe: number } | null>(
     null,
@@ -229,8 +232,11 @@ export function RahmenKalibrierung({
   return (
     <div className="kamera-rahmen" onKeyDown={onRahmenTaste}>
       <p className="klein gedaempft">
-        Ziehe die vier Ecken genau auf dein Whiteboard oder verschiebe sie mit den Pfeiltasten
-        (Umschalt für größere Schritte). Alles außerhalb wird abgeschnitten.
+        {uebersetze(
+          sprache,
+          "Ziehe die vier Ecken genau auf dein Whiteboard oder verschiebe sie mit den Pfeiltasten (Umschalt für größere Schritte). Alles außerhalb wird abgeschnitten.",
+          "Drag the four corners onto your whiteboard or move them with the arrow keys (Shift for larger steps). Everything outside is cropped.",
+        )}
       </p>
 
       <div className="kamera-rahmen-feld">
@@ -258,7 +264,11 @@ export function RahmenKalibrierung({
             <img
               ref={bildElRef}
               src={bildUrl}
-              alt="Kamerabild zum Ausrichten der vier Whiteboard-Ecken"
+              alt={uebersetze(
+                sprache,
+                "Kamerabild zum Ausrichten der vier Whiteboard-Ecken",
+                "Camera image for aligning the four whiteboard corners",
+              )}
               className="kamera-vorschau-bild"
               onLoad={(e) =>
                 uebernehmeGroesse(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)
@@ -266,7 +276,11 @@ export function RahmenKalibrierung({
             />
           ) : (
             <span className="kamera-vorschau-leer">
-              Whiteboard-Rahmen ausrichten (normierte Fläche 0–100 %)
+              {uebersetze(
+                sprache,
+                "Whiteboard-Rahmen ausrichten (normierte Fläche 0–100 %)",
+                "Align whiteboard frame (normalized area 0–100%)",
+              )}
             </span>
           )}
 
@@ -289,12 +303,16 @@ export function RahmenKalibrierung({
 
           {entwurf.map(([x, y], index) => (
             <button
-              key={ECKEN_NAMEN[index]}
+              key={index}
               type="button"
               data-ecke={index}
               className="kamera-ecke-griff"
               style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
-              aria-label={`Ecke ${ECKEN_NAMEN[index]} (${prozent(x)} %, ${prozent(y)} %)`}
+              aria-label={uebersetze(
+                sprache,
+                `Ecke ${eckenNamen[index]} (${prozent(x)} %, ${prozent(y)} %)`,
+                `Corner ${eckenNamen[index]} (${prozent(x)}%, ${prozent(y)}%)`,
+              )}
               onPointerDown={(e) => onPointerDown(index, e)}
               onPointerMove={(e) => onPointerMove(index, e)}
               onPointerUp={(e) => onPointerUp(index, e)}
@@ -309,26 +327,30 @@ export function RahmenKalibrierung({
 
       <div className="kamera-rahmen-koordinaten">
         {entwurf.map(([x, y], index) => (
-          <span key={ECKEN_NAMEN[index]}>
-            {index + 1}. {ECKEN_NAMEN[index]}: {prozent(x)} %, {prozent(y)} %
+          <span key={index}>
+            {index + 1}. {eckenNamen[index]}: {prozent(x)} %, {prozent(y)} %
           </span>
         ))}
       </div>
 
       {!gueltig && (
         <p className="fehler klein" role="alert">
-          Die vier Ecken müssen ein konvexes Viereck ohne Überschneidung bilden.
+          {uebersetze(
+            sprache,
+            "Die vier Ecken müssen ein konvexes Viereck ohne Überschneidung bilden.",
+            "The four corners must form a convex quadrilateral without self-intersection.",
+          )}
         </p>
       )}
 
       <div className="kamera-rahmen-aktionen">
         <div className="zeile-knoepfe">
           <button type="button" onClick={zuruecksetzen}>
-            Zurücksetzen
+            {uebersetze(sprache, "Zurücksetzen", "Reset")}
           </button>
           {onAbbrechen && (
             <button type="button" onClick={onAbbrechen}>
-              Abbrechen
+              {uebersetze(sprache, "Abbrechen", "Cancel")}
             </button>
           )}
         </div>
@@ -338,7 +360,7 @@ export function RahmenKalibrierung({
           disabled={!gueltig}
           onClick={() => onSpeichern(kopiereEcken(entwurf))}
         >
-          Ecken speichern
+          {uebersetze(sprache, "Ecken speichern", "Save corners")}
         </button>
       </div>
     </div>

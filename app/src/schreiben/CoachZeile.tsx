@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { SymbolBild } from "../design/SymbolBild";
+import { pl, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import type { KiStand, SchreibMarken, SchreibZaehlung } from "./api";
 import { KLASSE, sprungTaste } from "./reparatur";
 import type { UeberStand } from "./coach";
 import {
   abonniereCoachEinstellung,
-  COACH_QUALITAETEN,
-  COACH_STUFEN,
   coachQualitaet,
+  coachQualitaetenFuer,
+  coachStufenFuer,
   gesetzteCoachQualitaet,
   markenText,
   merkeCoachQualitaet,
   merkeStartStufe,
   mitSaetzen,
   startStufe,
-  STUFEN,
+  stufenFuer,
   woerterText,
   type CoachQualitaet,
   type Stufe,
@@ -113,6 +114,8 @@ export function CoachEinstellungsMenue({
   onStufe?: (s: Stufe) => void;
   nurLesen?: boolean;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [qualitaet, setQualitaet] = useState<CoachQualitaet>(coachQualitaet);
   const [gesetzt, setGesetzt] = useState<CoachQualitaet | undefined>(gesetzteCoachQualitaet);
   const [standard, setStandard] = useState<Stufe>(startStufe);
@@ -193,12 +196,14 @@ export function CoachEinstellungsMenue({
     };
   }, [onSchliessen, ankerRef]);
 
-  const basisHilfe = COACH_QUALITAETEN.find((q) => q.id === qualitaet)?.hilfe ?? "";
+  const qualitaeten = coachQualitaetenFuer(sprache);
+  const basisHilfe = qualitaeten.find((q) => q.id === qualitaet)?.hilfe ?? "";
   const aktiveHilfe =
     qualitaet === "sanft" && !gesetzt
-      ? `${basisHilfe} Ohne eigene Wahl nutzt „Überdenken“ „Ausgewogen“.`
+      ? `${basisHilfe} ${tr("Ohne eigene Wahl nutzt „Überdenken“ „Ausgewogen“.", 'Without an explicit choice, "Reconsider" uses "Balanced".')}`
       : basisHilfe;
-  const stufen = nurLesen ? STUFEN : COACH_STUFEN;
+  const stufen = nurLesen ? stufenFuer(sprache) : coachStufenFuer(sprache);
+  const standardStufen = stufenFuer(sprache);
 
   const inhalt = (
     <div
@@ -206,22 +211,22 @@ export function CoachEinstellungsMenue({
       className={`menue coach-einstellungen-menue coach-menue-${pos.seite}`}
       style={{ left: `${pos.left}px`, top: `${pos.top}px`, maxHeight: `${pos.maxHeight}px` }}
       role="dialog"
-      aria-label="Schreib-Coach-Einstellungen"
+      aria-label={tr("Schreib-Coach-Einstellungen", "Writing coach settings")}
       data-testid="coach-einstellungen-menue"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
       {brettCoach && (
         <div className="coach-menue-gruppe">
-          <span className="coach-menue-label">Auf diesem Brett</span>
-          <span className="auswahl" role="group" aria-label="Schreib-Coach auf diesem Brett">
+          <span className="coach-menue-label">{tr("Auf diesem Brett", "On this board")}</span>
+          <span className="auswahl" role="group" aria-label={tr("Schreib-Coach auf diesem Brett", "Writing coach on this board")}>
             <button
               type="button"
               aria-pressed={!brettCoach.an}
               data-testid="coach-menue-brett-aus"
               onClick={() => brettCoach.onWechsel(false)}
             >
-              Aus
+              {tr("Aus", "Off")}
             </button>
             <button
               type="button"
@@ -229,15 +234,15 @@ export function CoachEinstellungsMenue({
               data-testid="coach-menue-brett-an"
               onClick={() => brettCoach.onWechsel(true)}
             >
-              An
+              {tr("An", "On")}
             </button>
           </span>
         </div>
       )}
       {stufe && onStufe && (
         <div className="coach-menue-gruppe">
-          <span className="coach-menue-label">Stufe</span>
-          <span className="auswahl" role="group" aria-label="Coach-Stufe im Menü">
+          <span className="coach-menue-label">{tr("Stufe", "Level")}</span>
+          <span className="auswahl" role="group" aria-label={tr("Coach-Stufe im Menü", "Coach level in menu")}>
             {stufen.map((s) => (
               <button key={s.id} type="button" aria-pressed={stufe === s.id} onClick={() => onStufe(s.id)}>
                 {s.titel}
@@ -247,9 +252,9 @@ export function CoachEinstellungsMenue({
         </div>
       )}
       <div className="coach-menue-gruppe">
-        <span className="coach-menue-label">Gründlichkeit</span>
-        <span className="auswahl" role="group" aria-label="Gründlichkeit">
-          {COACH_QUALITAETEN.map((q) => (
+        <span className="coach-menue-label">{tr("Gründlichkeit", "Thoroughness")}</span>
+        <span className="auswahl" role="group" aria-label={tr("Gründlichkeit", "Thoroughness")}>
+          {qualitaeten.map((q) => (
             <button
               key={q.id}
               type="button"
@@ -270,9 +275,9 @@ export function CoachEinstellungsMenue({
         </span>
       </div>
       <div className="coach-menue-gruppe">
-        <span className="coach-menue-label">Standard beim Öffnen</span>
-        <span className="auswahl" role="group" aria-label="Standard beim Öffnen">
-          {STUFEN.map((s) => (
+        <span className="coach-menue-label">{tr("Standard beim Öffnen", "Default on open")}</span>
+        <span className="auswahl" role="group" aria-label={tr("Standard beim Öffnen", "Default on open")}>
+          {standardStufen.map((s) => (
             <button
               key={s.id}
               type="button"
@@ -316,22 +321,30 @@ export function CoachZeile({
   diktat,
   nurLesen = false,
 }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [infoOffen, setInfoOffen] = useState(false);
   const [menueOffen, setMenueOffen] = useState(false);
   const menueKnopfRef = useRef<HTMLButtonElement>(null);
   const an = stufe !== "aus";
-  const stufen = nurLesen ? STUFEN : COACH_STUFEN;
+  const stufen = nurLesen ? stufenFuer(sprache) : coachStufenFuer(sprache);
   const arten = new Set(an ? (marken?.marken ?? []).map((m) => KLASSE[m.art]) : []);
-  const anzahl = an ? markenText(marken?.marken.length ?? 0) : "";
+  const anzahl = an ? markenText(marken?.marken.length ?? 0, sprache) : "";
   // UI5: one message per cause. Without a key both rounds fail for the same reason; it stands once.
   const kiFehler = an ? (ki?.fehler ?? null) : null;
-  const woerter = woerterText(zaehlung);
-  const verlangtText = verlangt && zaehlung ? `verlangt: ${verlangt}` : "";
+  const woerter = woerterText(zaehlung, sprache);
+  const verlangtText = verlangt && zaehlung ? `${tr("verlangt:", "required:")} ${verlangt}` : "";
   const ueberFehler = ueber?.fehler && ueber.fehler !== kiFehler ? ueber.fehler : null;
   const sprung = sprungTaste().label;
   const infoText = nurLesen
-    ? "Markiert Stellen nur zum Lesen. Stufen: Wörter (Rechtschreibung), Sätze (KI-Grammatik)."
-    : `„Korrigieren“ prüft den Text und springt zur nächsten Stelle (oder ${sprung}). Stufen: Wörter (Rechtschreibung), Sätze (KI-Grammatik), Schnell (verbessert direkt, Strg+Z macht rückgängig).`;
+    ? tr(
+        "Markiert Stellen nur zum Lesen. Stufen: Wörter (Rechtschreibung), Sätze (KI-Grammatik).",
+        "Highlights passages read-only. Levels: Words (spelling), Sentences (AI grammar).",
+      )
+    : tr(
+        `„Korrigieren“ prüft den Text und springt zur nächsten Stelle (oder ${sprung}). Stufen: Wörter (Rechtschreibung), Sätze (KI-Grammatik), Schnell (verbessert direkt, Strg+Z macht rückgängig).`,
+        `"Fix" checks the text and jumps to the next mark (or ${sprung}). Levels: Words (spelling), Sentences (AI grammar), Quick (applies fixes directly, Ctrl+Z undoes).`,
+      );
 
   function korrigieren() {
     if (stufe === "aus") onStufe("woerter");
@@ -343,7 +356,7 @@ export function CoachZeile({
           go (one row when wide, two below 1100 px); messages shrink to an ellipsis instead. */}
       <span className="coach-teil">
       <span className="coach-name">Coach</span>
-      <span className="auswahl" role="group" aria-label="Stufe">
+      <span className="auswahl" role="group" aria-label={tr("Stufe", "Level")}>
         {stufen.map((s) => (
           <button key={s.id} type="button" aria-pressed={stufe === s.id} onClick={() => onStufe(s.id)} data-testid={`coach-stufe-${s.id}`}>
             {s.titel}
@@ -355,16 +368,16 @@ export function CoachZeile({
           type="button"
           className="coach-korrigieren"
           onClick={korrigieren}
-          title={`Rechtschreib- und Textkorrektur starten (${sprung})`}
+          title={tr(`Rechtschreib- und Textkorrektur starten (${sprung})`, `Start spelling and text correction (${sprung})`)}
           data-testid="coach-korrigieren"
         >
-          Korrigieren
+          {tr("Korrigieren", "Fix")}
         </button>
       )}
       <button
         type="button"
         className="coach-info-knopf"
-        aria-label="Hilfe zum Schreib-Coach"
+        aria-label={tr("Hilfe zum Schreib-Coach", "Writing coach help")}
         aria-expanded={infoOffen}
         title={infoText}
         data-testid="coach-info-knopf"
@@ -377,9 +390,9 @@ export function CoachZeile({
           ref={menueKnopfRef}
           type="button"
           className="coach-einstellungen-knopf"
-          aria-label="Schreib-Coach-Einstellungen"
+          aria-label={tr("Schreib-Coach-Einstellungen", "Writing coach settings")}
           aria-expanded={menueOffen}
-          title="Schreib-Coach-Einstellungen: Gründlichkeit und Standard-Stufe"
+          title={tr("Schreib-Coach-Einstellungen: Gründlichkeit und Standard-Stufe", "Writing coach settings: thoroughness and default level")}
           data-coach-menue-ausloeser=""
           data-testid="coach-einstellungen-knopf"
           onClick={() => setMenueOffen((o) => !o)}
@@ -399,22 +412,38 @@ export function CoachZeile({
       </span>
       {stufe === "schnell" && (
         <span className="klein" role="status" data-testid="coach-schnell">
-          Schnell: Der Coach verbessert selbst. <kbd>Strg</kbd>+<kbd>Z</kbd> nimmt jede Änderung zurück.
+          {sprache === "en" ? (
+            <>
+              Quick: The coach fixes directly. <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes every change.
+            </>
+          ) : (
+            <>
+              Schnell: Der Coach verbessert selbst. <kbd>Strg</kbd>+<kbd>Z</kbd> nimmt jede Änderung zurück.
+            </>
+          )}
         </span>
       )}
       {onUeberdenken && (
         <button type="button" onClick={onUeberdenken} disabled={ueber?.laeuft} data-testid="coach-ueberdenken">
-          {ueber?.laeuft ? "Überdenken …" : "Überdenken"}
+          {ueber?.laeuft ? tr("Überdenken …", "Reconsidering …") : tr("Überdenken", "Reconsider")}
         </button>
       )}
       {onRand && (
         <button type="button" aria-pressed={rand === "auftrag" || rand === "anlegen"} onClick={() => onRand("auftrag")}>
-          Auftrag
+          {tr("Auftrag", "Assignment")}
         </button>
       )}
       {an && wort && onWortStimmt && (
         <button type="button" className="coach-wort" onClick={onWortStimmt} data-testid="coach-wort-stimmt">
-          <span className="coach-wort-vor">Das Wort </span>„{wort}“ stimmt
+          {sprache === "en" ? (
+            <>
+              <span className="coach-wort-vor">Word </span>"{wort}" is correct
+            </>
+          ) : (
+            <>
+              <span className="coach-wort-vor">Das Wort </span>„{wort}“ stimmt
+            </>
+          )}
         </button>
       )}
       {diktat}
@@ -423,21 +452,21 @@ export function CoachZeile({
       {an && (
         <span className="coach-legende" data-testid="coach-legende">
           <span>
-            <b className="schreib-falsch">abc</b> Rechtschreibung
+            <b className="schreib-falsch">abc</b> {tr("Rechtschreibung", "Spelling")}
           </span>
           {(mitSaetzen(stufe) || arten.has("zeichen")) && (
             <span>
-              <b className="schreib-zeichen">abc</b> Satzzeichen
+              <b className="schreib-zeichen">abc</b> {tr("Satzzeichen", "Punctuation")}
             </span>
           )}
           {(mitSaetzen(stufe) || arten.has("grammatik")) && (
             <span>
-              <b className="schreib-grammatik">abc</b> Grammatik
+              <b className="schreib-grammatik">abc</b> {tr("Grammatik", "Grammar")}
             </span>
           )}
           {!!ueber?.anmerkungen && (
             <span>
-              <b className="schreib-anmerkung">abc</b> Anmerkung
+              <b className="schreib-anmerkung">abc</b> {tr("Anmerkung", "Note")}
             </span>
           )}
         </span>
@@ -446,30 +475,36 @@ export function CoachZeile({
       <span className="coach-meldung">
       {an && marken && !marken.wortliste && (
         <span className="klein gedaempft" data-testid="coach-ohne-liste">
-          Ohne Wortliste nur Satzzeichen und Satzanfang. Liste bauen: <code>scripts/wortliste/laden.sh</code>
+          {tr(
+            "Ohne Wortliste nur Satzzeichen und Satzanfang. Liste bauen:",
+            "Without a word list, only punctuation and capitalization are checked. Build list:",
+          )}{" "}
+          <code>scripts/wortliste/laden.sh</code>
           {marken.fehler && ` (${marken.fehler})`}
         </span>
       )}
       {kiFehler && (
         <span className="klein gedaempft" role="status" title={kiFehler} data-testid="coach-ki">
-          KI: {kiFehler}
+          {tr("KI:", "AI:")} {kiFehler}
         </span>
       )}
       {ueberFehler && (
         <span className="klein gedaempft" role="status" title={ueberFehler} data-testid="coach-ueber-fehler">
-          Überdenken: {ueberFehler}
+          {tr("Überdenken:", "Reconsider:")} {ueberFehler}
         </span>
       )}
       {an && wortFehler && (
         <span className="klein fehler" role="status" title={wortFehler} data-testid="coach-wort-fehler">
-          Eigenes Wort: {wortFehler}
+          {tr("Eigenes Wort:", "Custom word:")} {wortFehler}
         </span>
       )}
       {!!ueber && !ueber.laeuft && !ueber.fehler && (ueber.anmerkungen > 0 || ueber.vorschlaege > 0) && (
         <span data-testid="coach-ueber" className="klein">
-          {ueber.anmerkungen > 0 && `${ueber.anmerkungen} ${ueber.anmerkungen === 1 ? "Anmerkung" : "Anmerkungen"}`}
+          {ueber.anmerkungen > 0 &&
+            `${ueber.anmerkungen} ${pl(sprache, ueber.anmerkungen, "Anmerkung", "Anmerkungen", "note", "notes")}`}
           {ueber.anmerkungen > 0 && ueber.vorschlaege > 0 && ", "}
-          {ueber.vorschlaege > 0 && `${ueber.vorschlaege} ${ueber.vorschlaege === 1 ? "Satz" : "Sätze"} zum Verschieben`}
+          {ueber.vorschlaege > 0 &&
+            `${ueber.vorschlaege} ${pl(sprache, ueber.vorschlaege, "Satz zum Verschieben", "Sätze zum Verschieben", "sentence to move", "sentences to move")}`}
         </span>
       )}
       </span>
@@ -487,13 +522,14 @@ export function CoachZeile({
             {anzahl}
           </span>
         ) : (
-          <button type="button" className="verweis" onClick={onSpringe} title="Zur nächsten Marke springen" data-testid="coach-marken">
-            {anzahl}, springen <kbd>{sprung}</kbd>
+          <button type="button" className="verweis" onClick={onSpringe} title={tr("Zur nächsten Marke springen", "Jump to next mark")} data-testid="coach-marken">
+            {anzahl}, {tr("springen", "jump")} <kbd>{sprung}</kbd>
           </button>
         ))}
       {onRand && (
         <button type="button" className="verweis" aria-pressed={rand === "ueben"} onClick={() => onRand("ueben")} data-testid="coach-ueben">
-          Üben{uebenAnzahl ? ` (${uebenAnzahl})` : ""}
+          {tr("Üben", "Practice")}
+          {uebenAnzahl ? ` (${uebenAnzahl})` : ""}
         </button>
       )}
       </span>
