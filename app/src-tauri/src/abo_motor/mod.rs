@@ -1681,6 +1681,8 @@ pub async fn frage(
     messung.cache_treffer = a.cache_treffer;
     messung.thinking_tokens = a.thinking_tokens;
     phasen.logge(&vault, &name, aufwand, &messung);
+    let check_erlaubt = kontext.contains(lern_core::vorwissen_check::PROMPT_HINWEIS);
+    a.text = lern_core::vorwissen_check::bereinige(&a.text, check_erlaubt);
     if !(a.unterdrueckt && a.text.trim().is_empty()) {
         let gesichert = merke_mit_aufruf(
             tutor, &vault, stand, seit, &frage, &a.text, &name, aufwand, &messung,

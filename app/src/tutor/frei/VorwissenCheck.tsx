@@ -10,7 +10,7 @@ import {
   freiVorwissenCheck,
   ohneCheckNachricht,
   type CheckAuswahl,
-} from "./vorwissenCheck";
+} from "./vorwissenCheck.logik";
 import "./vorwissen-check.css";
 
 const LEERE_WAHL: CheckAuswahl = {

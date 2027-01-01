@@ -13,10 +13,10 @@ describe("trenneWerkzeuge", () => {
   });
 
   it("hides complete and streaming vorwissen-check blocks from chat prose (Karte 3523)", () => {
-    const fertig = 'Kurzer Einstieg.\n\n```vorwissen-check\n{"thema":"Optik","grundlagen":[]}\n```';
+    const fertig = 'Kurzer Einstieg.\n\n```vorwissen-check\n{\n  "thema": "Optik",\n  "grundlagen": []\n}\n```';
     expect(trenneWerkzeuge(fertig)).toEqual({ text: "Kurzer Einstieg.", werkzeuge: [] });
 
-    const laufend = 'Kurzer Einstieg.\n\n```vorwissen-check\n{"thema":"Optik"';
+    const laufend = 'Kurzer Einstieg.\n\n```vorwissen-check\n{\n  "thema": "Optik",\n  "stichprobe": {';
     expect(trenneWerkzeuge(laufend)).toEqual({ text: "Kurzer Einstieg.", werkzeuge: [] });
   });
 });

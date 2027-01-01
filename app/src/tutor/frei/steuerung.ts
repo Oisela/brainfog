@@ -9,7 +9,7 @@ import { meldeAppFehler } from "../../feedback/konsole";
 import { merkeNutzerEingabe, merkeTutorAufruf, merkeTutorNachricht } from "../../feedback/ringpuffer";
 import type { Modellmeldung } from "../typen";
 import { istVerdeckteRunde } from "./verdeckt";
-import { extrahiereVorwissenCheck, freiVorwissenCheck } from "./vorwissenCheck";
+import { extrahiereVorwissenCheck, freiVorwissenCheck } from "./vorwissenCheck.logik";
 import {
   tauriFreiApi,
   type BildAnhang,

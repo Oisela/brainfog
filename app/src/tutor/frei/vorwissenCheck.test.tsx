@@ -15,7 +15,7 @@ import {
   freiVorwissenCheck,
   ohneCheckNachricht,
   type FreiVorwissenCheck,
-} from "./vorwissenCheck";
+} from "./vorwissenCheck.logik";
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
