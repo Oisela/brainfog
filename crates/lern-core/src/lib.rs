@@ -112,6 +112,7 @@ pub mod quellenrang;
 pub mod quelltext;
 pub mod recherche;
 pub mod redemenge;
+pub mod rss;
 pub mod rubrik;
 pub mod schreiben;
 pub mod schrittpruefung;

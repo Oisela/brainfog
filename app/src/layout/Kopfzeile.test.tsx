@@ -290,6 +290,7 @@ describe("Kopfzeile", () => {
     ["eingang", "Home"],
     ["tutor", "Tutor"],
     ["gehirn", "Gehirn"],
+    ["rss", "Gehirn"],
     ["faecher", "Cortex"],
     ["lernen", "Cortex"],
     ["dateien", "Dateien"],

@@ -114,6 +114,7 @@ mod pruefung;
 mod gehirn;
 mod pruefungsbereich;
 mod recherche;
+mod rss;
 mod schutz;
 mod sortieren;
 mod steuerung;
@@ -2885,6 +2886,14 @@ pub fn run() {
             nachrichten::nachrichten_quelle_hinzufuegen,
             nachrichten::nachrichten_quelle_entfernen,
             nachrichten::nachricht_oeffnen,
+            rss::rss_stand,
+            rss::rss_aktualisieren,
+            rss::rss_abonnieren,
+            rss::rss_abbestellen,
+            rss::rss_artikel,
+            rss::rss_gelesen_setzen,
+            rss::rss_volltext,
+            rss::rss_uebernehmen,
             neu::neu_abgehakt,
             neu::neu_abhaken,
             bruecke::mcp_status,

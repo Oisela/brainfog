@@ -714,9 +714,9 @@ fn extrahiere_absaetze(html: &str, seite: &str) -> Vec<WebAbschnitt> {
     ergebnis
 }
 
-/// The public URL of a picture's `src` on page `seite` (absolute, `//host`, `/path` or relative);
+/// The public URL of a picture's `src` (or any link) on page `seite` (absolute, `//host`, `/path` or relative);
 /// `None` for `data:` and anything [`pruefe_url`] refuses.
-fn bild_url(seite: &str, src: &str) -> Option<String> {
+pub(crate) fn bild_url(seite: &str, src: &str) -> Option<String> {
     let src = src.trim();
     let (schema, rest) = seite.split_once("://")?;
     let ursprung = format!(

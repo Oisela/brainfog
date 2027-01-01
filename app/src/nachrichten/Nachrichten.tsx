@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { enthaelt, normalisiere } from "../lernen/liste";
+import { useNavigation } from "../layout/navigation";
 import { Formeltext } from "../markdown/Formeltext";
 import {
   nachrichtenAktualisieren,
@@ -85,6 +86,7 @@ export function ThemenChips({
 export function Nachrichten() {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const { geheZu } = useNavigation();
   const [stand, setStand] = useState<NachrichtenStand | null>(null);
   const [offen, setOffen] = useState(false);
   const [filter, setFilter] = useState<NachrichtenFilter>("alle");
@@ -165,6 +167,9 @@ export function Nachrichten() {
     <section className="nachrichten" aria-label={t("Nachrichten", "News")}>
       <div className="nachrichten-kopf">
         <h2>{t("Nachrichten", "News")}</h2>
+        <button type="button" className="nachrichten-einstellen nachrichten-feeds" onClick={() => geheZu("rss")}>
+          {t("Feeds lesen", "Read feeds")}
+        </button>
         <button
           type="button"
           className="nachrichten-einstellen"

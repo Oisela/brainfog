@@ -1,0 +1,230 @@
+/* "Feeds": a list on the left, the article on the right, each with its own scroll. */
+.rss {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--paper);
+}
+/* Only list and article scroll, the header stays (as in the Explorer). */
+.hauptbereich:has(.rss) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.hauptbereich:has(.rss) .buehne {
+  flex: 1;
+  min-height: 0;
+}
+.rss-kopf {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) var(--seite-rand);
+  background: var(--sheet);
+  border-bottom: 1px solid var(--rule);
+}
+.rss-kopf-links,
+.rss-kopf-rechts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+.rss-kopf h1 {
+  font-size: var(--t-xl);
+  line-height: var(--lh-xl);
+  font-weight: 600;
+}
+.rss-koerper {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(min(320px, 40%), 2fr) minmax(0, 5fr);
+  min-height: 0;
+}
+.rss-spalte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+  min-height: 0;
+  /* Never under the handles at the window edge, also at 800 px. */
+  padding: var(--s3) 0 0 max(var(--seite-rand), var(--s6));
+  border-right: 1px solid var(--rule);
+}
+.rss-spalte > :not(.rss-liste) {
+  margin-right: var(--s3);
+}
+.rss-wahl,
+.rss-adresse {
+  display: flex;
+  gap: var(--s2);
+}
+.rss-wahl > select,
+.rss-adresse > input {
+  flex: 1;
+  min-width: 0;
+}
+.rss-wahl > button,
+.rss-adresse > button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.rss-liste {
+  /* Holds the absolute "Ungelesen:" texts, which would stretch the main area otherwise. */
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  list-style: none;
+  border-top: 1px solid var(--rule);
+}
+.rss-liste > li {
+  border-bottom: 1px solid var(--rule);
+}
+.rss-liste button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-fein);
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  padding: var(--s2);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  white-space: normal;
+}
+.rss-liste button:hover {
+  background: var(--faint);
+}
+.rss-liste button[aria-current] {
+  background: var(--accent-soft);
+}
+/* The ring would be cut off at the edge of the scroll area. */
+.rss-liste button:focus-visible {
+  outline-offset: -2px;
+}
+.rss-titel {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.rss-liste button[data-gelesen="true"] .rss-titel {
+  color: var(--muted);
+  font-weight: 400;
+}
+.rss-punkt {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--s2);
+  border-radius: 50%;
+  background: var(--accent);
+}
+.rss-liste small {
+  color: var(--muted);
+  font-size: var(--t-xs);
+}
+
+.rss-artikel,
+.rss-nichts {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: var(--s5) var(--seite-rand) var(--s12) var(--s6);
+}
+.rss-artikel {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.rss-artikel > * {
+  max-width: var(--zeile-max);
+}
+.rss-artikel > * + * {
+  margin-top: var(--s3);
+}
+.rss-artikel h2 {
+  overflow-wrap: anywhere;
+}
+.rss-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.rss-aktionen > select {
+  min-width: 0;
+  max-width: 100%;
+}
+.rss-text {
+  font-family: var(--lesefont);
+  font-size: var(--lesetext);
+  overflow-wrap: anywhere;
+}
+.rss-text > * + * {
+  margin-top: var(--s4);
+}
+
+.rss-leer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+  max-width: var(--zeile-max);
+  min-height: 0;
+  padding: var(--s5) var(--seite-rand) var(--s12);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.rss-abonnieren,
+.rss-abonnieren > form,
+.rss-verwalten {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.rss-abonnieren > form {
+  gap: var(--s1);
+}
+.rss-verwalten {
+  width: min(560px, 100%);
+  scrollbar-gutter: stable;
+}
+.rss-abonnieren h3,
+.rss-verwalten h3 {
+  font-size: var(--t-m);
+}
+.rss-abos {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--rule);
+}
+.rss-abos > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.rss-abos button {
+  flex: none;
+}
+.rss-abo {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

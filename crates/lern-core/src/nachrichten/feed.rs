@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 const MAX_TITEL_ZEICHEN: usize = 200;
 const MAX_ADRESSE_BYTES: usize = 2000;
-const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
+pub(crate) const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 
 /// One entry of a feed. `datum` is RFC 3339 in UTC, so its text sorts like the time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,17 +62,17 @@ fn als_text(bytes: &[u8]) -> Option<Cow<'_, str>> {
 }
 
 /// A child in the element's own namespace, so `media:title` or `atom:link` are not taken for it.
-fn kind<'a, 'i>(eltern: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+pub(crate) fn kind<'a, 'i>(eltern: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
     eltern.children().find(|k| ist(k, &eltern, name))
 }
 
-fn ist(kind: &Node, eltern: &Node, name: &str) -> bool {
+pub(crate) fn ist(kind: &Node, eltern: &Node, name: &str) -> bool {
     kind.is_element()
         && kind.tag_name().name() == name
         && kind.tag_name().namespace() == eltern.tag_name().namespace()
 }
 
-fn text_von(knoten: Node) -> String {
+pub(crate) fn text_von(knoten: Node) -> String {
     knoten
         .descendants()
         .filter(Node::is_text)
@@ -124,7 +124,7 @@ fn atom(eintrag: Node) -> Option<Eintrag> {
 
 /// RFC 2822 (RSS), RFC 3339 (Atom) or a bare day. Some generators state a wrong weekday, which
 /// chrono refuses, though the date behind it is fine.
-fn zeitpunkt(text: &str) -> Option<String> {
+pub(crate) fn zeitpunkt(text: &str) -> Option<String> {
     let text = text.trim();
     let ohne_tag = text.split_once(", ").map_or(text, |(_, rest)| rest);
     let zeit = DateTime::parse_from_rfc2822(text)
@@ -265,7 +265,11 @@ pub(super) fn reiner_text(roh: &str) -> String {
 /// Text without markup, entities, control/BiDi characters, or excess whitespace, cut after
 /// `max_zeichen` characters.
 pub(crate) fn klartext(roh: &str, max_zeichen: usize) -> String {
-    let text = ohne_html(&entitaeten(&ohne_html(roh)));
+    sauber(&ohne_html(&entitaeten(&ohne_html(roh))), max_zeichen)
+}
+
+/// The last step of [`klartext`], for text whose markup is gone already.
+pub(crate) fn sauber(text: &str, max_zeichen: usize) -> String {
     let mut sauber = String::with_capacity(text.len());
     for wort in text.split_whitespace() {
         if !sauber.is_empty() {
@@ -285,7 +289,7 @@ pub(crate) fn unsichtbar(c: char) -> bool {
         || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
-fn finde_ascii_ci(heuhaufen: &str, nadel: &[u8]) -> Option<usize> {
+pub(crate) fn finde_ascii_ci(heuhaufen: &str, nadel: &[u8]) -> Option<usize> {
     heuhaufen
         .as_bytes()
         .windows(nadel.len())
@@ -348,7 +352,7 @@ fn ohne_html(text: &str) -> String {
     out
 }
 
-fn tag_name(innen: &str) -> String {
+pub(crate) fn tag_name(innen: &str) -> String {
     innen
         .trim_start_matches('/')
         .chars()
@@ -379,7 +383,7 @@ pub(crate) fn entitaeten(text: &str) -> String {
     out
 }
 
-fn zeichen(name: &str) -> Option<char> {
+pub(crate) fn zeichen(name: &str) -> Option<char> {
     if let Some(zahl) = name.strip_prefix('#') {
         let wert = match zahl.strip_prefix(['x', 'X']) {
             Some(hex) => u32::from_str_radix(hex, 16).ok()?,

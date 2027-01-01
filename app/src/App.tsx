@@ -44,6 +44,7 @@ const TafelSeite = lazy(() => import("./buehne/TafelSeite").then((m) => ({ defau
 const Faecher = lazy(() => import("./ansichten/Faecher").then((m) => ({ default: m.Faecher })));
 const Eingang = lazy(() => import("./eingang/Eingang").then((m) => ({ default: m.Eingang })));
 const Explorer = lazy(() => import("./explorer/Explorer").then((m) => ({ default: m.Explorer })));
+const Feeds = lazy(() => import("./rss/Feeds").then((m) => ({ default: m.Feeds })));
 const Gehirn = lazy(() => import("./gehirn/Gehirn").then((m) => ({ default: m.Gehirn })));
 const Lernen = lazy(() => import("./lernen/Lernen").then((m) => ({ default: m.Lernen })));
 const Notizen = lazy(() => import("./notizen/Notizen").then((m) => ({ default: m.Notizen })));
@@ -120,6 +121,8 @@ function ansicht(id: AnsichtId) {
       return <Notizen />;
     case "gehirn":
       return <Gehirn />;
+    case "rss":
+      return <Feeds />;
     case "bau":
       return <Bau />;
     case "einstellungen":

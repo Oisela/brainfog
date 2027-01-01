@@ -282,6 +282,13 @@ const SAETZE: &[(&str, &str)] = &[
     ("Das Sprachmodell ist unvollständig oder beschädigt ({}). Lade es unter Einstellungen › Tutor & Stimme neu.", "The speech model is incomplete or damaged ({}). Reload it in Settings › Tutor & Voice."),
     ("Die Spracherkennung ist fehlgeschlagen: {}", "Speech recognition failed: {}"),
     ("Die Modelldatei ließ sich nicht schreiben: {}", "Could not write the model file: {}"),
+    // lern_core::rss
+    ("Unter dieser Adresse liegt kein lesbarer RSS- oder Atom-Feed.", "There is no readable RSS or Atom feed at this address."),
+    ("Diesen Feed gibt es nicht mehr.", "This feed no longer exists."),
+    ("Dieser Artikel ist nicht mehr da, der Feed nennt ihn nicht mehr.", "This article is gone; the feed no longer lists it."),
+    ("Diesen Feed hast du schon abonniert.", "You already subscribe to this feed."),
+    ("Mehr als 50 Feeds gehen nicht. Bestell zuerst einen ab.", "More than 50 feeds are not possible. Unsubscribe from one first."),
+    ("Diese Seite liefert keinen Lesetext. Öffne das Original im Browser.", "This page provides no reader text. Open the original in the browser."),
     // "Gemini: <sentence>", "Keine Verbindung: <raw error>". Last, so whole sentences go first.
     ("{}: {}", "{}: {}"),
 ];
@@ -397,6 +404,7 @@ mod tests {
             "../../crates/lern-core/src/gefuehrt.rs",
             "../../crates/lern-core/src/ki.rs",
             "../../crates/lern-core/src/kiprobe.rs",
+            "../../crates/lern-core/src/rss.rs",
             "../../crates/lern-core/src/tiefe.rs",
             "../../crates/lern-core/src/verbindungen.rs",
             "../../crates/lern-core/src/web_kachel.rs",

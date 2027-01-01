@@ -823,6 +823,21 @@ pub fn anlegen_aus_sitzung(
     bezuege: Bezuege,
     sitzung: Id,
 ) -> Result<NotizSeite> {
+    let felder = [
+        ("sitzung", sitzung.to_string()),
+        ("ki", "ungeprueft".to_string()),
+    ];
+    anlegen_mit_text(vault, titel, text, bezuege, &felder)
+}
+
+/// A note that starts with its text, complete with one write. `felder` say where it comes from.
+pub(crate) fn anlegen_mit_text(
+    vault: &Vault,
+    titel: &str,
+    text: &str,
+    bezuege: Bezuege,
+    felder: &[(&str, String)],
+) -> Result<NotizSeite> {
     let (_, titel) = bearbeiten::titel_yaml(titel)?;
     let Bezuege {
         fach,
@@ -844,8 +859,9 @@ pub fn anlegen_aus_sitzung(
     if !knoten.is_empty() {
         doc.set("knoten", als_liste(knoten));
     }
-    doc.set("sitzung", sitzung.to_string());
-    doc.set("ki", "ungeprueft");
+    for (name, wert) in felder {
+        doc.set(name, wert.as_str());
+    }
     doc.body = links_mit_slug(vault, &text.replace("\r\n", "\n"))?;
     let path = vault.path("notizen").join(file_name(&id, &titel));
     frontmatter::write(&path, &doc)?;

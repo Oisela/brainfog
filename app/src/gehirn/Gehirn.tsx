@@ -459,6 +459,11 @@ export function Gehirn() {
   }
 
   const titel = uebersetze(sprache, "Gehirn", "Brain");
+  const feeds = (
+    <button type="button" className="gehirn-feeds" onClick={() => geheZu("rss")}>
+      {uebersetze(sprache, "Feeds lesen", "Read feeds")}
+    </button>
+  );
 
   if (fehler) {
     return (
@@ -489,6 +494,7 @@ export function Gehirn() {
       <section className="ansicht" data-testid="gehirn-leer">
         <header className="ansicht-kopf">
           <h1>{titel}</h1>
+          {feeds}
         </header>
         <div className="karte stapel gehirn-leer-karte">
           <p>
@@ -546,6 +552,7 @@ export function Gehirn() {
         </div>
 
         <div className="gehirn-kopf-rechts">
+          {feeds}
           {ohneThema.length > 0 && (
             <button
               type="button"

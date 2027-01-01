@@ -14,6 +14,7 @@ export type AnsichtId =
   | "tutor"
   | "notizen"
   | "gehirn"
+  | "rss"
   | "bau"
   | "einstellungen";
 

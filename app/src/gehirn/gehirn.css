@@ -70,6 +70,7 @@
   font-size: var(--t-s);
 }
 
+.gehirn-feeds,
 .gehirn-ohne-thema,
 .gehirn-filter-knopf {
   display: inline-flex;
@@ -84,6 +85,7 @@
   font-size: var(--t-s);
   color: var(--ink);
 }
+.gehirn-feeds:hover,
 .gehirn-ohne-thema:hover,
 .gehirn-filter-knopf:hover {
   background: var(--faint);
