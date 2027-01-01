@@ -672,13 +672,13 @@ export function FeedbackOverlay({
         if (entwurf.istExtern) {
           const url = baueOeffentlichenGithubLink({
             art: entwurf.art,
-            text: entwurf.text,
+            text: volltext,
             ansicht: oeffentlicheAnsicht,
             version: APP_VERSION,
             os: ermittleOs(),
             sprache,
           });
-          setGithubBestaetigung({ url });
+          if (zustand.current.offen) setGithubBestaetigung({ url });
         }
       } catch (e) {
         bringZurueck(entwurf, vorOrt, String(e));
