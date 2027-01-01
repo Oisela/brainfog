@@ -21,7 +21,9 @@ import { feedbackTaste, kannSenden } from "./eingabe";
 import { leseFehler, mitKonsolenfehlern, vergissFehler } from "./konsole";
 import { baueKontextAbschnitt, mitKontext } from "./ringpuffer";
 import { sprachFeedback } from "./sprachFeedback";
-import { feedbackTeilenAn } from "./teilen";
+import { version as APP_VERSION } from "../../package.json";
+import { linkOeffnen } from "../link/oeffnen";
+import { baueOeffentlichenGithubLink, ermittleOs, feedbackTeilenAn } from "./teilen";
 import { entwurfKontext, leseKontext, type FeedbackKontext } from "./kontext";
 import { MarkierEbene } from "./MarkierEbene";
 import { FEEDBACK_UI, MARKIERUNGEN_MAX, entferne, fuegeHinzu, setzeText, type Markierung } from "./markierung";
@@ -205,6 +207,7 @@ export function FeedbackOverlay({
   const [sperrt, setSperrt] = useState(false);
   const [teilenErlaubt, setTeilenErlaubt] = useState(feedbackTeilenAn);
   const [istExtern, setIstExtern] = useState(false);
+  const [githubBestaetigung, setGithubBestaetigung] = useState<{ url: string; fehler?: string } | null>(null);
   const [mitBild, setMitBild] = useState(true);
   const [mitLog, setMitLog] = useState(false);
   const [rueckmeldung, setRueckmeldung] = useState(false);
@@ -328,6 +331,7 @@ export function FeedbackOverlay({
     if (!offen) {
       ziehAbbruchRef.current?.();
       setAnsicht("neu");
+      setGithubBestaetigung(null);
       if (leer()) {
         setzeDiagnose(null);
         zustand.current.mitLog = false;
@@ -452,6 +456,7 @@ export function FeedbackOverlay({
           setRueckmeldung(false);
         }
         setAnsicht("neu");
+        setGithubBestaetigung(null);
         if (a.neuerung) neuerung.current = a.neuerung;
         if (a.art) setArt(a.art);
         if (a.text !== undefined && zustand.current.text.trim() === "") setText(a.text);
@@ -496,6 +501,7 @@ export function FeedbackOverlay({
     markierungen.length,
     anhaenge.length,
     istExtern,
+    githubBestaetigung,
     fehler,
     bildFehler,
   ]);
@@ -606,6 +612,7 @@ export function FeedbackOverlay({
       absturzDiagnose: aktuell.absturzDiagnose,
       onGesendet: onGesendetRef.current,
     };
+    const oeffentlicheAnsicht = istOeffentlich ? (kontext.current ?? leseKontext()).ansicht : "";
     const bildWunsch = aktuell.mitBild;
     kontext.current = null;
     neuerung.current = null;
@@ -633,7 +640,7 @@ export function FeedbackOverlay({
     setMarkierungen([]);
     setzeAnhaenge([]);
     setBildFehler(null);
-    onSchliesse();
+    if (!istOeffentlich) onSchliesse();
     const bildP = new Promise<void>((r) => window.setTimeout(r, 0)).then(() => (bildWunsch ? nimmAuf() : null));
     sendeKette.current = sendeKette.current.then(async () => {
       try {
@@ -662,6 +669,17 @@ export function FeedbackOverlay({
         await feedbackSenden(volltext, entwurf.sperrt, ort, anhang);
         if (diagnoseAngehaengt && entwurf.absturzDiagnose) entwurf.onGesendet?.();
         if (fehlerListe.length > 0) vergissFehler(fehlerListe);
+        if (entwurf.istExtern) {
+          const url = baueOeffentlichenGithubLink({
+            art: entwurf.art,
+            text: entwurf.text,
+            ansicht: oeffentlicheAnsicht,
+            version: APP_VERSION,
+            os: ermittleOs(),
+            sprache,
+          });
+          setGithubBestaetigung({ url });
+        }
       } catch (e) {
         bringZurueck(entwurf, vorOrt, String(e));
       }
@@ -735,7 +753,7 @@ export function FeedbackOverlay({
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
-    if (entwicklerAn && ansicht === "threads") return;
+    if ((entwicklerAn && ansicht === "threads") || githubBestaetigung) return;
     const strg = e.ctrlKey || e.metaKey;
     const einfachesEnter = e.key === "Enter" && !strg && !e.altKey && !e.shiftKey && (e.target === feld.current || e.target === sendeKnopf.current);
     const aktion = feedbackTaste(e);
@@ -1081,6 +1099,66 @@ export function FeedbackOverlay({
 
       {zeigeThreads ? (
         <FeedbackThreadAnsicht api={threadApi} />
+      ) : githubBestaetigung ? (
+        <>
+          <div className="feedback-inhalt feedback-github-bestaetigung" data-testid="feedback-github-bestaetigung">
+            <p className="feedback-github-titel">
+              {uebersetze(
+                sprache,
+                "Lokal gespeichert — bereit für GitHub",
+                "Saved locally — ready for GitHub",
+              )}
+            </p>
+            <p className="feedback-oeffentlich-hinweis" role="note">
+              {uebersetze(
+                sprache,
+                "Du siehst und prüfst den Text vor dem Absenden auf GitHub. Keine privaten Pfade, Notizen, Screenshots oder Logs werden übernommen.",
+                "You review and edit the text on GitHub before submitting. No private paths, notes, screenshots, or logs are included.",
+              )}
+            </p>
+            {githubBestaetigung.fehler && (
+              <p className="feedback-status fehler" role="alert">
+                {githubBestaetigung.fehler}
+              </p>
+            )}
+          </div>
+          <div className="feedback-fuss">
+            <p className="feedback-status gedaempft" data-testid="feedback-status" role="status">
+              {uebersetze(sprache, "Öffnet GitHub im Browser.", "Opens GitHub in your browser.")}
+            </p>
+            <span className="feedback-knoepfe">
+              <button
+                type="button"
+                className="feedback-schliessen"
+                onClick={() => {
+                  setGithubBestaetigung(null);
+                  onSchliesse();
+                }}
+              >
+                {uebersetze(sprache, "Schließen", "Close")}
+              </button>
+              <button
+                type="button"
+                className="primaer"
+                data-testid="feedback-github-oeffnen"
+                onClick={() => {
+                  void linkOeffnen(githubBestaetigung.url).then(
+                    () => {
+                      setGithubBestaetigung(null);
+                      onSchliesse();
+                    },
+                    (e: unknown) => {
+                      const msg = e instanceof Error ? e.message : String(e);
+                      setGithubBestaetigung((alt) => (alt ? { ...alt, fehler: msg } : alt));
+                    },
+                  );
+                }}
+              >
+                {uebersetze(sprache, "Auf GitHub veröffentlichen", "Publish on GitHub")}
+              </button>
+            </span>
+          </div>
+        </>
       ) : (
         <>
           <div className="feedback-inhalt" data-testid="feedback-inhalt">

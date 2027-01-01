@@ -6,6 +6,7 @@ import { Window } from "happy-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readImage } from "@tauri-apps/plugin-clipboard-manager";
 import { feedbackSenden } from "../api";
+import { linkOeffnen } from "../link/oeffnen";
 import { Dialog, obersterDialog } from "../design/Dialog";
 import { tauriAufnahmeApi } from "../sprache/api";
 import { fordereFeedbackAn, setzeAnfragenZurueck } from "./anfrage";
@@ -32,6 +33,8 @@ vi.mock("../api", async (original) => ({
     return abwurf.weg;
   },
 }));
+
+vi.mock("../link/oeffnen", () => ({ linkOeffnen: vi.fn(async () => undefined) }));
 
 vi.mock("../sprache/api", async (original) => ({
   ...(await original<typeof import("../sprache/api")>()),
@@ -156,6 +159,7 @@ describe("dialog and round button", () => {
   beforeEach(async () => {
     setzeAnfragenZurueck();
     vi.mocked(feedbackSenden).mockClear();
+    vi.mocked(linkOeffnen).mockClear();
     vi.mocked(readImage).mockClear();
     aufnahme.mockClear();
     szene = "QUJD";
@@ -775,6 +779,9 @@ describe("dialog and round button", () => {
     await act(async () => knopf("Senden").click());
     await bisAufruf(1);
     expect(vi.mocked(feedbackSenden).mock.calls[0][3]?.extern).toBeUndefined();
+    expect(document.querySelector('[data-testid="feedback-github-bestaetigung"]')).toBeNull();
+    expect(document.querySelector('[data-testid="feedback-github-oeffnen"]')).toBeNull();
+    expect(linkOeffnen).not.toHaveBeenCalled();
   });
 
   it("shows a clear public GitHub notice and sends extern: true only when opted in", async () => {
@@ -842,6 +849,32 @@ describe("dialog and round button", () => {
     });
     // Console errors were not sent publicly, so keep them for a later private report.
     expect(leseFehler()).toHaveLength(1);
+
+    // After local save, a clear confirmation offers a 1-click button to publish on GitHub.
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="feedback-github-bestaetigung"]')).not.toBeNull(), {
+      timeout: 5000,
+    });
+    const bestaetigung = document.querySelector('[data-testid="feedback-github-bestaetigung"]')!;
+    expect(bestaetigung.textContent).toContain("Du siehst und prüfst den Text vor dem Absenden auf GitHub");
+    const githubKnopf = document.querySelector<HTMLButtonElement>('[data-testid="feedback-github-oeffnen"]')!;
+    expect(githubKnopf).not.toBeNull();
+    expect(githubKnopf.textContent).toContain("Auf GitHub veröffentlichen");
+
+    await act(async () => githubKnopf.click());
+    await vi.waitFor(() => expect(linkOeffnen).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    const githubUrl = vi.mocked(linkOeffnen).mock.calls[0][0];
+    expect(githubUrl.startsWith("https://github.com/Oisela/brainfog/issues/new?")).toBe(true);
+    const parsed = new URL(githubUrl);
+    expect(parsed.searchParams.get("title")).toBe("[bf-extern] Oeffentliche Meldung");
+    expect(parsed.searchParams.get("labels")).toBe("feedback,extern");
+    const body = parsed.searchParams.get("body") ?? "";
+    expect(body).toContain("Oeffentliche Meldung");
+    expect(body).toContain("- Ansicht: tutor");
+    for (const privat of ["geheime-lektion", "Geheimtext", "vault.md", "Konsolenfehler", "#privat", "Private Notiz"]) {
+      expect(body).not.toContain(privat);
+    }
+    await vi.waitFor(() => expect(document.querySelector(".feedback")).toBeNull(), { timeout: 5000 });
+
     setzeFehlerZurueck();
     setzeRingpufferZurueck();
     setzeKontextZurueck();
