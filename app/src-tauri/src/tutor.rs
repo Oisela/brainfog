@@ -35,7 +35,9 @@ use tauri::{Manager, State};
 
 use crate::verbindungen::{self, bezeichnung};
 use crate::{aktueller_vault, AppState};
-use lern_core::verbindungen::{Tutor, Verbindung, ART_ABO, ART_OPENAI_ABO, ART_OPENROUTER};
+use lern_core::verbindungen::{
+    Tutor, Verbindung, ART_ABO, ART_EIGENER_SERVER, ART_OPENAI_ABO, ART_OPENROUTER,
+};
 
 const DIENST: &str = "lernplattform";
 /// Keychain service of test runs: they must never read, replace or delete the real key.
@@ -558,7 +560,11 @@ pub async fn tutor_frage(
                 .await
                 .map_err(|e| e.to_string())?;
                 Ok(PanelMeldung {
-                    meldung: melde(&gewaehlt, &aufwand, antwort.modell.as_deref()),
+                    meldung: melde(
+                        &gewaehlt,
+                        gesendeter_aufwand(&v, &aufwand),
+                        antwort.modell.as_deref(),
+                    ),
                     antwort,
                 })
             },
@@ -695,6 +701,7 @@ fn modelle_von(v: &Verbindung) -> Vec<GefuehrtModell> {
             let hinweis = match bekannt {
                 Some(m) => m.hinweis.to_string(),
                 None if v.art == ART_OPENROUTER => "OpenRouter".into(),
+                None if v.art == ART_EIGENER_SERVER && !fm.veraltet => "Eigener Server".into(),
                 None if fm.veraltet => "Gespeichert".into(),
                 None => verbindungen::LIVE_HINWEIS.into(),
             };
@@ -713,6 +720,10 @@ fn modelle_von(v: &Verbindung) -> Vec<GefuehrtModell> {
 fn gefuehrt_modell_fuer(v: &Verbindung, sitzung_modell: &str) -> String {
     let bekannt = if v.art == ART_OPENROUTER {
         lern_core::verbindungen::openrouter_modell_gueltig(sitzung_modell)
+    } else if v.art == ART_EIGENER_SERVER {
+        verbindungen::modelle_fuer_verbindung(v)
+            .iter()
+            .any(|m| m.modell == sitzung_modell)
     } else {
         verbindungen::art_kennt(&v.art, sitzung_modell)
     };
@@ -723,11 +734,22 @@ fn gefuehrt_modell_fuer(v: &Verbindung, sitzung_modell: &str) -> String {
     }
 }
 
-/// The built-in lists plus the models fetched from the providers (FB3010). Unknown models are
-/// priced at the highest rate (`lern_core::ki::preis`).
-fn gefuehrt_wahl_gueltig(modell: &str, aufwand: &str) -> bool {
+/// The effort an answer may name: own servers get none.
+pub(crate) fn gesendeter_aufwand<'a>(v: &Verbindung, aufwand: &'a str) -> &'a str {
+    if v.ist_eigener_server() {
+        ""
+    } else {
+        aufwand
+    }
+}
+
+/// The built-in lists plus the models fetched from the providers (FB3010) and those of the own
+/// servers of this device. Unknown models are priced at the highest rate (`lern_core::ki::preis`).
+fn gefuehrt_wahl_gueltig(ordner: &std::path::Path, modell: &str, aufwand: &str) -> bool {
     wahl_gueltig(modell, aufwand)
-        || (AUFWAENDE.contains(&aufwand) && verbindungen::modell_waehlbar(modell))
+        || (AUFWAENDE.contains(&aufwand)
+            && (verbindungen::modell_waehlbar(modell)
+                || verbindungen::eigener_server_hat(ordner, modell)))
 }
 
 fn sitzungs_id(id: &str) -> Result<Id, String> {
@@ -765,6 +787,10 @@ fn bereitschaft_und_budget(
             } else {
                 (false, Some(NEU_ANMELDEN.to_string()), false, None)
             }
+        }
+        Ok(v) if v.art == ART_EIGENER_SERVER => {
+            let da = verbindungen::key_may_exist(v);
+            (da, (!da).then(|| OHNE_KEY.to_string()), da, None)
         }
         Ok(v) => {
             let key_da = verbindungen::key_may_exist(v);
@@ -881,14 +907,15 @@ pub async fn gefuehrt_start(
 ) -> Result<TutorAnsicht, String> {
     let sprache = crate::aktuelle_sprache(&state);
     crate::lokal_async(sprache, async {
-        if !gefuehrt_wahl_gueltig(&modell, &aufwand) {
+        let daten = crate::sicherung::daten_ordner(&app)?;
+        if !gefuehrt_wahl_gueltig(&daten, &modell, &aufwand) {
             return Err("Dieses Modell oder dieser Aufwand steht nicht zur Wahl.".into());
         }
         let verbindung = verbindung
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty());
         if let Some(id) = verbindung.as_deref() {
-            verbindungen::gefuehrt_einmal_aus(&crate::sicherung::daten_ordner(&app)?, id, &modell)?;
+            verbindungen::gefuehrt_einmal_aus(&daten, id, &modell)?;
         }
         let lektionen = lektionen
             .iter()
@@ -976,14 +1003,12 @@ pub async fn gefuehrt_zug(
                 let mut sitzung =
                     TutorSitzung::lade(&vault, sitzungs_id(&id)?).map_err(|e| e.to_string())?;
                 // A session synced from another version may name a model without a price here.
-                if !gefuehrt_wahl_gueltig(sitzung.modell(), sitzung.aufwand()) {
+                let daten = crate::sicherung::daten_ordner(&app)?;
+                if !gefuehrt_wahl_gueltig(&daten, sitzung.modell(), sitzung.aufwand()) {
                     return Err("Das Modell dieser Sitzung steht hier nicht zur Wahl.".into());
                 }
-                let (v, modell) = verbindung_fuer_sitzung(
-                    &crate::sicherung::daten_ordner(&app)?,
-                    sitzung.verbindung(),
-                    sitzung.modell(),
-                )?;
+                let (v, modell) =
+                    verbindung_fuer_sitzung(&daten, sitzung.verbindung(), sitzung.modell())?;
                 let verbindung = bezeichnung(&v, &modell);
                 let mut senden = |t: &str| {
                     // A closed window only loses the live view; the turn itself finishes.
@@ -1007,7 +1032,11 @@ pub async fn gefuehrt_zug(
                     .map_err(|e| e.to_string())?;
                 let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;
                 Ok(GefuehrtZug {
-                    meldung: melde(&modell, sitzung.aufwand(), antwort.modell.as_deref()),
+                    meldung: melde(
+                        &modell,
+                        gesendeter_aufwand(&v, sitzung.aufwand()),
+                        antwort.modell.as_deref(),
+                    ),
                     antwort,
                     ansicht,
                     verbindung,

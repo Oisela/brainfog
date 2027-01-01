@@ -2520,7 +2520,14 @@ fn nur_hauptfenster<R: tauri::Runtime>(
 fn darf_befehl(label: &str, befehl: &str) -> bool {
     match label {
         "main" => true,
-        "kamera" => !befehl.starts_with("mini_browser_"),
+        // The address of an own model server comes from the settings of the main window only.
+        "kamera" => {
+            !befehl.starts_with("mini_browser_")
+                && !matches!(
+                    befehl,
+                    "verbindung_server_pruefen" | "verbindungen_speichern"
+                )
+        }
         "liveblick" | "schreibblatt" => matches!(
             befehl,
             "liveblick_quellen"
@@ -3020,6 +3027,7 @@ pub fn run() {
             verbindungen::verbindungen_neu_anlegen,
             verbindungen::verbindung_testen,
             verbindungen::verbindung_key_testen,
+            verbindungen::verbindung_server_pruefen,
             verbindungen::modelle_aktualisieren,
             verbindungen::tutor_frei_wahl,
             verbindungen::tutor_frei_waehlen,
@@ -3425,6 +3433,10 @@ mod tests {
         assert!(darf_befehl("liveblick", "liveblick_schauen"));
         assert!(darf_befehl("liveblick", "liveblick_status"));
         assert!(darf_befehl("schreibblatt", "liveblick_frame"));
+        for b in ["verbindung_server_pruefen", "verbindungen_speichern"] {
+            assert!(darf_befehl("main", b));
+            assert!(!darf_befehl("kamera", b) && !darf_befehl("liveblick", b));
+        }
         assert!(!darf_befehl("liveblick", "vault_oeffnen"));
         assert!(!darf_befehl("liveblick", "liveblick_fenster_oeffnen"));
         assert!(!darf_befehl("schreibblatt", "key_lesen"));

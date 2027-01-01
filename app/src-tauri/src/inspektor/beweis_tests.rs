@@ -189,6 +189,7 @@ async fn frage(
                 max_tokens: 64,
                 abo: false,
                 aufwand: None,
+                chat: false,
             },
         )),
         _ => sende!(Gemini::neu(
