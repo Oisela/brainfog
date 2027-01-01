@@ -246,10 +246,34 @@ describe("Second-Brain features in Gehirn & GehirnDetails (FT1891)", () => {
     expect(knotenIds()).toEqual(["b", "e"]);
 
     // English chip labels
-    setzeAppSprache("en");
+    await act(async () => {
+      setzeAppSprache("en");
+    });
     await warte();
     expect(ziel.querySelector('[data-testid="sb-vernetzung-isoliert"]')?.textContent).toBe("Isolated (1)");
     expect(ziel.querySelector('[data-testid="sb-koennen-wackelig"]')?.textContent).toBe("Shaky (2)");
     expect(ziel.querySelector('[data-testid="sb-filter-reset"]')?.textContent).toBe("Reset filters");
+  });
+
+  it("omits synthetic topic stars and clears topic-star selection in Sternbild when a Second-Brain filter is active", async () => {
+    localStorage.setItem("lern.gehirn.reiter", "sternbild");
+    await zeigeGehirn();
+
+    // Without Second-Brain filter, empty topic T12 appears as a synthetic topic star and can be selected.
+    const themaStern = ziel.querySelector('canvas [data-thema-stern="T12"]');
+    expect(themaStern).not.toBeNull();
+    await klicke(themaStern!);
+    expect(ziel.querySelector('[data-testid="sternbild-tafel"]')).not.toBeNull();
+
+    // Activating a Second-Brain filter removes synthetic topic stars and clears the topic-star selection.
+    await klicke(ziel.querySelector('[data-testid="sb-vernetzung-hubs"]')!);
+    expect(ziel.querySelector('canvas [data-thema-stern]')).toBeNull();
+    expect(ziel.querySelector('[data-testid="sternbild-tafel"]')).toBeNull();
+    expect(knotenIds()).toEqual(["a"]);
+
+    // Even with 0 matching nodes (Hubs + Kaum), no synthetic topic stars appear.
+    await klicke(ziel.querySelector('[data-testid="sb-koennen-kaum"]')!);
+    expect(ziel.querySelector('canvas [data-thema-stern]')).toBeNull();
+    expect(knotenIds()).toEqual([]);
   });
 });

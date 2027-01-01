@@ -22,33 +22,43 @@ export interface ZweiterGradNachbar {
   gemeinsame: number;
 }
 
-/** Counts incoming + outgoing edges per node, ignoring self-loops. */
-function knotenGrad(kanten: readonly KantenLink[]): Map<string, number> {
-  const grad = new Map<string, number>();
+/** Builds an undirected adjacency map of unique neighbors, ignoring self-loops and duplicate edges. */
+function baueAdjazenz(kanten: readonly KantenLink[]): Map<string, Set<string>> {
+  const adj = new Map<string, Set<string>>();
   for (const e of kanten) {
     if (e.von === e.nach) continue;
-    grad.set(e.von, (grad.get(e.von) ?? 0) + 1);
-    grad.set(e.nach, (grad.get(e.nach) ?? 0) + 1);
+    let a = adj.get(e.von);
+    if (!a) {
+      a = new Set();
+      adj.set(e.von, a);
+    }
+    a.add(e.nach);
+    let b = adj.get(e.nach);
+    if (!b) {
+      b = new Set();
+      adj.set(e.nach, b);
+    }
+    b.add(e.von);
   }
-  return grad;
+  return adj;
 }
 
 /**
  * Computes Second-Brain graph summary counts over the given nodes and edges:
- * total nodes, edges, hubs (>= 3 connections), isolated orphan nodes (0 connections),
+ * total nodes, edges, hubs (>= 3 unique neighbors), isolated orphan nodes (0 neighbors),
  * and counts by proficiency (`kaum`, `wackelig`, `sitzt`).
  */
 export function berechneGraphStatistik(
   knoten: readonly GehirnKnoten[],
   kanten: readonly KantenLink[],
 ): GraphStatistik {
-  const grad = knotenGrad(kanten);
+  const adj = baueAdjazenz(kanten);
   const nachKoennen: Record<Koennen, number> = { kaum: 0, wackelig: 0, sitzt: 0 };
   let hubs = 0;
   let isoliert = 0;
 
   for (const k of knoten) {
-    const g = grad.get(k.id) ?? 0;
+    const g = adj.get(k.id)?.size ?? 0;
     if (g >= HUB_SCHWELLE) hubs += 1;
     else if (g === 0) isoliert += 1;
     nachKoennen[k.stand.koennen] += 1;
@@ -74,10 +84,10 @@ export function filtereGraphKnoten(
   koennen: KoennenFilter,
 ): GehirnKnoten[] {
   if (vernetzung === "alle" && koennen === "alle") return knoten.slice();
-  const grad = vernetzung === "alle" ? null : knotenGrad(kanten);
+  const adj = vernetzung === "alle" ? null : baueAdjazenz(kanten);
   return knoten.filter((k) => {
-    if (grad) {
-      const g = grad.get(k.id) ?? 0;
+    if (adj) {
+      const g = adj.get(k.id)?.size ?? 0;
       if (vernetzung === "hubs" && g < HUB_SCHWELLE) return false;
       if (vernetzung === "isoliert" && g !== 0) return false;
     }
@@ -103,23 +113,7 @@ export function zweiteGradNachbarn(
     ? new Map(alleKnoten.map((k) => [k.id, k]))
     : (alleKnoten as ReadonlyMap<string, GehirnKnoten>);
 
-  const adj = new Map<string, Set<string>>();
-  for (const e of kanten) {
-    if (e.von === e.nach) continue;
-    let a = adj.get(e.von);
-    if (!a) {
-      a = new Set();
-      adj.set(e.von, a);
-    }
-    a.add(e.nach);
-    let b = adj.get(e.nach);
-    if (!b) {
-      b = new Set();
-      adj.set(e.nach, b);
-    }
-    b.add(e.von);
-  }
-
+  const adj = baueAdjazenz(kanten);
   const direkt = adj.get(knotenId);
   if (!direkt || direkt.size === 0) return [];
 

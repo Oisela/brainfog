@@ -330,9 +330,10 @@ export function Gehirn() {
   const sterne = useMemo(() => {
     if (!datenFuer3d || reiter !== "sternbild") return [];
     const aussagen = datenFuer3d.knoten.filter((k) => k.wissen);
+    if (vernetzung !== "alle" || koennenFilter !== "alle") return aussagen;
     const belegt = new Set(aussagen.flatMap((k) => k.thema ?? []));
     return [...aussagen, ...themaSterneVon(datenFuer3d, ALLE, ALLE, belegt, ALLE)];
-  }, [datenFuer3d, reiter]);
+  }, [datenFuer3d, reiter, vernetzung, koennenFilter]);
   const wahlFuer = useMemo(() => (f: string | null) => (daten ? themenWahlFuer(daten, f) : []), [daten]);
   const ohneThema = useMemo(() => daten?.eintraege.filter((e) => !e.thema) ?? [], [daten]);
   const gewaehlt = auswahl ? (alle.get(auswahl) ?? null) : null;
@@ -398,8 +399,12 @@ export function Gehirn() {
 
   function pruefeAuswahlNachSecondBrainFilter(neuVernetzung: VernetzungFilter, neuKoennen: KoennenFilter) {
     if (!auswahl || !daten) return;
+    const aktiv = neuVernetzung !== "alle" || neuKoennen !== "alle";
     const k = alle.get(auswahl);
-    if (!k) return;
+    if (!k) {
+      if (aktiv) waehle(null);
+      return;
+    }
     if (filtereGraphKnoten([k], daten.kanten, neuVernetzung, neuKoennen).length === 0) waehle(null);
   }
 

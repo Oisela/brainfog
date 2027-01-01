@@ -34,6 +34,13 @@ describe("graphFilter", () => {
     expect(stat.isoliert).toBe(1);
   });
 
+  it("counts unique neighbors so duplicate or bidirectional edges do not inflate hub status", () => {
+    const doppel = [kante("a", "b"), kante("b", "a"), kante("a", "b"), kante("a", "c"), kante("c", "a")];
+    const stat = berechneGraphStatistik([kA, kB, kC], doppel);
+    expect(stat.hubs).toBe(0);
+    expect(filtereGraphKnoten([kA, kB, kC], doppel, "hubs", "alle")).toEqual([]);
+  });
+
   it("filters nodes deterministically by connectivity and proficiency", () => {
     expect(filtereGraphKnoten(liste, kanten, "alle", "alle").map((k) => k.id)).toEqual(["a", "b", "c", "d", "e", "o"]);
     expect(filtereGraphKnoten(liste, kanten, "hubs", "alle").map((k) => k.id)).toEqual(["a"]);
