@@ -715,6 +715,8 @@ pub(crate) fn werkzeug_aktion(
             .map(|p| format!("Schritt {} schreiben", p + 1))
             .or_else(|| Some("Drehbuch schreiben".into())),
         "datei_lesen" => Some("Quelle lesen".into()),
+        "plot_spec_schreiben" => Some(mit_detail("Plot-Spec schreiben", eingabe, &["name"])),
+        "plot_ergebnis_lesen" => Some(mit_detail("Plot-Ergebnis lesen", eingabe, &["name"])),
         "datei_finden" => Some(mit_detail("Quelle suchen", eingabe, &["text"])),
         "dateien_ordner" => Some("Ordner prüfen".into()),
         "lernstand" => Some("Assembler · Lernstand abfragen".into()),
