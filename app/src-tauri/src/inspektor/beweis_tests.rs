@@ -388,6 +388,7 @@ fn dropped_total_zaehlt_auch_bei_gleichzeitigen_aufrufen_exakt() {
                         erstes_wort_ms: None,
                         exit_code: None,
                         fehler: None,
+                        lauf_id: None,
                     }));
                 }
             });

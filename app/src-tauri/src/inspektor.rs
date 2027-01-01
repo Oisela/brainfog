@@ -887,6 +887,7 @@ pub struct CliSubprozessAufnahme {
     pub erstes_wort_ms: Option<u64>,
     pub exit_code: Option<i32>,
     pub fehler: Option<String>,
+    pub lauf_id: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -897,6 +898,8 @@ pub struct GlasboxAssemblerAufnahme {
     pub kontext_schluessel: Option<String>,
     /// Number of HTTP/CLI rounds executed in this turn (attaches report to follow-up rounds too).
     pub runden_anzahl: usize,
+    /// Optional run correlation ID to isolate parallel turns on the same model/boundary.
+    pub lauf_id: Option<u64>,
     pub bericht: ZugAssemblerBericht,
     /// Monotonic timestamp (ms since arbitrary origin) for deterministic TTL diffing.
     pub zeit_ms: u64,
@@ -949,6 +952,7 @@ pub fn baue_payload_vorschau(
 struct GlasboxZugIntern {
     zug: GlasboxZug,
     blobs: Vec<(String, Bytes)>,
+    lauf_id: Option<u64>,
     assembler_zeit_ms: Option<u64>,
     assembler_kontext: Option<String>,
 }
@@ -1077,13 +1081,18 @@ impl GlasboxPuffer {
             } else {
                 WahrheitsGrenze::HttpWireBytes
             };
-            // Attach to all consecutive unmatched wire entries of this turn (including follow-up
-            // tool rounds) with matching boundary and model ID/snapshot; never attach blindly to
-            // unrelated router/background calls.
+            // When a run ID is supplied, match strictly on that run ID (plus boundary and model)
+            // so interleaved parallel turns never steal each other's reports; fall back to
+            // untagged boundary/model matching only when `lauf_id` is `None`.
             let max_runden = asm.runden_anzahl.max(1);
             let mut ziel_indices = Vec::new();
             for (idx, e) in self.eintraege.iter().enumerate().rev() {
-                if e.zug.wahrheits_grenze != erwartete_grenze
+                let passt_lauf = match asm.lauf_id {
+                    Some(id) => e.lauf_id == Some(id),
+                    None => e.lauf_id.is_none(),
+                };
+                if !passt_lauf
+                    || e.zug.wahrheits_grenze != erwartete_grenze
                     || !modell_passt(&e.zug.modell, &modell_bereinigt)
                 {
                     continue;
@@ -1098,8 +1107,8 @@ impl GlasboxPuffer {
             }
             ziel_indices.reverse();
 
-            // Compare prefix only against the last turn in the same session/view/role context
-            // (when supplied), never across unrelated sessions or modes.
+            // Compare prefix only against the last completed turn in the same context/run,
+            // never across unrelated sessions or overlapping parallel runs.
             let erste_ziel_idx = ziel_indices
                 .first()
                 .copied()
@@ -1110,9 +1119,25 @@ impl GlasboxPuffer {
                 .take(erste_ziel_idx)
                 .rev()
                 .find(|e| {
-                    e.zug.assembler.is_some()
-                        && (asm.kontext_schluessel.is_none()
-                            || e.assembler_kontext == asm.kontext_schluessel)
+                    if e.zug.assembler.is_none() {
+                        return false;
+                    }
+                    let kontext_passt = match (&asm.kontext_schluessel, asm.lauf_id) {
+                        (Some(_), _) => e.assembler_kontext == asm.kontext_schluessel,
+                        (None, Some(id)) => e.lauf_id == Some(id),
+                        (None, None) => e.lauf_id.is_none(),
+                    };
+                    if !kontext_passt {
+                        return false;
+                    }
+                    let ist_paralleler_lauf = e.lauf_id.is_some()
+                        && e.lauf_id != asm.lauf_id
+                        && self
+                            .eintraege
+                            .iter()
+                            .skip(erste_ziel_idx)
+                            .any(|sp| sp.lauf_id == e.lauf_id);
+                    !ist_paralleler_lauf
                 })
                 .and_then(|e| {
                     e.zug.assembler.as_ref().map(|a| {
@@ -1227,6 +1252,7 @@ impl GlasboxPuffer {
             self.eintraege.push_back(GlasboxZugIntern {
                 zug: zug.clone(),
                 blobs: Vec::new(),
+                lauf_id: asm.lauf_id,
                 assembler_zeit_ms: Some(asm.zeit_ms),
                 assembler_kontext: asm.kontext_schluessel,
             });
@@ -1238,8 +1264,9 @@ impl GlasboxPuffer {
         self.gesamt = self.gesamt.saturating_add(1);
 
         let mut blobs: Vec<(String, Bytes)> = Vec::with_capacity(3);
-        let zug = match roh {
+        let (zug, lauf_id) = match roh {
             GlasboxRohZug::Http(http) => {
+                let lauf_id = http.lauf_id;
                 let req_id = format!("zug-{seq}-req");
                 let eingabe = baue_payload_vorschau(&req_id, &http.request_body, vault_root);
                 blobs.push((req_id, http.request_body));
@@ -1257,31 +1284,35 @@ impl GlasboxPuffer {
                     } else {
                         TraceStatus::Ok
                     };
-                GlasboxZug {
-                    seq,
-                    zeit: jetzt_rfc3339(),
-                    wahrheits_grenze: http.wahrheits_grenze,
-                    anbieter: http.anbieter.to_string(),
-                    modell: kuerze(
-                        &redaktiere_text(&http.modell, vault_root),
-                        MAX_EREIGNIS_ZEICHEN,
-                    ),
-                    endpunkt: Some(http.endpunkt),
-                    dauer_ms: http.dauer_ms,
-                    erstes_wort_ms: http.erstes_wort_ms,
-                    status,
-                    http_status: http.response_status,
-                    exit_code: None,
-                    fehlercode,
-                    eingabe: Some(eingabe),
-                    ausgabe,
-                    cli_flags: None,
-                    cli_usage: None,
-                    ausgabe_gekappt: http.response_gekappt,
-                    assembler: None,
-                }
+                (
+                    GlasboxZug {
+                        seq,
+                        zeit: jetzt_rfc3339(),
+                        wahrheits_grenze: http.wahrheits_grenze,
+                        anbieter: http.anbieter.to_string(),
+                        modell: kuerze(
+                            &redaktiere_text(&http.modell, vault_root),
+                            MAX_EREIGNIS_ZEICHEN,
+                        ),
+                        endpunkt: Some(http.endpunkt),
+                        dauer_ms: http.dauer_ms,
+                        erstes_wort_ms: http.erstes_wort_ms,
+                        status,
+                        http_status: http.response_status,
+                        exit_code: None,
+                        fehlercode,
+                        eingabe: Some(eingabe),
+                        ausgabe,
+                        cli_flags: None,
+                        cli_usage: None,
+                        ausgabe_gekappt: http.response_gekappt,
+                        assembler: None,
+                    },
+                    lauf_id,
+                )
             }
             GlasboxRohZug::Cli(cli) => {
+                let lauf_id = cli.lauf_id;
                 let stdin_id = format!("zug-{seq}-stdin");
                 let eingabe = baue_payload_vorschau(&stdin_id, &cli.stdin, vault_root);
                 blobs.push((stdin_id, cli.stdin));
@@ -1311,29 +1342,32 @@ impl GlasboxPuffer {
                 } else {
                     TraceStatus::Ok
                 };
-                GlasboxZug {
-                    seq,
-                    zeit: jetzt_rfc3339(),
-                    wahrheits_grenze: WahrheitsGrenze::CliSubprocessStdio,
-                    anbieter: "claude-cli".to_string(),
-                    modell: kuerze(
-                        &redaktiere_text(&cli.modell, vault_root),
-                        MAX_EREIGNIS_ZEICHEN,
-                    ),
-                    endpunkt: None,
-                    dauer_ms: cli.dauer_ms,
-                    erstes_wort_ms: cli.erstes_wort_ms,
-                    status,
-                    http_status: None,
-                    exit_code: cli.exit_code,
-                    fehlercode,
-                    eingabe: Some(eingabe),
-                    ausgabe,
-                    cli_flags: Some(cli_flags),
-                    cli_usage: cli.usage,
-                    ausgabe_gekappt: cli.stdout_gekappt,
-                    assembler: None,
-                }
+                (
+                    GlasboxZug {
+                        seq,
+                        zeit: jetzt_rfc3339(),
+                        wahrheits_grenze: WahrheitsGrenze::CliSubprocessStdio,
+                        anbieter: "claude-cli".to_string(),
+                        modell: kuerze(
+                            &redaktiere_text(&cli.modell, vault_root),
+                            MAX_EREIGNIS_ZEICHEN,
+                        ),
+                        endpunkt: None,
+                        dauer_ms: cli.dauer_ms,
+                        erstes_wort_ms: cli.erstes_wort_ms,
+                        status,
+                        http_status: None,
+                        exit_code: cli.exit_code,
+                        fehlercode,
+                        eingabe: Some(eingabe),
+                        ausgabe,
+                        cli_flags: Some(cli_flags),
+                        cli_usage: cli.usage,
+                        ausgabe_gekappt: cli.stdout_gekappt,
+                        assembler: None,
+                    },
+                    lauf_id,
+                )
             }
             GlasboxRohZug::Assembler(_) => unreachable!("handled above"),
         };
@@ -1346,6 +1380,7 @@ impl GlasboxPuffer {
         self.eintraege.push_back(GlasboxZugIntern {
             zug: zug.clone(),
             blobs,
+            lauf_id,
             assembler_zeit_ms: None,
             assembler_kontext: None,
         });
@@ -1572,6 +1607,7 @@ pub fn aufzeichnen_assembler(
     anbieter: Option<&str>,
     kontext_schluessel: Option<String>,
     runden_anzahl: usize,
+    lauf_id: Option<u64>,
     bericht: ZugAssemblerBericht,
 ) {
     let _ = glasbox_dienst()
@@ -1581,6 +1617,7 @@ pub fn aufzeichnen_assembler(
             anbieter: anbieter.map(str::to_string),
             kontext_schluessel,
             runden_anzahl: runden_anzahl.max(1),
+            lauf_id,
             bericht,
             zeit_ms: glasbox_zeit_ms(),
         }));
@@ -2101,6 +2138,7 @@ mod tests {
             dauer_ms: (nr as u64) + 10,
             erstes_wort_ms: None,
             fehler: None,
+            lauf_id: None,
         })
     }
 
@@ -2252,6 +2290,7 @@ mod tests {
                 erstes_wort_ms: Some(110),
                 exit_code: Some(0),
                 fehler: None,
+                lauf_id: None,
             }),
             None,
         );
@@ -2429,6 +2468,7 @@ mod tests {
                 anbieter: None,
                 kontext_schluessel: None,
                 runden_anzahl: 1,
+                lauf_id: None,
                 bericht: zug1_bericht.clone(),
                 zeit_ms: 10_000,
             }),
@@ -2463,6 +2503,7 @@ mod tests {
                 dauer_ms: 20,
                 erstes_wort_ms: None,
                 fehler: None,
+                lauf_id: None,
             }),
             Some(dir.path()),
         );
@@ -2481,6 +2522,7 @@ mod tests {
                 anbieter: None,
                 kontext_schluessel: None,
                 runden_anzahl: 1,
+                lauf_id: None,
                 bericht: zug2_bericht.clone(),
                 zeit_ms: 40_000,
             }),
@@ -2506,6 +2548,7 @@ mod tests {
                 dauer_ms: 25,
                 erstes_wort_ms: None,
                 fehler: None,
+                lauf_id: None,
             }),
             Some(dir.path()),
         );
@@ -2515,6 +2558,7 @@ mod tests {
                 anbieter: None,
                 kontext_schluessel: None,
                 runden_anzahl: 1,
+                lauf_id: None,
                 bericht: zug2_bericht.clone(),
                 zeit_ms: 40_000 + PROMPT_CACHE_TTL_MS + 15_000,
             }),
@@ -2539,6 +2583,7 @@ mod tests {
                 dauer_ms: 30,
                 erstes_wort_ms: None,
                 fehler: None,
+                lauf_id: None,
             }),
             Some(dir.path()),
         );
@@ -2556,6 +2601,7 @@ mod tests {
                 anbieter: None,
                 kontext_schluessel: None,
                 runden_anzahl: 1,
+                lauf_id: None,
                 bericht: zug4_bericht,
                 zeit_ms: 40_000 + PROMPT_CACHE_TTL_MS + 20_000,
             }),
@@ -2604,6 +2650,7 @@ mod tests {
                 dauer_ms: 12,
                 erstes_wort_ms: None,
                 fehler: None,
+                lauf_id: None,
             }),
             None,
         );
@@ -2621,6 +2668,7 @@ mod tests {
                 dauer_ms: 20,
                 erstes_wort_ms: None,
                 fehler: None,
+                lauf_id: None,
             }),
             None,
         );
@@ -2631,6 +2679,7 @@ mod tests {
                 anbieter: Some("claude-cli".into()),
                 kontext_schluessel: None,
                 runden_anzahl: 1,
+                lauf_id: None,
                 bericht: ZugAssemblerBericht::default(),
                 zeit_ms: 1_000,
             }),
@@ -2649,6 +2698,7 @@ mod tests {
                 anbieter: None,
                 kontext_schluessel: None,
                 runden_anzahl: 1,
+                lauf_id: None,
                 bericht: ZugAssemblerBericht::default(),
                 zeit_ms: 2_000,
             }),
@@ -2682,6 +2732,7 @@ mod tests {
                 dauer_ms: 4800,
                 erstes_wort_ms: Some(320),
                 fehler: None,
+                lauf_id: None,
             }),
             None,
         );
@@ -2696,6 +2747,7 @@ mod tests {
                 anbieter: None,
                 kontext_schluessel: Some("sitzung-a:brett:Gespraech".into()),
                 runden_anzahl: 1,
+                lauf_id: None,
                 bericht: bericht_a,
                 zeit_ms: 1_000,
             }),
@@ -2717,6 +2769,7 @@ mod tests {
                     dauer_ms: 1200,
                     erstes_wort_ms: Some(150),
                     fehler: None,
+                    lauf_id: None,
                 }),
                 None,
             );
@@ -2731,6 +2784,7 @@ mod tests {
                 anbieter: None,
                 kontext_schluessel: Some("sitzung-b:brett:Vorbereiten".into()),
                 runden_anzahl: 2,
+                lauf_id: None,
                 bericht: bericht_b,
                 zeit_ms: 450_000,
             }),
@@ -2768,6 +2822,7 @@ mod tests {
                 dauer_ms: 4800,
                 erstes_wort_ms: Some(280),
                 fehler: None,
+                lauf_id: None,
             }),
             None,
         );
@@ -2781,6 +2836,7 @@ mod tests {
                 anbieter: None,
                 kontext_schluessel: Some("sitzung-a:brett:Gespraech".into()),
                 runden_anzahl: 1,
+                lauf_id: None,
                 bericht: bericht_a2,
                 zeit_ms: 460_000,
             }),
@@ -2796,5 +2852,147 @@ mod tests {
         assert_eq!(diff_a2.vorher_seq, 1);
         assert_eq!(diff_a2.diagnose, CacheDiagnose::Gruen);
         assert_eq!(diff_a2.erster_bruch, None);
+    }
+
+    #[test]
+    fn glasbox_parallele_laeufe_trennen_assembler_und_cache_diff_per_lauf_id() {
+        let mut p = GlasboxPuffer::neu(16);
+        let http_zug = |tag: &'static [u8], lauf_id: u64| {
+            GlasboxRohZug::Http(lern_ki_http::HttpWireAufnahme {
+                wahrheits_grenze: WahrheitsGrenze::HttpWireBytes,
+                anbieter: "anthropic",
+                modell: "claude-sonnet-4-5".into(),
+                endpunkt: "https://api.anthropic.com/v1/messages".into(),
+                request_body: Bytes::from_static(tag),
+                response_status: Some(200),
+                response_body: Some(Bytes::from_static(b"ok")),
+                response_gekappt: false,
+                dauer_ms: 50,
+                erstes_wort_ms: Some(15),
+                fehler: None,
+                lauf_id: Some(lauf_id),
+            })
+        };
+
+        // Interleaved rounds from two concurrent turns on the exact same model + HttpWireBytes:
+        // seq 1 = A1, seq 2 = B1, seq 3 = A2, seq 4 = B2.
+        let a1 = p.aufnehmen(http_zug(b"A1", 101), None);
+        let b1 = p.aufnehmen(http_zug(b"B1", 202), None);
+        let a2 = p.aufnehmen(http_zug(b"A2", 101), None);
+        let b2 = p.aufnehmen(http_zug(b"B2", 202), None);
+        assert_eq!((a1.seq, b1.seq, a2.seq, b2.seq), (1, 2, 3, 4));
+
+        // Run A finishes first -> must attach strictly to A1 (seq 1) and A2 (seq 3), leaving B1/B2 untouched.
+        let bericht_a = ZugAssemblerBericht {
+            praefix_balken: baue_praefix_balken(b"tools-a", b"sys-a", b"", b"va", b"fa"),
+            ..ZugAssemblerBericht::default()
+        };
+        let aktualisiert_a = p.aufnehmen_alle(
+            GlasboxRohZug::Assembler(GlasboxAssemblerAufnahme {
+                modell: "claude-sonnet-4-5".into(),
+                anbieter: None,
+                kontext_schluessel: None,
+                runden_anzahl: 2,
+                lauf_id: Some(101),
+                bericht: bericht_a.clone(),
+                zeit_ms: 10_000,
+            }),
+            None,
+        );
+        let seqs_a: Vec<u64> = aktualisiert_a.iter().map(|z| z.seq).collect();
+        assert_eq!(seqs_a, vec![1, 3]);
+        assert!(aktualisiert_a[0]
+            .assembler
+            .as_ref()
+            .unwrap()
+            .cache_diff
+            .is_none());
+        let diff_a2 = aktualisiert_a[1]
+            .assembler
+            .as_ref()
+            .unwrap()
+            .cache_diff
+            .as_ref()
+            .unwrap();
+        assert_eq!(diff_a2.vorher_seq, 1);
+        assert_eq!(diff_a2.diagnose, CacheDiagnose::Gruen);
+
+        let snap_mitte = p.snapshot(0, None);
+        assert_eq!(snap_mitte.zuege.len(), 4);
+        assert!(snap_mitte.zuege[0].assembler.is_some());
+        assert!(snap_mitte.zuege[1].assembler.is_none());
+        assert!(snap_mitte.zuege[2].assembler.is_some());
+        assert!(snap_mitte.zuege[3].assembler.is_none());
+
+        // Run B finishes next -> attaches strictly to B1 (seq 2) and B2 (seq 4),
+        // and B1's cache_diff must NOT diff across parallel run A (seq 1).
+        let bericht_b = ZugAssemblerBericht {
+            praefix_balken: baue_praefix_balken(b"tools-b", b"sys-b", b"", b"vb", b"fb"),
+            ..ZugAssemblerBericht::default()
+        };
+        let aktualisiert_b = p.aufnehmen_alle(
+            GlasboxRohZug::Assembler(GlasboxAssemblerAufnahme {
+                modell: "claude-sonnet-4-5".into(),
+                anbieter: None,
+                kontext_schluessel: None,
+                runden_anzahl: 2,
+                lauf_id: Some(202),
+                bericht: bericht_b.clone(),
+                zeit_ms: 12_000,
+            }),
+            None,
+        );
+        let seqs_b: Vec<u64> = aktualisiert_b.iter().map(|z| z.seq).collect();
+        assert_eq!(seqs_b, vec![2, 4]);
+        assert!(aktualisiert_b[0]
+            .assembler
+            .as_ref()
+            .unwrap()
+            .cache_diff
+            .is_none());
+        let diff_b2 = aktualisiert_b[1]
+            .assembler
+            .as_ref()
+            .unwrap()
+            .cache_diff
+            .as_ref()
+            .unwrap();
+        assert_eq!(diff_b2.vorher_seq, 2);
+        assert_eq!(diff_b2.diagnose, CacheDiagnose::Gruen);
+
+        let snap_ende = p.snapshot(0, None);
+        assert_eq!(snap_ende.zuege.len(), 4);
+        assert_eq!(
+            snap_ende.zuege[0]
+                .assembler
+                .as_ref()
+                .unwrap()
+                .praefix_balken,
+            bericht_a.praefix_balken
+        );
+        assert_eq!(
+            snap_ende.zuege[1]
+                .assembler
+                .as_ref()
+                .unwrap()
+                .praefix_balken,
+            bericht_b.praefix_balken
+        );
+        assert_eq!(
+            snap_ende.zuege[2]
+                .assembler
+                .as_ref()
+                .unwrap()
+                .praefix_balken,
+            bericht_a.praefix_balken
+        );
+        assert_eq!(
+            snap_ende.zuege[3]
+                .assembler
+                .as_ref()
+                .unwrap()
+                .praefix_balken,
+            bericht_b.praefix_balken
+        );
     }
 }
