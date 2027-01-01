@@ -1,3 +1,4 @@
+import { leseAppSprache, uebersetze } from "../einstellungen/appSprache";
 import { podcastFortschrittSpeichern } from "./api";
 import { TEMPI, type PodcastFolge } from "./typen";
 
@@ -114,7 +115,14 @@ export function createPodcastPlayerStore(optionen: StoreOptionen = {}) {
   };
   const aufError = () => {
     if (!audio) return;
-    setze({ laeuft: false, fehler: "Die Audio-Datei konnte nicht abgespielt werden." });
+    setze({
+      laeuft: false,
+      fehler: uebersetze(
+        leseAppSprache(),
+        "Die Audio-Datei konnte nicht abgespielt werden.",
+        "The audio file could not be played.",
+      ),
+    });
   };
 
   const loeseAudio = () => {
@@ -185,7 +193,13 @@ export function createPodcastPlayerStore(optionen: StoreOptionen = {}) {
 
   async function abspielen() {
     if (!audio) {
-      setze({ fehler: "Für diese Folge ist noch kein Audio vorhanden." });
+      setze({
+        fehler: uebersetze(
+          leseAppSprache(),
+          "Für diese Folge ist noch kein Audio vorhanden.",
+          "No audio is available for this episode yet.",
+        ),
+      });
       return;
     }
     const meinAudio = audio;
@@ -199,7 +213,14 @@ export function createPodcastPlayerStore(optionen: StoreOptionen = {}) {
       setze({ laeuft: true, fehler: null });
     } catch {
       if (epoche !== meineEpoche || audio !== meinAudio) return;
-      setze({ laeuft: false, fehler: "Wiedergabe konnte nicht gestartet werden." });
+      setze({
+        laeuft: false,
+        fehler: uebersetze(
+          leseAppSprache(),
+          "Wiedergabe konnte nicht gestartet werden.",
+          "Playback could not be started.",
+        ),
+      });
     }
   }
 

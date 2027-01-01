@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { useNotizBestand } from "../notizen/bestand";
 import { schreibenAuftrag, schreibenFehler, schreibenSchnellAn, schreibenWortVorschlag, type SchreibAuftragStand } from "./api";
 import { AuftragAnlegen, AuftragListe, grenzenText, UebenListe, useUeben } from "./AuftragRand";
@@ -22,6 +23,8 @@ export interface SchreibText {
  */
 /** `latex`: a `.tex` source, the coach checks and counts only its prose (L3). */
 export function useSchreibRand(text: SchreibText, titelVon?: (id: string) => string | undefined, latex = false) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const { liste } = useNotizBestand();
   const [rand, setRand] = useState<Rand>(null);
   const [auftrag, setAuftrag] = useState<SchreibAuftragStand | null>(null);
@@ -63,9 +66,10 @@ export function useSchreibRand(text: SchreibText, titelVon?: (id: string) => str
     setRand((alt) => (alt === r || (r === "auftrag" && alt === "anlegen") ? null : r));
   }
 
-  const name = (i: string) => titelVon?.(i) ?? (liste?.notizen.find((n) => n.id === i)?.titel || "Ohne Titel");
+  const name = (i: string) =>
+    titelVon?.(i) ?? (liste?.notizen.find((n) => n.id === i)?.titel || tr("Ohne Titel", "Untitled"));
   const randTeil: ReactNode = rand && (
-    <aside className="schreiben-rand" aria-label={rand === "ueben" ? "Wörter zum Üben" : "Auftrag"}>
+    <aside className="schreiben-rand" aria-label={rand === "ueben" ? tr("Wörter zum Üben", "Words to practice") : tr("Auftrag", "Assignment")}>
       {rand === "ueben" ? (
         <UebenListe liste={ueben} onGeuebt={() => setFehlerZahl((n) => n + 1)} />
       ) : rand === "anlegen" ? (
@@ -90,7 +94,7 @@ export function useSchreibRand(text: SchreibText, titelVon?: (id: string) => str
     zeile: {
       rand,
       onRand: waehleRand,
-      verlangt: auftrag && grenzenText(auftrag.auftrag.woerter_min, auftrag.auftrag.woerter_max),
+      verlangt: auftrag && grenzenText(auftrag.auftrag.woerter_min, auftrag.auftrag.woerter_max, sprache),
       uebenAnzahl: ueben?.length ?? null,
     },
   };

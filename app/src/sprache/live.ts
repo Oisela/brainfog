@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { chat, meldeSprecher, type Sprecher } from "../brett/chat";
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { FreiErgebnis } from "../tutor/frei/api";
@@ -13,6 +14,10 @@ export const gemerkterGespraechsweg = (): Gespraechsweg =>
 export const merkeGespraechsweg = (weg: Gespraechsweg): void => schreib(GESPRAECHSWEG_KEY, weg);
 /** The way as the settings name it, so the live button says which voice comes. */
 export const GESPRAECHSWEG_TITEL: Record<Gespraechsweg, string> = { kette: "Kette", gemini_live: "Gemini Live" };
+export function gespraechswegTitel(weg: Gespraechsweg, sprache: AppSprache = leseAppSprache()): string {
+  if (weg === "kette") return uebersetze(sprache, "Kette", "Chain");
+  return "Gemini Live";
+}
 
 export const LIVE_REGELN_KEY = "lern.liveRegeln";
 /** "Kurze Rückmeldung beim Nachdenken" (LF1): on unless he switched it off. */
@@ -23,6 +28,10 @@ export const QUITTUNG_KEY = "lern.liveQuittung";
  * still"). Fixed in the code, not from the model, so it costs no turn and comes at once.
  */
 export const QUITTUNGEN = ["Mhm, okay.", "Ja, Moment.", "Moment, ich schau kurz.", "Okay, ich bereite das vor."];
+export const QUITTUNGEN_EN = ["Mhm, okay.", "One moment.", "Hold on, let me check.", "Okay, preparing that now."];
+export function quittungenFuer(sprache: AppSprache = leseAppSprache()): string[] {
+  return sprache === "en" ? QUITTUNGEN_EN : QUITTUNGEN;
+}
 /** Without a word from the tutor this long after his sentence ended, the voice acknowledges it (#1997: > 2.5 s). */
 export const QUITTUNG_NACH_MS = 2600;
 
@@ -272,7 +281,7 @@ export function neuerLive(
   let satzende: number | null = null;
   const seit = (satz: string) => {
     const ms = satzende === null ? undefined : Math.round(performance.now() - satzende);
-    if (!QUITTUNGEN.includes(satz)) satzende = null;
+    if (!QUITTUNGEN.includes(satz) && !QUITTUNGEN_EN.includes(satz)) satzende = null;
     return ms;
   };
   const stimme = stimmeSprecher(
@@ -280,7 +289,7 @@ export function neuerLive(
       ...api,
       sprich: (satz) => {
         const meinLauf = lauf;
-        const istQuittung = QUITTUNGEN.includes(satz);
+        const istQuittung = QUITTUNGEN.includes(satz) || QUITTUNGEN_EN.includes(satz);
         const p = istQuittung
           ? api.sprich(satz, seit(satz), true)
           : api.sprich(satz, seit(satz));
@@ -327,13 +336,14 @@ export function neuerLive(
   function quittiere() {
     warte = null;
     if (!z.an || quittung !== null) return;
+    const quittungen = quittungenFuer();
     // Never the same twice in a row.
-    let i = Math.floor(Math.random() * (QUITTUNGEN.length - (zuletzt < 0 ? 0 : 1)));
+    let i = Math.floor(Math.random() * (quittungen.length - (zuletzt < 0 ? 0 : 1)));
     if (zuletzt >= 0 && i >= zuletzt) i++;
     zuletzt = i;
     const ac = new AbortController();
     quittungAbbruch = ac;
-    const q = stimme(QUITTUNGEN[i], ac.signal)
+    const q = stimme(quittungen[i], ac.signal)
       .catch(() => {})
       .finally(() => {
         if (quittung === q) quittung = null;
@@ -381,7 +391,7 @@ export function neuerLive(
       warLaeuft = false;
       startHintergrund = null;
       loslassen();
-      setze({ fehler: NIEMAND });
+      setze({ fehler: uebersetze(leseAppSprache(), NIEMAND, "The tutor is not available here right now.") });
     }
   }
 
@@ -492,7 +502,7 @@ export function neuerLive(
         break;
       case "aus":
         beende("stille");
-        setze({ hinweis: AUS_NACH_STILLE });
+        setze({ hinweis: uebersetze(leseAppSprache(), AUS_NACH_STILLE, "Live mode off: silence timeout.") });
         break;
       case "fehler":
         beende("fehler", m.text);
@@ -530,7 +540,7 @@ export function neuerLive(
           if (!z.an) await api.stopp().catch(() => {});
           return;
         }
-        if (chain && quittungAn()) void api.vorbereiten?.(QUITTUNGEN).catch(() => {});
+        if (chain && quittungAn()) void api.vorbereiten?.(quittungenFuer()).catch(() => {});
       } catch (e) {
         if (mein === lauf) beende("fehler", String(e));
       }

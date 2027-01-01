@@ -1,3 +1,5 @@
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
+
 export type PodcastFormat = "gespraech" | "briefing" | "pruefungs_drill";
 export type PodcastLaenge = "kurz" | "mittel" | "lang";
 export type PodcastTiefe = "ueberblick" | "pruefungsniveau" | "fokus_luecken";
@@ -97,30 +99,32 @@ export interface ExportErgebnis {
 
 export const TEMPI = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
-export function formatLabel(format: PodcastFormat): string {
+export function formatLabel(format: PodcastFormat, sprache: AppSprache = leseAppSprache()): string {
   switch (format) {
     case "gespraech":
-      return "Gespräch (2 Stimmen)";
+      return uebersetze(sprache, "Gespräch (2 Stimmen)", "Conversation (2 voices)");
     case "briefing":
-      return "Briefing (1 Stimme)";
+      return uebersetze(sprache, "Briefing (1 Stimme)", "Briefing (1 voice)");
     case "pruefungs_drill":
-      return "Prüfungs-Drill (mit Denkpause)";
+      return uebersetze(sprache, "Prüfungs-Drill (mit Denkpause)", "Exam drill (with thinking pause)");
   }
 }
 
-export function formatKurz(format: PodcastFormat): string {
+export function formatKurz(format: PodcastFormat, sprache: AppSprache = leseAppSprache()): string {
   switch (format) {
     case "gespraech":
-      return "Gespräch";
+      return uebersetze(sprache, "Gespräch", "Conversation");
     case "briefing":
-      return "Briefing";
+      return uebersetze(sprache, "Briefing", "Briefing");
     case "pruefungs_drill":
-      return "Prüfungs-Drill";
+      return uebersetze(sprache, "Prüfungs-Drill", "Exam drill");
   }
 }
 
-export function anbieterLabel(anbieter: PodcastAnbieter): string {
-  return anbieter === "gemini_tts" ? "Gemini TTS (günstig)" : "ElevenLabs (Top-Stimmen)";
+export function anbieterLabel(anbieter: PodcastAnbieter, sprache: AppSprache = leseAppSprache()): string {
+  return anbieter === "gemini_tts"
+    ? uebersetze(sprache, "Gemini TTS (günstig)", "Gemini TTS (affordable)")
+    : uebersetze(sprache, "ElevenLabs (Top-Stimmen)", "ElevenLabs (top voices)");
 }
 
 export function formatiereZeit(sekunden: number): string {
@@ -133,10 +137,10 @@ export function formatiereZeit(sekunden: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
-export function formatiereKosten(usd: number): string {
-  if (!Number.isFinite(usd) || usd <= 0) return "0,00 $";
-  if (usd < 0.01) return "< 0,01 $";
-  return `${usd.toFixed(2).replace(".", ",")} $`;
+export function formatiereKosten(usd: number, sprache: AppSprache = leseAppSprache()): string {
+  if (!Number.isFinite(usd) || usd <= 0) return sprache === "en" ? "$0.00" : "0,00 $";
+  if (usd < 0.01) return sprache === "en" ? "< $0.01" : "< 0,01 $";
+  return sprache === "en" ? `$${usd.toFixed(2)}` : `${usd.toFixed(2).replace(".", ",")} $`;
 }
 
 export function fortschrittProzent(gehoertS: number, dauerS: number): number {

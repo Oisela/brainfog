@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { HILFSMITTEL_MODI } from "../ansichten/pruefungen-darstellung";
 import { Hilfe } from "../design/Hilfe";
+import { leseAppSprache, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { dateiRolle, frage, schritte, standardTitel, type AnlegeArt } from "./ablauf";
 import { tauriAnlegenApi, type AnlegenApi, type DateiAufgenommen } from "./api";
 import { Bestand } from "./Bestand";
@@ -33,6 +34,7 @@ export function Anlegen({
   /** Nothing was left behind. */
   onAbbrechen: () => void;
 }) {
+  const [sprache] = useAppSprache();
   const [index, setIndex] = useState(0);
   const [fach, setFach] = useState<string | null>(null);
   const [werte, setWerte] = useState(LEER);
@@ -68,14 +70,18 @@ export function Anlegen({
   /** Writes the answer to the question on screen, if there is one, and goes on. */
   function antworten(ohneAntwort = false) {
     return gesichert(async () => {
+      const aktSprache = leseAppSprache();
       if (schritt === "titel") {
-        const titel = (ohneAntwort ? "" : werte.titel).trim() || standardTitel(art);
+        const titel = (ohneAntwort ? "" : werte.titel).trim() || standardTitel(art, aktSprache);
         const id = await api.fachAnlegen(titel, art === "pruefung");
         setFach(id);
-        merke(`„${titel}“ ist angelegt.`, async () => {
-          await api.fachZuruecknehmen(id);
-          setFach(null);
-        });
+        merke(
+          uebersetze(aktSprache, `„${titel}“ ist angelegt.`, `“${titel}” created.`),
+          async () => {
+            await api.fachZuruecknehmen(id);
+            setFach(null);
+          },
+        );
       } else if (fach && !ohneAntwort) {
         await antwortSchreiben(fach);
       }
@@ -84,18 +90,31 @@ export function Anlegen({
   }
 
   async function antwortSchreiben(f: string) {
+    const aktSprache = leseAppSprache();
     if (schritt === "termin" && werte.termin) {
       await api.terminSetzen(f, werte.termin);
-      merke("Der Termin ist eingetragen.", () => api.terminSetzen(f, ""));
+      merke(
+        uebersetze(aktSprache, "Der Termin ist eingetragen.", "Exam date saved."),
+        () => api.terminSetzen(f, ""),
+      );
     } else if (schritt === "prof" && werte.prof.trim()) {
       await api.prueferSetzen(f, werte.prof.trim());
-      merke("Der Prüfer ist eingetragen.", () => api.prueferSetzen(f, ""));
+      merke(
+        uebersetze(aktSprache, "Der Prüfer ist eingetragen.", "Examiner saved."),
+        () => api.prueferSetzen(f, ""),
+      );
     } else if (schritt === "hilfsmittel" && (werte.modus || werte.hilfsmittel.trim())) {
       await api.hilfsmittelSetzen(f, werte.modus || null, werte.hilfsmittel.trim() || null);
-      merke("Die Hilfsmittel sind eingetragen.", () => api.hilfsmittelSetzen(f, null, null));
+      merke(
+        uebersetze(aktSprache, "Die Hilfsmittel sind eingetragen.", "Allowed aids saved."),
+        () => api.hilfsmittelSetzen(f, null, null),
+      );
     } else if (schritt === "lernbeginn" && werte.lernbeginn) {
       await api.lernbeginnSetzen(f, werte.lernbeginn);
-      merke("Der Lernbeginn ist eingetragen.", () => api.lernbeginnSetzen(f, ""));
+      merke(
+        uebersetze(aktSprache, "Der Lernbeginn ist eingetragen.", "Study start date saved."),
+        () => api.lernbeginnSetzen(f, ""),
+      );
     }
   }
 
@@ -111,11 +130,17 @@ export function Anlegen({
       } finally {
         // What came in before a broken file stays, and stays undoable.
         if (neu.length > 0) {
+          const aktSprache = leseAppSprache();
           setDateien((alt) => [...alt, ...neu]);
-          merke(neu.length === 1 ? `${neu[0].datei} ist dabei.` : `${neu.length} Dateien sind dabei.`, async () => {
-            for (const d of neu) await api.dateiZuruecknehmen(d.quelle, d.kopiert);
-            setDateien((alt) => alt.filter((d) => !neu.includes(d)));
-          });
+          merke(
+            neu.length === 1
+              ? uebersetze(aktSprache, `${neu[0].datei} ist dabei.`, `${neu[0].datei} added.`)
+              : uebersetze(aktSprache, `${neu.length} Dateien sind dabei.`, `${neu.length} files added.`),
+            async () => {
+              for (const d of neu) await api.dateiZuruecknehmen(d.quelle, d.kopiert);
+              setDateien((alt) => alt.filter((d) => !neu.includes(d)));
+            },
+          );
         }
       }
     });
@@ -143,60 +168,83 @@ export function Anlegen({
   return (
     <section className="ansicht anlegen" data-testid="anlegen">
       <header className="ansicht-kopf">
-        <h1>{art === "pruefung" ? "Neue Prüfung" : "Neuer Bereich"}</h1>
+        <h1>
+          {art === "pruefung"
+            ? uebersetze(sprache, "Neue Prüfung", "New exam")
+            : uebersetze(sprache, "Neuer Bereich", "New area")}
+        </h1>
         <span className="klein gedaempft">
-          {index + 1} von {liste.length}
+          {uebersetze(sprache, `${index + 1} von ${liste.length}`, `${index + 1} of ${liste.length}`)}
         </span>
       </header>
 
       {schritt === "bestand" ? (
         <div className="anlegen-schritt">
-          <h2>{frage(schritt, art)}</h2>
+          <h2>{frage(schritt, art, sprache)}</h2>
           {fach && <Bestand fachId={fach} pruefung={art === "pruefung"} api={api} />}
           <div className="anlegen-knoepfe">
             <button className="primaer" onClick={() => fach && onFertig(fach)}>
-              {art === "pruefung" ? "Zum Fach" : "Zum Bereich"}
+              {art === "pruefung"
+                ? uebersetze(sprache, "Zum Fach", "Open subject")
+                : uebersetze(sprache, "Zum Bereich", "Open area")}
             </button>
           </div>
         </div>
       ) : rolle ? (
         <div className="anlegen-schritt">
           <Hilfe
-            name="Dateien"
+            name={uebersetze(sprache, "Dateien", "Files")}
             text={
-              <>
-                PDFs bleiben außerhalb von Git. Liegt eine Datei schon in deinem PDF-Ordner, bleibt sie dort, sonst kommt
-                eine Kopie nach <span className="mono">quellen/dateien/</span>.
-              </>
+              sprache === "en" ? (
+                <>
+                  PDFs stay outside Git. If a file is already in your PDF folder, it stays there; otherwise a copy is
+                  placed in <span className="mono">quellen/dateien/</span>.
+                </>
+              ) : (
+                <>
+                  PDFs bleiben außerhalb von Git. Liegt eine Datei schon in deinem PDF-Ordner, bleibt sie dort, sonst kommt
+                  eine Kopie nach <span className="mono">quellen/dateien/</span>.
+                </>
+              )
             }
           >
-            <h2>{frage(schritt, art)}</h2>
+            <h2>{frage(schritt, art, sprache)}</h2>
           </Hilfe>
-          <ul className="liste-schlicht" aria-label="Dateien">
+          <ul className="liste-schlicht" aria-label={uebersetze(sprache, "Dateien", "Files")}>
             {dateien.map((d) => (
               <li key={d.quelle}>{d.datei}</li>
             ))}
           </ul>
           <div className="anlegen-knoepfe">
             <button disabled={laeuft} onClick={() => void dateienHolen()}>
-              Dateien wählen
+              {uebersetze(sprache, "Dateien wählen", "Choose files")}
             </button>
             <button className="primaer" disabled={laeuft} onClick={weiter}>
-              Weiter
+              {uebersetze(sprache, "Weiter", "Next")}
             </button>
           </div>
         </div>
       ) : (
         <form className="anlegen-schritt" onSubmit={absenden}>
-          <h2>{frage(schritt, art)}</h2>
-          {schritt === "titel" && <input aria-label={frage(schritt, art)} autoFocus {...feld("titel")} />}
-          {schritt === "termin" && <input type="date" aria-label="Prüfungstermin" {...feld("termin")} />}
-          {schritt === "prof" && <input aria-label="Erster Prüfer" {...feld("prof")} />}
-          {schritt === "lernbeginn" && <input type="date" aria-label="Lernbeginn" {...feld("lernbeginn")} />}
+          <h2>{frage(schritt, art, sprache)}</h2>
+          {schritt === "titel" && <input aria-label={frage(schritt, art, sprache)} autoFocus {...feld("titel")} />}
+          {schritt === "termin" && (
+            <input type="date" aria-label={uebersetze(sprache, "Prüfungstermin", "Exam date")} {...feld("termin")} />
+          )}
+          {schritt === "prof" && (
+            <input aria-label={uebersetze(sprache, "Erster Prüfer", "Primary examiner")} {...feld("prof")} />
+          )}
+          {schritt === "lernbeginn" && (
+            <input
+              type="date"
+              aria-label={uebersetze(sprache, "Lernbeginn", "Study start date")}
+              {...feld("lernbeginn")}
+            />
+          )}
           {schritt === "hilfsmittel" && (
             <>
-              <select aria-label="Art der Hilfsmittel" {...feld("modus")}>
-                <option value="">Nicht angegeben</option>
+              <select aria-label={uebersetze(sprache, "Art der Hilfsmittel", "Type of aids")} {...feld("modus")}>
+                <option value="">{uebersetze(sprache, "Nicht angegeben", "Not specified")}</option>
                 {HILFSMITTEL_MODI.map((m) => (
                   <option key={m.modus} value={m.modus}>
                     {m.text}
@@ -204,18 +252,22 @@ export function Anlegen({
                 ))}
               </select>
               <input
-                aria-label="Hilfsmittel genauer"
-                placeholder="z. B. A4 handschriftlich, Taschenrechner"
+                aria-label={uebersetze(sprache, "Hilfsmittel genauer", "Allowed aids details")}
+                placeholder={uebersetze(
+                  sprache,
+                  "z. B. A4 handschriftlich, Taschenrechner",
+                  "e.g. handwritten A4 sheet, calculator",
+                )}
                 {...feld("hilfsmittel")}
               />
             </>
           )}
           <div className="anlegen-knoepfe">
             <button type="submit" className="primaer" disabled={laeuft}>
-              Weiter
+              {uebersetze(sprache, "Weiter", "Next")}
             </button>
             <button type="button" disabled={laeuft} onClick={() => void antworten(true)}>
-              Überspringen
+              {uebersetze(sprache, "Überspringen", "Skip")}
             </button>
           </div>
         </form>
@@ -230,18 +282,18 @@ export function Anlegen({
         <p className="anlegen-zuletzt klein" role="status">
           <span>{letzte.text}</span>
           <button className="verweis" disabled={laeuft} onClick={() => void rueckgaengig()}>
-            Rückgängig
+            {uebersetze(sprache, "Rückgängig", "Undo")}
           </button>
         </p>
       )}
       {verlauf.length === 0 && (
         <button className="verweis klein" onClick={onAbbrechen}>
-          Abbrechen
+          {uebersetze(sprache, "Abbrechen", "Cancel")}
         </button>
       )}
       {verlauf.length > 0 && fach && schritt !== "bestand" && (
         <button className="verweis klein" onClick={() => onFertig(fach)}>
-          Später weiter
+          {uebersetze(sprache, "Später weiter", "Continue later")}
         </button>
       )}
     </section>

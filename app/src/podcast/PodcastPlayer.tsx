@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { leseAppSprache, pl, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { podcastExportieren, podcastLesezeichenHinzufuegen, podcastLesezeichenLoeschen } from "./api";
 import { podcastPlayer } from "./playerStore";
@@ -20,6 +21,7 @@ interface Props {
 }
 
 export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisiert }: Props) {
+  const [sprache] = useAppSprache();
   const zustand = useSyncExternalStore(podcastPlayer.abonniere, podcastPlayer.zustand);
   const istAktiv = zustand.folge?.slug === folge.slug && zustand.fach === fachId;
   const positionS = istAktiv ? zustand.positionS : folge.gehoert_s;
@@ -98,7 +100,13 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
       if (!aktivRef.current) return;
       setLesezeichen(neu.lesezeichen);
       setFrage("");
-      setMeldung(`Stelle bei ${formatiereZeit(positionS)} gemerkt.`);
+      setMeldung(
+        uebersetze(
+          leseAppSprache(),
+          `Stelle bei ${formatiereZeit(positionS)} gemerkt.`,
+          `Bookmarked at ${formatiereZeit(positionS)}.`,
+        ),
+      );
       podcastPlayer.aktualisiereFolge(neu);
       onAktualisiert(neu);
     } catch (e) {
@@ -124,7 +132,13 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
     try {
       const erg = await podcastExportieren(fachId, folge.slug);
       if (!aktivRef.current || !erg) return;
-      setMeldung(`Exportiert als ${erg.format.toUpperCase()} (${erg.pfad}).`);
+      setMeldung(
+        uebersetze(
+          leseAppSprache(),
+          `Exportiert als ${erg.format.toUpperCase()} (${erg.pfad}).`,
+          `Exported as ${erg.format.toUpperCase()} (${erg.pfad}).`,
+        ),
+      );
     } catch (e) {
       if (aktivRef.current) setFehler(e instanceof Error ? e.message : String(e));
     }
@@ -136,17 +150,19 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
         <div>
           <h2>{folge.titel}</h2>
           <div className="podcast-meta">
-            <span className="podcast-badge">{formatKurz(folge.format)}</span>
+            <span className="podcast-badge">{formatKurz(folge.format, sprache)}</span>
             <span>{formatiereZeit(dauerS)}</span>
-            <span>{folge.kapitel.length} Kapitel</span>
+            <span>
+              {folge.kapitel.length} {pl(sprache, folge.kapitel.length, "Kapitel", "Kapitel", "chapter", "chapters")}
+            </span>
           </div>
         </div>
         <div className="podcast-aktionen">
           <button type="button" onClick={() => void exportieren()} disabled={!folge.audio_datei}>
-            Audio exportieren
+            {uebersetze(sprache, "Audio exportieren", "Export audio")}
           </button>
           <button type="button" onClick={onZurueck}>
-            Zurück zur Liste
+            {uebersetze(sprache, "Zurück zur Liste", "Back to list")}
           </button>
         </div>
       </div>
@@ -171,7 +187,7 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
             onClick={() => void starteOderUmschalte()}
             disabled={!audioUrl}
           >
-            {laeuft ? "Pause" : "Abspielen"}
+            {laeuft ? uebersetze(sprache, "Pause", "Pause") : uebersetze(sprache, "Abspielen", "Play")}
           </button>
           <button type="button" onClick={() => void springe(Math.max(0, positionS - 15))}>
             −15 s
@@ -181,7 +197,7 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
           </button>
           <select
             className="podcast-select"
-            aria-label="Wiedergabetempo"
+            aria-label={uebersetze(sprache, "Wiedergabetempo", "Playback speed")}
             value={zustand.tempo}
             onChange={(e) => podcastPlayer.tempoSetzen(Number(e.target.value))}
           >
@@ -196,7 +212,7 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
         <input
           type="range"
           className="podcast-slider"
-          aria-label="Wiedergabeposition"
+          aria-label={uebersetze(sprache, "Wiedergabeposition", "Playback position")}
           min={0}
           max={Math.max(1, dauerS)}
           step={0.5}
@@ -211,7 +227,7 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
 
       {folge.kapitel.length > 0 && (
         <div className="podcast-feld">
-          <span className="podcast-label">Kapitel</span>
+          <span className="podcast-label">{uebersetze(sprache, "Kapitel", "Chapters")}</span>
           <div className="podcast-kapitel-liste">
             {folge.kapitel.map((k, idx) => (
               <button key={idx} type="button" onClick={() => void springe(k.start_s)}>
@@ -223,18 +239,18 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
       )}
 
       <div className="podcast-feld">
-        <span className="podcast-label">Lesezeichen</span>
+        <span className="podcast-label">{uebersetze(sprache, "Lesezeichen", "Bookmarks")}</span>
         <div className="podcast-aktionen">
           <input
             type="text"
             className="podcast-eingabe"
-            aria-label="Notiz oder Frage zum Lesezeichen"
+            aria-label={uebersetze(sprache, "Notiz oder Frage zum Lesezeichen", "Bookmark note or question")}
             value={frage}
             onChange={(e) => setFrage(e.target.value)}
-            placeholder="Kurze Frage oder Notiz (optional)"
+            placeholder={uebersetze(sprache, "Kurze Frage oder Notiz (optional)", "Short question or note (optional)")}
           />
           <button type="button" onClick={() => void stelleMerken()}>
-            Stelle merken
+            {uebersetze(sprache, "Stelle merken", "Bookmark moment")}
           </button>
         </div>
         {lesezeichen.length > 0 && (
@@ -251,7 +267,7 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
                   <span>{lz.zitat}</span>
                 </div>
                 <button type="button" onClick={() => void lesezeichenEntfernen(lz.id)}>
-                  Entfernen
+                  {uebersetze(sprache, "Entfernen", "Remove")}
                 </button>
               </li>
             ))}
@@ -260,7 +276,7 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
       </div>
 
       <div className="podcast-feld">
-        <span className="podcast-label">Transkript</span>
+        <span className="podcast-label">{uebersetze(sprache, "Transkript", "Transcript")}</span>
         <div className="podcast-transkript">
           {folge.kapitel.map((kap, ki) =>
             kap.turns.map((turn, ti) => {
@@ -277,7 +293,9 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
                     <strong>{turn.sprecher}</strong>
                     <span>{formatiereZeit(turn.start_s)}</span>
                     {turn.pause_nach_s && turn.pause_nach_s > 0 && (
-                      <span className="podcast-badge">{Math.round(turn.pause_nach_s)} s Pause</span>
+                      <span className="podcast-badge">
+                        {Math.round(turn.pause_nach_s)} {uebersetze(sprache, "s Pause", "s pause")}
+                      </span>
                     )}
                   </div>
                   <span>{turn.text}</span>

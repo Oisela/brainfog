@@ -1,3 +1,4 @@
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { hashFuer } from "../einstellungen/seiten";
 import { useMikrofonPegel } from "./pegel";
 import "./sprache.css";
@@ -17,6 +18,8 @@ export function MikrofonPegel({
   nurBisErstenTon?: boolean;
   lies?: () => Promise<number>;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const { pegel, keinTon } = useMikrofonPegel(aktiv, lies, Date.now, stummErlaubt, nurBisErstenTon);
   if (!aktiv) return null;
   const prozent = Math.round(Math.min(1, pegel) * 100);
@@ -25,7 +28,7 @@ export function MikrofonPegel({
       <span
         className="pegel pegel-klein"
         role="meter"
-        aria-label="Mikrofonpegel"
+        aria-label={tr("Mikrofonpegel", "Microphone level")}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={prozent}
@@ -35,9 +38,9 @@ export function MikrofonPegel({
       </span>
       {keinTon && (
         <span className="klein fehler" role="alert" data-testid="kein-ton">
-          Mikrofon liefert keinen Ton.{" "}
+          {tr("Mikrofon liefert keinen Ton.", "Microphone has no audio input.")}{" "}
           <a className="verweis" href={hashFuer("tutor")}>
-            Zur Gerätewahl
+            {tr("Zur Gerätewahl", "Choose device")}
           </a>
         </span>
       )}

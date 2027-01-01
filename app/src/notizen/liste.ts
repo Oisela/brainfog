@@ -1,5 +1,6 @@
 import type { FachZeile, NotizZeile, ThemaZeile } from "../api";
 import { themaNummer } from "../ansichten/faecher-darstellung";
+import { appLocale, leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 import { enthaelt, normalisiere } from "../lernen/liste";
 
 export interface ThemaGruppe {
@@ -25,7 +26,7 @@ export interface Gliederung {
 
 /** Newest first: the page last written is the one usually wanted. */
 export function neuesteZuerst(a: NotizZeile, b: NotizZeile): number {
-  return (b.geaendert ?? "").localeCompare(a.geaendert ?? "") || a.titel.localeCompare(b.titel, "de");
+  return (b.geaendert ?? "").localeCompare(a.geaendert ?? "") || a.titel.localeCompare(b.titel, appLocale());
 }
 
 /** When it was spoken, not when the file moved last: a sync touches every file. */
@@ -74,6 +75,7 @@ export function gliedere(notizen: readonly NotizZeile[], alleFaecher: readonly F
   }
 
   const gruppen: FachGruppe[] = [];
+  const ohneThemaLabel = uebersetze(leseAppSprache(), "Ohne Thema", "No topic");
   for (const f of faecher) {
     const themen: ThemaGruppe[] = [];
     for (const t of f.themen) {
@@ -81,7 +83,7 @@ export function gliedere(notizen: readonly NotizZeile[], alleFaecher: readonly F
       if (l) themen.push({ id: t.id, titel: themaTitel(t), notizen: [...l].sort(neuesteZuerst) });
     }
     const rest = ohneThema.get(f.id);
-    if (rest) themen.push({ id: null, titel: "Ohne Thema", notizen: [...rest].sort(neuesteZuerst) });
+    if (rest) themen.push({ id: null, titel: ohneThemaLabel, notizen: [...rest].sort(neuesteZuerst) });
     if (themen.length > 0) gruppen.push({ id: f.id, titel: f.kurz ?? f.titel, themen });
   }
   const gedanken = notizen.filter((n) => n.gedanke).sort(juengsterGedanke);
@@ -110,11 +112,18 @@ export function auszug(text: string, laenge = 120, titel = ""): string {
   return rein.length > laenge ? `${rein.slice(0, laenge - 1).trimEnd()}…` : rein;
 }
 
-/** "31.10." for a date of this year, with the year otherwise; `null` without a date. */
-export function datumKurz(iso: string | null, jetzt = new Date()): string | null {
+/** "31.10." (DE) or "Oct 31" (EN) for a date of this year, with the year otherwise; `null` without a date. */
+export function datumKurz(iso: string | null, jetzt = new Date(), sprache: AppSprache = leseAppSprache()): string | null {
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
+  if (sprache === "en") {
+    const opts: Intl.DateTimeFormatOptions =
+      d.getFullYear() === jetzt.getFullYear()
+        ? { month: "short", day: "numeric" }
+        : { month: "short", day: "numeric", year: "numeric" };
+    return new Intl.DateTimeFormat(appLocale("en"), opts).format(d);
+  }
   const tag = `${d.getDate()}.${d.getMonth() + 1}.`;
   return d.getFullYear() === jetzt.getFullYear() ? tag : `${tag}${d.getFullYear()}`;
 }

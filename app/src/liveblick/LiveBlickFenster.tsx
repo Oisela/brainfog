@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { fehlerText } from "../einstellungen/meldungen";
 import { LiveBlickAnschluss, speicherePngDatei } from "./LiveBlickAnschluss";
 import { SchreibblattFenster } from "./SchreibblattFenster";
@@ -11,10 +12,11 @@ import {
 
 /** Detached `"liveblick"` window (`index.html#liveblick`). */
 export function LiveBlickFenster() {
+  const [sprache] = useAppSprache();
   const [wahlOffen, setWahlOffen] = useState(false);
 
   return (
-    <main className="liveblick-fenster" aria-label="Live-Blick">
+    <main className="liveblick-fenster" aria-label={uebersetze(sprache, "Live-Blick", "Live View")}>
       <LiveBlickAnschluss
         eigenesFenster
         wahlOffen={wahlOffen}
@@ -28,6 +30,7 @@ export function LiveBlickFenster() {
 
 /** Detached `"schreibblatt"` window (`index.html#schreibblatt`). */
 export function SchreibblattDetached() {
+  const [sprache] = useAppSprache();
   const [fehler, setFehler] = useState<string | null>(null);
   const kanalRef = useRef<BroadcastChannel | null>(null);
   const letzterRef = useRef<string | null>(null);
@@ -99,7 +102,7 @@ export function SchreibblattDetached() {
   );
 
   return (
-    <main className="liveblick-fenster" aria-label="Schreibblatt">
+    <main className="liveblick-fenster" aria-label={uebersetze(sprache, "Schreibblatt", "Writing pad")}>
       {fehler && (
         <p className="fehler" role="alert">
           {fehler}

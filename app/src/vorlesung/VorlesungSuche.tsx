@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { falte, normalisiere } from "../lernen/liste";
 import "./vorlesung.css";
 
@@ -173,13 +174,18 @@ export function VorlesungSuche({
   onSprung: (delta: 1 | -1) => void;
   onLeeren: () => void;
 }) {
+  const [sprache] = useAppSprache();
   const hatSuche = wert.trim().length > 0;
   return (
-    <div className="vl-suche" role="search" aria-label="Vorlesung durchsuchen">
+    <div
+      className="vl-suche"
+      role="search"
+      aria-label={uebersetze(sprache, "Vorlesung durchsuchen", "Search lecture")}
+    >
       <input
         type="search"
-        aria-label="Text durchsuchen"
-        placeholder="Im Text suchen"
+        aria-label={uebersetze(sprache, "Text durchsuchen", "Search text")}
+        placeholder={uebersetze(sprache, "Im Text suchen", "Search in text")}
         value={wert}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
@@ -206,12 +212,12 @@ export function VorlesungSuche({
             aria-live="polite"
             data-testid="vorlesung-suche-stand"
           >
-            {gesamt > 0 ? `${aktiv + 1} / ${gesamt}` : "0 Treffer"}
+            {gesamt > 0 ? `${aktiv + 1} / ${gesamt}` : uebersetze(sprache, "0 Treffer", "0 matches")}
           </span>
           <button
             type="button"
             className="vl-suche-knopf"
-            aria-label="Vorheriger Treffer"
+            aria-label={uebersetze(sprache, "Vorheriger Treffer", "Previous match")}
             disabled={gesamt === 0}
             onClick={() => onSprung(-1)}
           >
@@ -220,7 +226,7 @@ export function VorlesungSuche({
           <button
             type="button"
             className="vl-suche-knopf"
-            aria-label="Nächster Treffer"
+            aria-label={uebersetze(sprache, "Nächster Treffer", "Next match")}
             disabled={gesamt === 0}
             onClick={() => onSprung(1)}
           >
@@ -232,7 +238,7 @@ export function VorlesungSuche({
         <button
           type="button"
           className="vl-suche-knopf"
-          aria-label="Suche leeren"
+          aria-label={uebersetze(sprache, "Suche leeren", "Clear search")}
           onClick={onLeeren}
         >
           ×

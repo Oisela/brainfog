@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 import { gemerkterTextWeg, vorlesungText } from "./text";
 
 /**
@@ -43,6 +44,20 @@ export const MARKER_WORT: Record<MarkerWas, string> = {
   todo: "Todo",
   idee: "Idee",
 };
+
+const MARKER_WORT_EN: Record<MarkerWas, string> = {
+  nicht_verstanden: "Not understood",
+  nachdenken: "Think deeper",
+  spaeter_pruefen: "Check later",
+  merken: "Remember",
+  notiz: "Note",
+  todo: "Todo",
+  idee: "Idea",
+};
+
+export function markerWort(was: MarkerWas, sprache: AppSprache = leseAppSprache()): string {
+  return sprache === "en" ? MARKER_WORT_EN[was] : MARKER_WORT[was];
+}
 
 export interface Marker {
   id: string;
@@ -171,7 +186,11 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
     pcTonStand: (): Promise<PcTonStand> =>
       api.pcTonStand().catch(() => ({
         verfuegbar: false,
-        grund: "PC-Ton konnte auf diesem System nicht geprüft werden.",
+        grund: uebersetze(
+          leseAppSprache(),
+          "PC-Ton konnte auf diesem System nicht geprüft werden.",
+          "System audio could not be checked on this system.",
+        ),
       })),
     async pause(an: boolean) {
       const g = gen;
