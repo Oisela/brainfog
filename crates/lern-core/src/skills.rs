@@ -149,23 +149,29 @@ pub fn fuer_lage(lage: Lage) -> Vec<&'static str> {
 }
 
 /// PA3 skill selection for preparing a lesson or exercise (`Zweck::Vorbereiten`): only the skills
-/// needed to read sources, build explanation tiles/scripts, and (when `uebung == true`) run
-/// exercise tools — omitting live lesson-hour tools (`lernstunde`) as well as `probepruefung`,
-/// `app-hilfe`, `plan`, `schreiben-helfen`, `entwurf`, `zettel`, `karten`, `jetzt`,
-/// `kachel-vorlagen`, and `vorlesung-aufarbeiten` (Karte 3329).
+/// needed to read sources, build explanation tiles/scripts (including G2 `kachel-vorlagen`), and
+/// (when `uebung == true`) run exercise tools — omitting live lesson-hour tools (`lernstunde`) as
+/// well as `probepruefung`, `app-hilfe`, `plan`, `schreiben-helfen`, `entwurf`, `zettel`, `karten`,
+/// `jetzt`, and `vorlesung-aufarbeiten` (Karte 3329, Karte 3530).
 pub fn fuer_vorbereiten(uebung: bool) -> Vec<&'static str> {
-    let mut namen = vec!["frei", "kacheln", "erklaerung"];
+    let mut namen = vec!["frei", "kacheln", "erklaerung", "kachel-vorlagen"];
     if uebung {
         namen.push("uebung");
     }
     namen
 }
 
-/// PA3 skill selection for background tile builds (`Zweck::Bauen`, Karte 3329): includes
-/// `lernstunde` for `brett_block` alongside `erklaerung` (`erklaer_bauen`) and `kacheln`
-/// (`brett_lege`).
+/// PA3 skill selection for background tile builds (`Zweck::Bauen`, Karte 3329, Karte 3530):
+/// includes `lernstunde` for `brett_block` alongside `erklaerung` (`erklaer_bauen`),
+/// `kachel-vorlagen` (G2 templates), and `kacheln` (`brett_lege`).
 pub fn fuer_bauen() -> Vec<&'static str> {
-    vec!["frei", "lernstunde", "kacheln", "erklaerung"]
+    vec![
+        "frei",
+        "lernstunde",
+        "kacheln",
+        "erklaerung",
+        "kachel-vorlagen",
+    ]
 }
 
 /// The skills of the place with those fetched earlier in the chat (PA6), in the order of [`FREI`].
@@ -2099,20 +2105,33 @@ mod tests {
     /// Karte 3329 (BF-T24) moved misplaced writing/exercise tools out of `frei`/`lernstunde` into `schreiben-helfen`/`uebung` and moved `karten` + `jetzt` into `NACHLADBAR` on the board (< 16 500).
     const GRENZE_BRETT: usize = 16_500;
 
-    /// Karte 3329 (BF-T24): `Zweck::Vorbereiten` and `Zweck::Bauen` use a lean PA3 skill set
-    /// (< 15 000 tokens without `uebung`) carrying `erklaer_bauen`/`drehbuch_schreiben`/`pdf_seiten`
-    /// while leaving out `probepruefung`, `app_hilfe`, `plan_vorschlagen`, and `kachel-vorlagen`.
+    /// Karte 3329 (BF-T24) & Karte 3530: `Zweck::Vorbereiten` and `Zweck::Bauen` use a lean PA3
+    /// skill set (< 15 000 tokens without `uebung`) carrying `erklaer_bauen`/`drehbuch_schreiben`/
+    /// `pdf_seiten` AND G2 `kachel-vorlagen` (never rejected with `Ablehnungsgrund::Phase`), while
+    /// leaving out `probepruefung`, `app_hilfe`, and `plan_vorschlagen`.
     #[test]
     fn fuer_vorbereiten_and_fuer_bauen_stay_under_budget_with_required_tools() {
         let vorb_namen = fuer_vorbereiten(false);
-        assert_eq!(vorb_namen, ["frei", "kacheln", "erklaerung"]);
+        assert_eq!(
+            vorb_namen,
+            ["frei", "kacheln", "erklaerung", "kachel-vorlagen"]
+        );
         assert_eq!(
             fuer_bauen(),
-            ["frei", "lernstunde", "kacheln", "erklaerung"]
+            [
+                "frei",
+                "lernstunde",
+                "kacheln",
+                "erklaerung",
+                "kachel-vorlagen"
+            ]
         );
 
         let vorb_uebung = fuer_vorbereiten(true);
-        assert_eq!(vorb_uebung, ["frei", "kacheln", "erklaerung", "uebung"]);
+        assert_eq!(
+            vorb_uebung,
+            ["frei", "kacheln", "erklaerung", "kachel-vorlagen", "uebung"]
+        );
 
         let vorb = umfang(&waehle(&vorb_namen));
         println!(
@@ -2133,7 +2152,22 @@ mod tests {
             assert!(!tools.contains(&verboten), "unexpected tool {verboten}");
         }
         assert!(!vorb_namen.contains(&"probepruefung"));
-        assert!(!vorb_namen.contains(&"kachel-vorlagen"));
+        assert!(vorb_namen.contains(&"kachel-vorlagen"));
+
+        use crate::assembler_abgleich::KandidatStatus;
+        for namen in [vorb_namen.as_slice(), fuer_bauen().as_slice()] {
+            let (_, kandidaten, _) = system_text_schichten_mit_bericht(
+                &waehle(namen),
+                "",
+                &NutzerGedaechtnis::default(),
+            );
+            let app_g2 = kandidaten
+                .iter()
+                .find(|k| k.quelle == "app:kachel-vorlagen")
+                .expect("app:kachel-vorlagen candidate expected");
+            assert_eq!(app_g2.status, KandidatStatus::Geladen);
+            assert_eq!(app_g2.grund, None);
+        }
 
         // Moved tools live in their on-demand skills and are absent from the default board turn.
         let brett_tools: Vec<&str> = werkzeuge_von(&waehle(&fuer_lage(Lage {

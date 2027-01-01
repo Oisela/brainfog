@@ -253,12 +253,100 @@ fn lies_json_objekt(vault: &Vault, rel: &str) -> Option<serde_json::Map<String, 
     }
 }
 
+struct AbVerstaendnisSignal {
+    prio: u8,
+    status_label: Option<String>,
+    vermeiden: Vec<String>,
+}
+
+fn vermeidungs_regel(tag: &str) -> String {
+    let sauber = eine_zeile(tag);
+    match sauber.to_lowercase().as_str() {
+        "rechenbruecke_fehlt" | "rechenbrücke fehlt" => "Rechenbrücke nie überspringen".into(),
+        "symbol_ungenutzt" | "symbol ungenutzt" => "Keine ungenutzten Symbole einführen".into(),
+        "zu_viel_text" | "zu viel text" => "Kein Fließtext-Ballast auf der Kachel".into(),
+        "grafik_unklar" | "grafik unklar" => "Grafik direkt am Objekt beschriften".into(),
+        _ => eine_zeile_kuerzen(&sauber, 60),
+    }
+}
+
+/// Evaluates optional understanding-check signals (`verstaendnis`, `wussteSchon`/`wusste_schon`,
+/// `luecken`) so verified effective rules and concrete avoidance rules outrank prior-knowledge hits.
+/// Returns `Err(())` if any gap tag violates hard G1 rules.
+fn lese_verstaendnis_signal(
+    obj: &serde_json::Map<String, Value>,
+) -> Result<AbVerstaendnisSignal, ()> {
+    let verstaendnis = obj
+        .get("verstaendnis")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .and_then(|s| match s {
+            "geloest" | "teilweise" | "nicht_geloest" => Some(s),
+            _ => None,
+        });
+    let wusste_schon = obj
+        .get("wussteSchon")
+        .or_else(|| obj.get("wusste_schon"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let mut vermeiden = Vec::new();
+    let mut gesehen = BTreeSet::new();
+    if let Some(arr) = obj.get("luecken").and_then(Value::as_array) {
+        for item in arr {
+            let Some(roh) = item.as_str() else {
+                continue;
+            };
+            if ace::verstoesst_gegen_g1(roh) {
+                return Err(());
+            }
+            let regel = vermeidungs_regel(roh);
+            if !regel.is_empty() && gesehen.insert(regel.to_lowercase()) {
+                vermeiden.push(regel);
+            }
+        }
+    }
+
+    let prio = match (verstaendnis, wusste_schon, !vermeiden.is_empty()) {
+        (Some("geloest"), false, _) => 3,
+        (Some("teilweise" | "nicht_geloest"), false, true) => 2,
+        (_, true, false) => 0,
+        _ => 1,
+    };
+
+    let status_label = match (verstaendnis, wusste_schon) {
+        (Some("geloest"), false) => Some("gelöst".into()),
+        (Some("geloest"), true) => Some("gelöst, Vorwissen".into()),
+        (Some("teilweise"), false) => Some("teilweise".into()),
+        (Some("teilweise"), true) => Some("teilweise, Vorwissen".into()),
+        (Some("nicht_geloest"), false) => Some("nicht gelöst".into()),
+        (Some("nicht_geloest"), true) => Some("nicht gelöst, Vorwissen".into()),
+        (None, true) => Some("Vorwissen".into()),
+        (None, false) => None,
+        _ => None,
+    };
+
+    Ok(AbVerstaendnisSignal {
+        prio,
+        status_label,
+        vermeiden,
+    })
+}
+
+fn haenge_vermeiden_an(zeile: &mut String, vermeiden: &[String]) {
+    if !vermeiden.is_empty() {
+        zeile.push_str(" | Vermeiden: ");
+        zeile.push_str(&vermeiden.join(", "));
+    }
+}
+
 struct AbZeileEintrag {
     gedaechtnis: GedaechtnisId,
     quelle: &'static str,
     titel: String,
     zeile: String,
     gekuerzt: bool,
+    prio: u8,
 }
 
 /// Reads calibrated G2 winners from the Vault, sorted deterministically by template key.
@@ -360,6 +448,29 @@ fn g2_zeilen_mit_bericht(
             });
             continue;
         };
+        let Ok(signal) = lese_verstaendnis_signal(obj) else {
+            verworfen.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G2,
+                quelle: G2_KALIBRIERUNG_DATEI.into(),
+                titel: key.into(),
+                status: KandidatStatus::Verworfen,
+                tokens: roh_tokens,
+                grund: Some(Ablehnungsgrund::Score),
+                detail: Some("G1-No-Spoiler-Verstoß".into()),
+            });
+            verdicts.push(SteuerungsVerdict {
+                quelle: SteuerungsQuelle::NoSpoilerGuardrail,
+                aktion: SteuerungsAktion::Block,
+                regel: "g1_kern:g2_kalibrierung".into(),
+                begruendung: format!(
+                    "G2-Kalibrierung `{key}` verletzt harte G1-No-Spoiler-Regel und wurde blockiert."
+                ),
+                ziel: Some(key.into()),
+                vorher: None,
+                nachher: None,
+            });
+            continue;
+        };
         // Check full raw text before truncation so a long entry cannot hide a G1 violation.
         if ace::verstoesst_gegen_g1(raw_titel) || ace::verstoesst_gegen_g1(raw_feedback) {
             verworfen.push(KandidatEintrag {
@@ -390,23 +501,32 @@ fn g2_zeilen_mit_bericht(
         let feedback = eine_zeile_kuerzen(&feedback_voll, MAX_AB_EINTRAG_TEXT);
         let gekuerzt = titel != titel_voll || feedback != feedback_voll;
         let conf = confidence_text(obj.get("confidence"));
+        let status_zusatz = signal
+            .status_label
+            .as_deref()
+            .map(|s| format!(", {s}"))
+            .unwrap_or_default();
         let mut zeile = format!("- G2 {key}: Variante {variante}");
         if !titel.is_empty() {
-            zeile.push_str(&format!(" („{titel}“{conf})"));
-        } else if !conf.is_empty() {
-            zeile.push_str(&format!(" ({})", conf.trim_start_matches(", ")));
+            zeile.push_str(&format!(" („{titel}“{conf}{status_zusatz})"));
+        } else if !conf.is_empty() || !status_zusatz.is_empty() {
+            let klammer = format!("{conf}{status_zusatz}");
+            zeile.push_str(&format!(" ({})", klammer.trim_start_matches(", ")));
         }
         if !feedback.is_empty() {
             zeile.push_str(&format!(" — {feedback}"));
         }
+        haenge_vermeiden_an(&mut zeile, &signal.vermeiden);
         zeilen.push(AbZeileEintrag {
             gedaechtnis: GedaechtnisId::G2,
             quelle: G2_KALIBRIERUNG_DATEI,
             titel: key.into(),
             zeile,
             gekuerzt,
+            prio: signal.prio,
         });
     }
+    zeilen.sort_by_key(|a| std::cmp::Reverse(a.prio));
     (zeilen, verworfen, verdicts)
 }
 
@@ -496,6 +616,29 @@ fn g3_zeilen_mit_bericht(
         if text_voll.is_empty() {
             continue;
         }
+        let Ok(signal) = lese_verstaendnis_signal(obj) else {
+            verworfen.push(KandidatEintrag {
+                gedaechtnis: GedaechtnisId::G3,
+                quelle: G3_PRAEFERENZEN_DATEI.into(),
+                titel: anzeige_titel.clone(),
+                status: KandidatStatus::Verworfen,
+                tokens: roh_tokens,
+                grund: Some(Ablehnungsgrund::Score),
+                detail: Some("G1-No-Spoiler-Verstoß".into()),
+            });
+            verdicts.push(SteuerungsVerdict {
+                quelle: SteuerungsQuelle::NoSpoilerGuardrail,
+                aktion: SteuerungsAktion::Block,
+                regel: "g1_kern:g3_praeferenz".into(),
+                begruendung: format!(
+                    "G3-Präferenz „{anzeige_titel}“ verletzt harte G1-No-Spoiler-Regel und wurde blockiert."
+                ),
+                ziel: Some(anzeige_titel),
+                vorher: None,
+                nachher: None,
+            });
+            continue;
+        };
         if ace::verstoesst_gegen_g1(raw_titel)
             || ace::verstoesst_gegen_g1(raw_text)
             || ace::verstoesst_gegen_g1(raw_feedback)
@@ -543,19 +686,27 @@ fn g3_zeilen_mit_bericht(
         let text = eine_zeile_kuerzen(&text_voll, MAX_AB_EINTRAG_TEXT);
         let gekuerzt = titel != titel_voll || text != text_voll;
         let conf = confidence_text(obj.get("confidence"));
-        let zeile = if titel.is_empty() {
-            format!("- G3 (Variante {variante}{conf}): {text}")
+        let status_zusatz = signal
+            .status_label
+            .as_deref()
+            .map(|s| format!(", {s}"))
+            .unwrap_or_default();
+        let mut zeile = if titel.is_empty() {
+            format!("- G3 (Variante {variante}{conf}{status_zusatz}): {text}")
         } else {
-            format!("- G3 {titel} (Variante {variante}{conf}): {text}")
+            format!("- G3 {titel} (Variante {variante}{conf}{status_zusatz}): {text}")
         };
+        haenge_vermeiden_an(&mut zeile, &signal.vermeiden);
         zeilen.push(AbZeileEintrag {
             gedaechtnis: GedaechtnisId::G3,
             quelle: G3_PRAEFERENZEN_DATEI,
             titel: anzeige_titel,
             zeile,
             gekuerzt,
+            prio: signal.prio,
         });
     }
+    zeilen.sort_by_key(|a| std::cmp::Reverse(a.prio));
     (zeilen, verworfen, verdicts)
 }
 
@@ -1368,6 +1519,131 @@ mod tests {
         }));
         assert!(erg.verdicts.iter().any(|v| {
             v.quelle == SteuerungsQuelle::NoSpoilerGuardrail && v.aktion == SteuerungsAktion::Block
+        }));
+    }
+
+    #[test]
+    fn ab_block_priorisiert_geloest_und_vermeidungsregeln_vor_vorwissen() {
+        let (_d, v) = vault();
+        let cortex = v.root().join("cortex");
+        std::fs::create_dir_all(&cortex).unwrap();
+        std::fs::write(
+            cortex.join("g3-ab-praeferenzen.json"),
+            serde_json::json!({
+                "version": 1,
+                "eintraege": [
+                    {
+                        "titel": "Vorwissen-Fall",
+                        "text": "Kurze Regel die schon bekannt war.",
+                        "variante": "A",
+                        "confidence": 100,
+                        "verstaendnis": "geloest",
+                        "wussteSchon": true,
+                        "gespeichertAm": "2026-12-30T12:00:00Z"
+                    },
+                    {
+                        "titel": "Luecken-Fall",
+                        "text": "Schrittweise Herleitung mit Term-Farben.",
+                        "variante": "B",
+                        "confidence": 60,
+                        "verstaendnis": "teilweise",
+                        "wussteSchon": false,
+                        "luecken": ["rechenbruecke_fehlt", "symbol_ungenutzt"],
+                        "gespeichertAm": "2026-12-29T12:00:00Z"
+                    },
+                    {
+                        "titel": "Echter-Erfolg",
+                        "text": "Konkretes Beispiel m=2 vor allgemeiner Formel.",
+                        "variante": "A",
+                        "confidence": 80,
+                        "verstaendnis": "geloest",
+                        "wussteSchon": false,
+                        "gespeichertAm": "2026-12-28T12:00:00Z"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let (block_opt, _, _) = ab_block_mit_bericht(&v, MAX_AB_BLOCK_ZEICHEN);
+        let block = block_opt.expect("A/B block expected");
+        let pos_erfolg = block.find("Echter-Erfolg").unwrap();
+        let pos_luecke = block.find("Luecken-Fall").unwrap();
+        let pos_vorwissen = block.find("Vorwissen-Fall").unwrap();
+        assert!(
+            pos_erfolg < pos_luecke,
+            "gelöst without Vorwissen must rank first:\n{block}"
+        );
+        assert!(
+            pos_luecke < pos_vorwissen,
+            "concrete avoidance rule must rank before Vorwissen:\n{block}"
+        );
+        assert!(block.contains(
+            "Vermeiden: Rechenbrücke nie überspringen, Keine ungenutzten Symbole einführen"
+        ));
+        assert!(block.contains("Vorwissen"));
+
+        // Under tight budget, Vorwissen entry is dropped first while verified success & avoidance stay.
+        let (knapp_opt, kand, _) = ab_block_mit_bericht(&v, 360);
+        let knapp = knapp_opt.expect("tight A/B block expected");
+        assert!(knapp.contains("Echter-Erfolg"), "{knapp}");
+        assert!(!knapp.contains("Vorwissen-Fall"), "{knapp}");
+        assert!(kand
+            .iter()
+            .any(|k| k.titel == "Vorwissen-Fall" && k.grund == Some(Ablehnungsgrund::Budget)));
+    }
+
+    #[test]
+    fn ab_block_wertet_g2_luecken_aus_und_blockiert_g1_verstoss_in_luecken() {
+        let (_d, v) = vault();
+        let cortex = v.root().join("cortex");
+        std::fs::create_dir_all(&cortex).unwrap();
+        std::fs::write(
+            cortex.join("g2-kalibrierung.json"),
+            serde_json::json!({
+                "version": 1,
+                "eintraege": {
+                    "herleitung-fluss": {
+                        "vorlageKey": "herleitung-fluss",
+                        "gewinnerVariante": "B",
+                        "gewinnerTitel": "Ziel oben + 3 Schritte",
+                        "confidence": 60,
+                        "codeFixNoetig": false,
+                        "verstaendnis": "nicht_geloest",
+                        "wussteSchon": false,
+                        "luecken": ["rechenbruecke_fehlt", "grafik_unklar"],
+                        "feedback": "Zwischenschritt markieren"
+                    },
+                    "spoiler-luecke": {
+                        "vorlageKey": "spoiler-luecke",
+                        "gewinnerVariante": "A",
+                        "gewinnerTitel": "Normal",
+                        "confidence": 80,
+                        "codeFixNoetig": false,
+                        "verstaendnis": "teilweise",
+                        "luecken": ["Lösung sofort zeigen"]
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let (block_opt, _, verdicts) = ab_block_mit_bericht(&v, MAX_AB_BLOCK_ZEICHEN);
+        let block = block_opt.expect("G2 block expected");
+        assert!(block.contains("nicht gelöst"), "{block}");
+        assert!(
+            block.contains(
+                "Vermeiden: Rechenbrücke nie überspringen, Grafik direkt am Objekt beschriften"
+            ),
+            "{block}"
+        );
+        assert!(!block.contains("spoiler-luecke"), "{block}");
+        assert!(verdicts.iter().any(|vd| {
+            vd.quelle == SteuerungsQuelle::NoSpoilerGuardrail
+                && vd.aktion == SteuerungsAktion::Block
+                && vd.ziel.as_deref() == Some("spoiler-luecke")
         }));
     }
 }

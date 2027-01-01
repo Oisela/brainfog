@@ -1105,5 +1105,50 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
       localStorage.clear();
     }
   });
+
+  it("zeigt im A/B-Training konkrete Prüffrage, Lösungs-Check, Vorwissen-Häkchen und 1-Klick-Lücken-Tags (Karte 3530)", async () => {
+    localStorage.clear();
+    await act(async () => {
+      root.render(<CortexWerkstatt bereich="einstellungen" />);
+    });
+    await klickText(/Admin-A\/B-Training/);
+
+    const sel = host.querySelector<HTMLSelectElement>('select[aria-label="Vorlage wählen"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(sel, "geometrie-schnitt");
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const checkBox = host.querySelector('[data-testid="ab-verstaendnis-check"]')!;
+    expect(checkBox).toBeTruthy();
+    expect(checkBox.textContent).toContain("Prüffrage (mit dieser Kachel lösbar?):");
+    expect(checkBox.textContent).toContain("Konnte ich damit lösen");
+    expect(checkBox.textContent).toContain("Wusste ich schon vorher");
+
+    // Lücken-Tags erscheinen bei "Teilweise — Schritt fehlt"
+    expect(checkBox.textContent).not.toContain("Rechenbrücke fehlt");
+    await klickText(/Teilweise — Schritt fehlt/);
+    expect(checkBox.textContent).toContain("Rechenbrücke fehlt");
+    await klickText(/Rechenbrücke fehlt/);
+
+    const vorwissen = checkBox.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await act(async () => {
+      vorwissen.click();
+    });
+    expect(vorwissen.checked).toBe(true);
+
+    await klickText(/Direktbeschriftung \+ 90°-Marker/);
+    await klickText(/Standard aktualisieren & Weiter/);
+
+    await vi.waitFor(() => {
+      const gespeichert = JSON.parse(localStorage.getItem("brainfog.g2.kalibrierung.v1") || "{}");
+      const eintrag = gespeichert.eintraege?.["geometrie-schnitt"];
+      expect(eintrag?.verstaendnis).toBe("teilweise");
+      expect(eintrag?.wussteSchon).toBe(true);
+      expect(eintrag?.luecken).toEqual(["rechenbruecke_fehlt"]);
+      expect(eintrag?.prueffrage).toContain("Brewster-Winkel");
+    });
+  });
 });
 
