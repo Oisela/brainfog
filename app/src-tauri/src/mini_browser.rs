@@ -156,30 +156,29 @@ fn lade_mit_referer(platform: &PlatformWebview, url: &str, referer: &str) {
     platform.inner().load_request(&anfrage);
 }
 
+/// Not as a header of the request: Chromium strips a `Referer` from those (`url_request_http_job.cc`)
+/// and sends only the referrer of the navigation, which WebView2 lets us set through this command.
+/// An ordinary navigation otherwise, so `on_navigation` still sees it.
 #[cfg(windows)]
 fn lade_mit_referer(platform: &PlatformWebview, url: &str, referer: &str) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Environment2, ICoreWebView2_2,
-    };
-    use windows_core::{Interface, HSTRING};
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows_core::HSTRING;
+    let ziel = serde_json::json!({ "url": url, "referrer": referer }).to_string();
+    let fertig = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|ergebnis, _| {
+        if let Err(e) = ergebnis {
+            eprintln!("mini_browser: {e}");
+        }
+        Ok(())
+    }));
     // SAFETY: plain COM calls on live objects, on the main thread they belong to.
     let geladen = unsafe {
-        (|| {
-            let anfrage = platform
-                .environment()
-                .cast::<ICoreWebView2Environment2>()?
-                .CreateWebResourceRequest(
-                    &HSTRING::from(url),
-                    &HSTRING::from("GET"),
-                    None,
-                    &HSTRING::from(format!("Referer: {referer}\r\n")),
-                )?;
-            platform
-                .controller()
-                .CoreWebView2()?
-                .cast::<ICoreWebView2_2>()?
-                .NavigateWithWebResourceRequest(&anfrage)
-        })()
+        platform.controller().CoreWebView2().and_then(|seite| {
+            seite.CallDevToolsProtocolMethod(
+                &HSTRING::from("Page.navigate"),
+                &HSTRING::from(ziel),
+                &fertig,
+            )
+        })
     };
     if let Err(e) = geladen {
         eprintln!("mini_browser: {e}");

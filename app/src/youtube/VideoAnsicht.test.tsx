@@ -209,7 +209,7 @@ describe("video view of a web tile (#1873)", () => {
     await klick("Tutor fragen");
     aus();
     expect(vorlagen).toHaveLength(1);
-    expect(vorlagen[0][0]).toBe("Zum Video „YouTube-Video“ bei 1:23: Warum 57°?");
+    expect(vorlagen[0][0]).toBe("Zum Video bei 1:23: Warum 57°?");
     expect(vorlagen[0][1]).toContain("V, YouTube-Video bei Sekunde 83.");
     expect(vorlagen[0][1]).toContain("weder gesehen noch gehört");
     expect(vorlagen[0][1]).toContain("0:20 „früher“");
@@ -236,5 +236,60 @@ describe("video view of a web tile (#1873)", () => {
     expect(aufrufe("mini_browser_oeffnen")).toHaveLength(1);
     expect(feld("Adresse oder Suchbegriff").value).toBe("https://www.youtube.com/watch?v=zzzzzzzzzzz");
     expect(feld("Zeit im Video").value).toBe("0:04");
+  });
+
+  describe("a time he enters himself", () => {
+    const gehe = async (url: string) => {
+      await schreib("Adresse oder Suchbegriff", url);
+      await absenden("Adresse oder Suchbegriff");
+      await warte(0);
+    };
+    const laufenBis90 = async () => {
+      await zeige(VIDEO, notiz("N1", 20, "früher"));
+      await klick("Video ab 1:23 laden");
+      stand = { ...stand, titel: "Polarisation - YouTube", sekunde: 90 };
+      await warte(1300);
+      expect(feld("Zeit im Video").value).toBe("1:30");
+    };
+
+    it("counts more than where the same video stood, also back and forward", async () => {
+      await laufenBis90();
+      await gehe(`https://youtu.be/${ID}?t=600`);
+      expect(knopf("Video ab 10:00 laden")).toBeDefined();
+      expect(box.querySelector(".brett-web-titel")?.textContent).toBe("Polarisation");
+      await klick("Zurück");
+      expect(knopf("Video ab 1:23 laden")).toBeDefined();
+      await klick("Vorwärts");
+      expect(knopf("Video ab 10:00 laden")).toBeDefined();
+      await klick("Zu 0:20 springen: früher");
+      expect(knopf("Video ab 0:20 laden")).toBeDefined();
+      // Also the very address that is already there.
+      await gehe(`https://youtu.be/${ID}?t=600`);
+      expect(knopf("Video ab 10:00 laden")).toBeDefined();
+    });
+
+    it("counts on the real page before its video runs", async () => {
+      await laufenBis90();
+      stand = { ...stand, url: `https://www.youtube.com/watch?v=${ID}&t=90s` };
+      await klick("Echte Seite");
+      await warte(1300);
+      stand = { ...stand, url: `https://www.youtube.com/watch?v=${ID}&t=600s`, sekunde: null };
+      await warte(1300);
+      expect(feld("Zeit im Video").value).toBe("10:00");
+    });
+
+    it("counts from a note when he had left the video for another page", async () => {
+      await laufenBis90();
+      await gehe("https://example.org/");
+      await act(async () => box.querySelector<HTMLButtonElement>(".brett-ausschnitt-quelle button")!.click());
+      expect(knopf("Video ab 0:20 laden")).toBeDefined();
+    });
+  });
+
+  it("does not scroll the board when a note moves the focus to the start button", async () => {
+    await zeige(VIDEO, notiz("N1", 20, "früher"));
+    const fokus = vi.spyOn(HTMLElement.prototype, "focus");
+    await klick("Zu 0:20 springen: früher");
+    expect(fokus.mock.calls).toEqual([[{ preventScroll: true }]]);
   });
 });

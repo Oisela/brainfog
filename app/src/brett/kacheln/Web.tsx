@@ -106,6 +106,18 @@ export function auswahlAuszug(range: Range, wurzel: HTMLElement): Auswahl | null
   return { auszug, stelle: Number(block?.getAttribute("data-stelle") ?? 0) };
 }
 
+interface VideoStand {
+  id: string;
+  sekunde: number;
+  titel: string;
+}
+
+/** The place an address names; the title stays as long as it is the same video. */
+const abAdresse = (url: string) => (alt: VideoStand): VideoStand => {
+  const ziel = youtubeVideo(url);
+  return ziel ? { ...ziel, titel: ziel.id === alt.id ? alt.titel : "" } : alt;
+};
+
 export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const [sprache] = useAppSprache();
   const [stand, setStand] = useState<WebVerlauf>(() => holeVerlauf(el.id, el.url));
@@ -136,8 +148,8 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const video = youtubeVideo(aktiveUrl);
   const [spieler, setSpieler] = useState(false);
   const [liveNr, setLiveNr] = useState(0);
-  // Of one video: another one starts anew, the same one under another address keeps its place.
-  const [videoStand, setVideoStand] = useState({ id: "", sekunde: 0, titel: "" });
+  // Of one video: another one starts anew. An address he goes to himself counts with its time (`abAdresse`).
+  const [videoStand, setVideoStand] = useState<VideoStand>({ id: "", sekunde: 0, titel: "" });
   const videoStart = useRef<HTMLButtonElement>(null);
   const spielt = live && spieler;
   const seiteLive = live && !spieler;
@@ -190,6 +202,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
       if (d.url && springeZuNotiz.current(d.url)) return;
       setLive(false);
       if (d.url) {
+        setVideoStand(abAdresse(d.url));
         const neu = merkeUrl(el.id, el.url, d.url);
         if (neu) {
           setStand(neu);
@@ -235,6 +248,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const aktualisiereVerlauf = (neu: WebVerlauf) => {
     webVerlauf.set(el.id, neu);
     setStand(neu);
+    setVideoStand(abAdresse(neu.verlauf[neu.index] ?? el.url));
   };
   const schalteLive = (an: boolean, alsSpieler = false) => {
     setMeldung(null);
@@ -247,7 +261,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const springe = (s: number) => {
     setVideoStand({ id: videoId ?? "", sekunde: s, titel: liveTitel });
     setMeldung(null);
-    if (!live) videoStart.current?.focus();
+    if (!live) videoStart.current?.focus({ preventScroll: true });
     // Before the video runs there is nothing to move, so the page starts over at that second.
     else if (gueltigeSekunde(liveStand?.sekunde) === null && videoId) liveLaden(spieler ? spielerUrl(videoId, s) : videoUrl(videoId, s));
     else void griff.current?.springe(s).catch(liveFehler);
@@ -270,10 +284,12 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const uebernimmStand = (s: LiveStand) => {
     setLiveStand(s);
     const laeuft = (s.url ? youtubeVideo(s.url) : null) ?? video;
+    // The page went to a time of its own: it counts until the video itself tells where it is.
+    const neueZeit = s.url && !istSpieler(s.url) && !gleicheUrl(s.url, aktiveUrl) ? laeuft?.sekunde : 0;
     if (laeuft)
       setVideoStand((alt) => {
         const bisher = alt.id === laeuft.id ? alt : laeuft.id === videoId ? { sekunde, titel: "" } : { sekunde: laeuft.sekunde, titel: "" };
-        return { id: laeuft.id, sekunde: gueltigeSekunde(s.sekunde) ?? bisher.sekunde, titel: videoTitel(s.titel) || bisher.titel };
+        return { id: laeuft.id, sekunde: gueltigeSekunde(s.sekunde) ?? (neueZeit || bisher.sekunde), titel: videoTitel(s.titel) || bisher.titel };
       });
     if (spieler) {
       // A link inside the player leads to the real page in the same tile.
@@ -302,6 +318,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
     setMeldung(null);
     setAuswahl(null);
     setLeuchtet(null);
+    setVideoStand(abAdresse(zielUrl));
     const neu = merkeUrl(el.id, el.url, zielUrl);
     if (!neu) return neuLaden();
     setLive(false);
@@ -338,7 +355,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const frageTutor = (bei: number, entwurf: string) => {
     if (!video) return;
     oeffneTutorLeiste();
-    legeVor(videoFrage(sprache, titel, bei) + entwurf, videoBezug(el.id, { id: video.id, titel, sekunde: bei }, notizen));
+    legeVor(videoFrage(sprache, bei) + entwurf, videoBezug(el.id, { id: video.id, titel, sekunde: bei }, notizen));
   };
   const merkeAuswahl = () => {
     const s = window.getSelection();
