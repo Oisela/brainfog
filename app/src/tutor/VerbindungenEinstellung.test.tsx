@@ -82,6 +82,7 @@ function fake(arten = [API_ART, ABO_ART], kaputt: string | null = null) {
       if (key.includes("bad")) throw "Der Schlüssel ist ungültig oder abgelaufen.";
       return "Der Schlüssel funktioniert.";
     }),
+    serverPruefen: vi.fn(async () => Promise.reject(new Error("kein Server"))),
     budget: async () => BUDGET,
     grenzeSetzen: vi.fn(async (id: string, usd: number | null) => ({
       ...BUDGET,

@@ -40,10 +40,21 @@ export interface Verbindungen {
   [weiter: string]: unknown;
 }
 
-/** Whether calls on this connection cost money per call (API keys), unlike flat-rate subscriptions. */
+/** The learner's own model server (Ollama, LM Studio …) behind an OpenAI-compatible API. */
+export const ART_EIGENER_SERVER = "eigener-server";
+
+/** Whether calls on this connection cost money per call (API keys), unlike subscriptions and an own server. */
 export function istKostenpflichtig(v: Verbindung): boolean {
-  return v.art !== "claude-abo" && v.art !== "openai-abo";
+  return v.art !== "claude-abo" && v.art !== "openai-abo" && v.art !== ART_EIGENER_SERVER;
 }
+
+/** Mirrors `ist_gehirn`: kinds that can answer. An own server knows its models only per connection. */
+export function istGehirn(art: ArtWahl): boolean {
+  return art.modelle.length > 0 || art.art === ART_EIGENER_SERVER;
+}
+
+/** Address of an own server; empty for every other kind. */
+export const adresseVon = (v: Verbindung): string => (typeof v.adresse === "string" ? v.adresse : "");
 
 /** The keychain entry correction, generated exams, sheets and the lesson panel read as well. */
 export const STANDARD_KONTO = "anthropic-api-key";
@@ -51,6 +62,7 @@ export const OPENAI_KONTO = "openai-api-key";
 export const GOOGLE_KONTO = "google-api-key";
 export const OPENROUTER_KONTO = "openrouter-api-key";
 export const ELEVENLABS_KONTO = "elevenlabs-api-key";
+export const EIGENER_SERVER_KONTO = "eigener-server-key";
 
 /** Fired on `window` after the settings changed a connection, so the hint at the top can check again. */
 export const VERBINDUNGEN_GEAENDERT = "lern:verbindungen-geaendert";
@@ -80,6 +92,15 @@ export interface VerbindungenStand {
   abo_angemeldet?: boolean;
   /** Unix seconds of the newest fetched model list; missing/null: built-in lists only. */
   modelle_abgerufen?: number | null;
+  /** Own servers reached over plain `http` outside the home network, by connection ID. */
+  server_offen?: string[];
+}
+
+/** Mirrors `verbindungen.rs::ServerBefund`: what an own server answered. */
+export interface ServerBefund {
+  adresse: string;
+  modelle: string[];
+  offen: boolean;
 }
 
 export interface VerbindungenApi {
@@ -93,6 +114,8 @@ export interface VerbindungenApi {
   testen(id: string): Promise<string>;
   /** Tests an unsaved API key directly without storing or logging it. */
   keyTesten(art: string, key: string, modelle?: { normal: string; schnell: string }): Promise<string>;
+  /** Asks an own server for its models; `id` lends the stored key to an unchanged address. */
+  serverPruefen(adresse: string, key: string | null, id: string | null): Promise<ServerBefund>;
   /** Spent and the limits per connection; they live in the vault (`ki.json`, `ausgaben/`). */
   budget(): Promise<Budgetstand>;
   grenzeSetzen(id: string, usd: number | null): Promise<Budgetstand>;
@@ -124,6 +147,7 @@ export const tauriVerbindungenApi: VerbindungenApi = {
       modellNormal: modelle?.normal,
       modellSchnell: modelle?.schnell,
     }),
+  serverPruefen: (adresse, key, id) => invoke<ServerBefund>("verbindung_server_pruefen", { adresse, key, id }),
   budget: tutorBudget,
   grenzeSetzen: tutorBudgetVerbindungSetzen,
   modelleAktualisieren: (erzwingen) => invoke<ModellAbruf>("modelle_aktualisieren", { erzwingen }),
@@ -152,6 +176,8 @@ export function standardVerbindung(
   const id = daten.tutoren.vorbereiten ?? daten.tutoren.frei;
   const gewaehlt = id ? daten.verbindungen.find((v) => v.id === id) : undefined;
   if (gewaehlt) {
+    // Work meant for his own server never goes to a provider by itself.
+    if (gewaehlt.art === ART_EIGENER_SERVER) return gewaehlt;
     const fehlt = Boolean(gewaehlt.schluessel) && schluesselDa?.[gewaehlt.id] === false;
     if (fehlt && legacy && legacy.id !== gewaehlt.id && schluesselDa?.[legacy.id] !== false) {
       return legacy;
@@ -219,6 +245,8 @@ export function neueVerbindung(art: ArtWahl, vorhanden: Verbindung[]): Verbindun
               ? `ChatGPT-Abo ${n}`
               : art.art === "elevenlabs"
                 ? `ElevenLabs ${n}`
+                : art.art === ART_EIGENER_SERVER
+                  ? `Eigener Server ${n}`
                 : `Claude-Abo ${n}`;
   const schluessel =
     art.art === "anthropic-api"
@@ -254,10 +282,14 @@ export function nutzer(daten: Verbindungen, id: string): string {
   return "Kein Tutor";
 }
 
-/** Without the connection: tutors that named it fall back to the first LLM connection left. */
+/**
+ * Without the connection: tutors that named it fall back to the first LLM connection left. After an
+ * own server they stay without one until he picks: what was meant for it must not move to a provider.
+ */
 export function ohne(daten: Verbindungen, id: string): Verbindungen {
   const verbindungen = daten.verbindungen.filter((v) => v.id !== id);
-  const erste = verbindungen.find((v) => v.art !== "elevenlabs")?.id;
+  const eigener = daten.verbindungen.some((v) => v.id === id && v.art === ART_EIGENER_SERVER);
+  const erste = eigener ? undefined : verbindungen.find((v) => v.art !== "elevenlabs")?.id;
   const frei = daten.tutoren.frei === id ? erste : daten.tutoren.frei;
   const gefuehrt = daten.tutoren.gefuehrt === id ? undefined : daten.tutoren.gefuehrt;
   const vorbereiten = daten.tutoren.vorbereiten === id ? undefined : daten.tutoren.vorbereiten;

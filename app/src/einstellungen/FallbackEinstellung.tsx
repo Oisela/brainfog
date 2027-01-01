@@ -4,6 +4,8 @@ import { Schalter } from "../design/Schalter";
 import { SymbolBild } from "../design/SymbolBild";
 import { budgetAusEingabe } from "../tutor/BudgetEinstellung";
 import {
+  ART_EIGENER_SERVER,
+  istGehirn,
   istKostenpflichtig,
   type ArtWahl,
   type FallbackEinstellungen,
@@ -19,7 +21,7 @@ import "./zuordnung.css";
 export function fallbackListe(daten: Verbindungen, arten: ArtWahl[]): Verbindung[] {
   const gehirne = daten.verbindungen.filter((v) => {
     const a = arten.find((x) => x.art === v.art);
-    return a ? a.modelle.length > 0 : v.art !== "elevenlabs";
+    return a ? istGehirn(a) : v.art !== "elevenlabs";
   });
   const standard = [
     ...gehirne.filter((v) => !istKostenpflichtig(v)),
@@ -278,7 +280,11 @@ export function FallbackEinstellung({
                         </button>
                         <span className="fallback-name">{`${i + 1}. ${v.name}`}</span>
                         <span className="vmarke">
-                          {istKostenpflichtig(v) ? t("kostenpflichtig", "paid") : t("Abo", "Subscription")}
+                          {istKostenpflichtig(v)
+                            ? t("kostenpflichtig", "paid")
+                            : v.art === ART_EIGENER_SERVER
+                              ? t("eigener Server", "own server")
+                              : t("Abo", "Subscription")}
                         </span>
                         <span className="fallback-knoepfe">
                           <button
