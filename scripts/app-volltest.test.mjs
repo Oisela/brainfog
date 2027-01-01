@@ -380,3 +380,43 @@ test("B2/B3: OEFFNE_BRETT_AUS_ZULETZT_SCRIPT klickt gezielt die gespeicherte Üb
   assert.equal(fehlt, false);
 });
 
+test("erstelleBericht: prüft geometrieFunde gegen Ausnahmen (Fail-Closed bei neuen Funden) und weist AT-03-Audits je Block aus", () => {
+  const ausnahmen = [{ grund: "leer", ansicht: "einstellungen", element: "akzent-punkt", begruendung: "Farbpunkt" }];
+
+  // Excused geometry finding -> ok stays true
+  const gedeckt = erstelleBericht({
+    schritte: [{ abfolge: "A", schritt: "Navigation", ok: true, detail: "ok" }],
+    geometrieFunde: [{ ort: "einstellungen", grund: "leer", element: "button.akzent-punkt", detail: "Symbol" }],
+    ausnahmen,
+  });
+  assert.equal(gedeckt.ok, true);
+  assert.equal(gedeckt.neueGeometrieFunde.length, 0);
+
+  // Unexcused geometry finding -> ok becomes false
+  const neuGeo = erstelleBericht({
+    schritte: [{ abfolge: "C", schritt: "Kacheln", ok: true, detail: "ok" }],
+    geometrieFunde: [{ ort: "kacheln", grund: "abgeschnitten", element: "p.titel", detail: "5 px" }],
+    ausnahmen,
+  });
+  assert.equal(neuGeo.ok, false);
+  assert.equal(neuGeo.neueGeometrieFunde.length, 1);
+  assert.match(formatiereBerichtMd(neuGeo), /FEHLGESCHLAGEN/);
+  assert.match(formatiereBerichtMd(neuGeo), /Neue Geometrie-Befunde.*1/);
+
+  // AT-03 block audits reported in JSON and Markdown
+  const mitAudits = erstelleBericht({
+    schritte: [{ abfolge: "A", schritt: "Navigation", ok: true, detail: "ok" }],
+    auditBloecke: [{ block: "A", ort: "einstellungen", kontrast: 1, gelb: 0, sprache: 0 }],
+    auditFunde: [
+      { block: "A", ort: "einstellungen", auditor: "kontrast", grund: "kontrast:text", element: "span.schwach", detail: "2.10:1 < 4.5:1" },
+    ],
+    ausnahmen,
+  });
+  assert.equal(mitAudits.ok, false);
+  assert.equal(mitAudits.neueAuditFunde.length, 1);
+  const md = formatiereBerichtMd(mitAudits);
+  assert.match(md, /## AT-03-Audits je Block/);
+  assert.match(md, /\| A \| einstellungen \| 1 \| 0 \| 0 \|/);
+  assert.match(md, /kontrast:text/);
+});
+

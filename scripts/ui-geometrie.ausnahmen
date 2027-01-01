@@ -1,10 +1,17 @@
 # Bekannte, gewollte Funde der UI-Geometrie-Prüfung (scripts/ui-bilder.sh --geometrie).
 # Eine Zeile je Ausnahme: grund | ansicht | element | Begründung
-#   grund:   abgeschnitten, platzhalter, ueberlappung, leer, klein, ragt
-#   ansicht: dateien, dateien-pdf, dateien-md, faecher, bau, leiste-befehle,
-#            einstellungen, tutor-seite, tutor-pdf oder * für alle
+#   grund:   abgeschnitten, platzhalter, ueberlappung, leer, klein, ragt,
+#            offscreen, kollabiert, umbruch_clip (sowie kontrast:*, gelb:*, sprache:*)
+#   ansicht: heute, dateien, dateien-pdf, dateien-md, faecher, bau, leiste-befehle,
+#            einstellungen, tutor-seite, tutor-pdf, tutor, gehirn oder * für alle
 #   element: Teil des gemeldeten Selektors (bei Überlappung „a ↔ b“)
 # Greift eine Ausnahme nicht mehr, schlägt die Prüfung fehl, bis die Zeile gestrichen ist.
 
 # Oberfläche aus dem UI-Entwicklermodus (3. und 4. 12.): bewusst so gebaut, er bessert dort nach.
 leer | einstellungen | akzent-punkt | Farbpunkte der Akzentfarbe: die Farbe ist das Symbol, der Name steht im aria-label
+
+# Bestandsfunde AT-05 (neue Viewports 1280x720/800x720, DE+EN):
+# Eigene Folge-Karten für 800px-Layout und 24px-Trefferflächen (AT-03-Audits laufen Report-Only).
+abgeschnitten | * | span.baum-titel | Bestandsfund AT-05 (800 px): „Whiteboards“ im Explorer-Baum abgeschnitten
+platzhalter | * | textarea[data-testid="frei-feld"] | Bestandsfund AT-05 (800 px): Platzhalter im Tutor-Eingabefeld breiter als Feld
+klein | gehirn | cw-c3d-seg-btn | Bestandsfund AT-05: 3D-Zeitraum-Segmentknöpfe sind 22 px hoch (< 24 px)

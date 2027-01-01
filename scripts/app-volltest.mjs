@@ -10,7 +10,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { geometrie } from "./ui-geometrie.mjs";
+import { bewerte, geometrie, leseAusnahmen } from "./ui-geometrie.mjs";
+import { pruefeKontrast } from "./ui-audits/kontrast.mjs";
+import { pruefeSpracheLecks } from "./ui-audits/sprache-leck.mjs";
+import { pruefeTokensUndGelb } from "./ui-audits/tokens-gelb.mjs";
 import {
   basisUrl,
   FEHLERFANG_SCRIPT,
@@ -285,15 +288,15 @@ const EINSTELLUNGEN_SEITEN = [
   "ueber",
 ];
 const WERKSTATT_REITER = [
-  "Übersicht",
-  "Flowchart",
-  "Live-Assembler",
-  "Regeln & Playbook",
-  "Vorlagen-Katalog",
-  "Admin-A/B-Training",
-  "Individuelles A/B",
-  "Curator-Test",
-  "System-Prüfstand",
+  "uebersicht",
+  "whiteboard",
+  "assembler",
+  "playbook",
+  "vorlagen",
+  "ab",
+  "abIndividuell",
+  "reflector",
+  "pruefstand",
 ];
 
 /** Splits image paths into groups of `jeBogen` (default 4 for 2x2 contact sheets). */
@@ -327,13 +330,16 @@ export function pruefeNullGelb(ordner) {
   return { ok: treffer.length === 0, treffer };
 }
 
-/** Builds the structured JSON report from collected step results and telemetry. */
+/** Builds the structured JSON report from collected step results, geometry/AT-03 audits and telemetry. */
 export function erstelleBericht({
   schritte = [],
   bilderEinzel = [],
   bilderUebersicht = [],
   fpsMessungen = [],
   geometrieFunde = [],
+  auditFunde = [],
+  auditBloecke = [],
+  ausnahmen = [],
   konsolenFehler = [],
   gestartet = new Date().toISOString(),
   beendet = new Date().toISOString(),
@@ -341,8 +347,20 @@ export function erstelleBericht({
   const bestanden = schritte.filter((s) => s.ok).length;
   const fehlgeschlagen = schritte.length - bestanden;
   const dauerSek = Math.max(0, Number(((Date.parse(beendet) - Date.parse(gestartet)) / 1000).toFixed(1)) || 0);
+  const neueGeometrieFunde = bewerte(
+    geometrieFunde.map((g) => ({ ansicht: g.ort || "*", ...g })),
+    ausnahmen,
+  ).neu;
+  const neueAuditFunde = bewerte(
+    auditFunde.map((a) => ({ ansicht: a.ort || "*", ...a })),
+    ausnahmen,
+  ).neu;
   return {
-    ok: fehlgeschlagen === 0 && konsolenFehler.length === 0,
+    ok:
+      fehlgeschlagen === 0 &&
+      konsolenFehler.length === 0 &&
+      neueGeometrieFunde.length === 0 &&
+      neueAuditFunde.length === 0,
     gestartet,
     beendet,
     dauerSek,
@@ -352,12 +370,19 @@ export function erstelleBericht({
       fehlgeschlagen,
       konsolenFehler: konsolenFehler.length,
       geometrieFunde: geometrieFunde.length,
+      neueGeometrieFunde: neueGeometrieFunde.length,
+      auditFunde: auditFunde.length,
+      neueAuditFunde: neueAuditFunde.length,
       bilderUebersicht: bilderUebersicht.length,
       bilderEinzel: bilderEinzel.length,
     },
     schritte,
     fpsMessungen,
     geometrieFunde,
+    neueGeometrieFunde,
+    auditBloecke,
+    auditFunde,
+    neueAuditFunde,
     konsolenFehler,
     bilder: {
       uebersicht: bilderUebersicht,
@@ -375,7 +400,8 @@ export function formatiereBerichtMd(b) {
     `- **Status:** ${b.ok ? "OK" : "FEHLER"} (${z.bestanden}/${z.gesamt} Schritte bestanden, ${z.fehlgeschlagen} fehlgeschlagen)`,
     `- **Dauer:** ${b.dauerSek} s`,
     `- **Konsolen-/Invoke-Fehler:** ${z.konsolenFehler}`,
-    `- **Geometrie-Befunde:** ${z.geometrieFunde}`,
+    `- **Geometrie-Befunde:** ${z.geometrieFunde} (Neue Geometrie-Befunde: ${z.neueGeometrieFunde ?? 0})`,
+    `- **AT-03-Audit-Befunde:** ${z.auditFunde ?? 0} (Neu: ${z.neueAuditFunde ?? 0})`,
     `- **Bilder:** ${z.bilderUebersicht} Übersichtsbögen (2×2), ${z.bilderEinzel} Einzelbilder`,
     "",
     "## Abfolgen & Schritte",
@@ -394,6 +420,13 @@ export function formatiereBerichtMd(b) {
     }
   }
 
+  if (b.auditBloecke?.length) {
+    zeilen.push("", "## AT-03-Audits je Block", "", "| Block | Ort | Kontrast | Gelb/Tokens | Sprache |", "|---|---|---:|---:|---:|");
+    for (const a of b.auditBloecke) {
+      zeilen.push(`| ${a.block} | ${a.ort} | ${a.kontrast} | ${a.gelb} | ${a.sprache} |`);
+    }
+  }
+
   if (b.konsolenFehler.length) {
     zeilen.push("", "## Konsolen- & Invoke-Fehler", "");
     for (const f of b.konsolenFehler) zeilen.push(`- \`${f.quelle}\`: ${f.nachricht}`);
@@ -405,6 +438,14 @@ export function formatiereBerichtMd(b) {
       zeilen.push(`- \`${g.ort}\` · ${g.grund}: \`${g.element}\` (${g.detail})`);
     }
     if (b.geometrieFunde.length > 50) zeilen.push(`- … und ${b.geometrieFunde.length - 50} weitere in bericht.json`);
+  }
+
+  if (b.auditFunde?.length) {
+    zeilen.push("", "## AT-03-Audit-Befunde", "");
+    for (const a of b.auditFunde.slice(0, 50)) {
+      zeilen.push(`- \`${a.block}/${a.ort}\` · ${a.grund}: \`${a.element}\` (${a.detail})`);
+    }
+    if (b.auditFunde.length > 50) zeilen.push(`- … und ${b.auditFunde.length - 50} weitere in bericht.json`);
   }
 
   zeilen.push("", "## Übersichtsbilder (`uebersicht/`)", "");
@@ -751,7 +792,11 @@ async function main() {
   const bilderUebersicht = [];
   const fpsMessungen = [];
   const geometrieFunde = [];
+  const auditFunde = [];
+  const auditBloecke = [];
   const konsolenFehler = [];
+  const ausnahmenDatei = new URL("./ui-geometrie.ausnahmen", import.meta.url);
+  const ausnahmen = fs.existsSync(ausnahmenDatei) ? leseAusnahmen(fs.readFileSync(ausnahmenDatei, "utf8")).ausnahmen : [];
 
   let sid;
   const wd = (m, p, b) => wdAnfrage(basis, m, p, b);
@@ -804,19 +849,37 @@ async function main() {
     return datei;
   }
 
+  async function fuehreBlockAuditAus(block, ort) {
+    try {
+      const kontrast = await exec(`return (${pruefeKontrast.toString()})();`);
+      const gelb = await exec(`return (${pruefeTokensUndGelb.toString()})();`);
+      const sprache = await exec(`return (${pruefeSpracheLecks.toString()})();`);
+      if (!Array.isArray(kontrast) || !Array.isArray(gelb) || !Array.isArray(sprache)) {
+        throw new Error(`AT-03-Audit lieferte ungültige Antwort auf ${ort}`);
+      }
+      auditBloecke.push({ block, ort, kontrast: kontrast.length, gelb: gelb.length, sprache: sprache.length });
+      for (const f of kontrast) auditFunde.push({ block, ort, auditor: "kontrast", ...f, grund: `kontrast:${f.grund}` });
+      for (const f of gelb) auditFunde.push({ block, ort, auditor: "gelb", ...f, grund: `gelb:${f.grund}` });
+      for (const f of sprache) auditFunde.push({ block, ort, auditor: "sprache", ...f, grund: `sprache:${f.grund}` });
+    } catch (e) {
+      schritte.push({ abfolge: block, schritt: `AT-03-Audit (${ort})`, ok: false, detail: e.message || String(e) });
+      console.error(`[FEHLER] ${block} · AT-03-Audit (${ort}): ${e.message || e}`);
+    }
+  }
+
   async function zeige(titel) {
-    const id = ANSICHT_IDS[titel];
-    const sel = `${NAV} button[aria-label="${titel}"]`;
-    await warte(`document.querySelector(${JSON.stringify(sel)})`, `Knopf ${titel}`);
+    const id = ANSICHT_IDS[titel] ?? titel;
+    const sel = `${NAV} button[data-ort="${id}"]`;
+    await warte(`document.querySelector(${JSON.stringify(sel)})`, `Knopf ${id}`);
     await exec(`document.querySelector(${JSON.stringify(sel)}).click();`);
-    await warte(`document.querySelector('.shell[data-ansicht="${id}"]')`, `Ansicht ${titel}`);
+    await warte(`document.querySelector('.shell[data-ansicht="${id}"]')`, `Ansicht ${id}`);
     await pause(800);
   }
 
   async function reloadUndWarte() {
     await exec(`window.__vorReload = true; location.reload();`);
     await warte(
-      `!window.__vorReload && document.querySelector('${NAV} button[aria-label="Cortex"]')`,
+      `!window.__vorReload && document.querySelector('${NAV} button[data-ort="faecher"]')`,
       "Reload abgeschlossen",
       30000,
     );
@@ -855,6 +918,13 @@ async function main() {
     await pause(400);
   }
 
+  async function klickTestId(testId) {
+    const sel = `[data-testid="${testId}"]`;
+    await warte(`document.querySelector(${JSON.stringify(sel)})`, `Element ${testId}`);
+    await exec(`const el = document.querySelector(${JSON.stringify(sel)}); el.scrollIntoView({ block: "center" }); el.click();`);
+    await pause(350);
+  }
+
   async function sammleFehler() {
     const liste = await exec("const f = window.__lernTestFehler || []; window.__lernTestFehler = []; return f;").catch(() => []);
     for (const e of liste) konsolenFehler.push(e);
@@ -884,7 +954,7 @@ async function main() {
       thema,
     );
     await warte(
-      `!window.__vorReload && document.documentElement.dataset.theme === ${JSON.stringify(thema)} && document.querySelector('${NAV} button[aria-label="Cortex"]')`,
+      `!window.__vorReload && document.documentElement.dataset.theme === ${JSON.stringify(thema)} && document.querySelector('${NAV} button[data-ort="faecher"]')`,
       "Vault geladen",
       30000,
     );
@@ -1018,12 +1088,11 @@ async function main() {
           }
         }
         // Live toggle Hell <-> Dunkel without reload
-        await exec(`document.querySelector('[data-testid="einstellungen-darstellung"]')?.click();`);
-        await pause(300);
-        await klickButtonText("Dunkel");
+        await klickTestId("einstellungen-darstellung");
+        await klickTestId("darstellung-thema-dunkel");
         const dunkel = await exec(`return document.documentElement.dataset.theme;`);
         await bild("A-einstellungen-dunkel-live", "einstellungen-dunkel");
-        await klickButtonText("Hell");
+        await klickTestId("darstellung-thema-hell");
         const hell = await exec(`return document.documentElement.dataset.theme;`);
         if (dunkel !== "dunkel" || hell !== "hell") throw new Error(`Thema-Wechsel fehlgeschlagen (${dunkel} → ${hell})`);
 
@@ -1034,6 +1103,7 @@ async function main() {
         }
         return `${EINSTELLUNGEN_SEITEN.length} Seiten geprüft, ${boegen.length} Übersichtsbögen, Live Hell↔Dunkel ok`;
       });
+      await fuehreBlockAuditAus("A", "einstellungen");
     }
 
     // Abfolge B: Strukturierter Tutor (B1–B4), 2-Spalten-Übung, Whiteboard+FPS & Esc
@@ -1153,6 +1223,7 @@ async function main() {
         if (z.dialoge.length > 0) throw new Error(`Offene Dialoge nach Esc: ${z.dialoge.join(", ")}`);
         return "0 blockierende Overlays nach Esc";
       });
+      await fuehreBlockAuditAus("B", "tutor");
     }
 
     // Abfolge C: Alle 21 Kachel-Vorlagen + WebGL 2D↔3D + Canvas-Pixelcheck + 3-Schritt-Minilektion
@@ -1162,9 +1233,9 @@ async function main() {
 
       await pruefe("C", "Alle 21 Kachel-Vorlagen (KaTeX, 0-Dummy, 2×2-Kontaktbögen)", async () => {
         await zeige("Einstellungen");
-        await exec(`document.querySelector('[data-testid="einstellungen-werkstatt"]')?.click();`);
-        await pause(600);
-        await klickButtonText("Vorlagen-Katalog", ".cw-tabs");
+        await klickTestId("einstellungen-werkstatt");
+        await pause(300);
+        await klickTestId("cw-tab-vorlagen");
         await warte(`document.querySelectorAll('.cw-vorlage-karte').length >= 21`, "21 Vorlagen im Katalog");
 
         const anzahl = await exec(`return document.querySelectorAll('.cw-vorlage-karte').length;`);
@@ -1176,7 +1247,7 @@ async function main() {
           await pause(280);
           const check = await exec(VORLAGE_DETAIL_PRUEF_SCRIPT);
           if (!check?.ok) throw new Error(`Vorlage #${i + 1} (${titel}): ${check?.grund}`);
-          kachelBilder.push(await bild(`C-kachel-${String(i + 1).padStart(2, "0")}`, "kacheln", false));
+          kachelBilder.push(await bild(`C-kachel-${String(i + 1).padStart(2, "0")}`, "kacheln", true));
         }
 
         const boegen = gruppiereKontaktboegen(kachelBilder, 4);
@@ -1215,7 +1286,7 @@ async function main() {
       });
 
       await pruefe("C", "3-Schritt-Minilektion (1 → 2 → 3 → Neustart)", async () => {
-        await klickButtonText("Admin-A/B-Training", ".cw-tabs");
+        await klickTestId("cw-tab-ab");
         await klickButtonText("Minilektionen (G1+G2)");
         await warte(`document.querySelector('.cw-regie-drehbuch')`, "Minilektion-Bühne");
         const aktiverSchritt = () =>
@@ -1234,34 +1305,35 @@ async function main() {
         if (!neustart.includes("Schritt 1")) throw new Error(`Neustart kehrte nicht zu Schritt 1 zurück: "${neustart}"`);
         return `Minilektion 1 → 2 → 3 → Neustart ok`;
       });
+      await fuehreBlockAuditAus("C", "kacheln");
     }
 
     // Abfolge D: 90°-Flowchart (Tutor-Werkstatt, #2201), Esc & alle Werkstatt-Reiter
     if (soll("D")) {
       await pruefe("D", "Tutor-Werkstatt → 90°-Flowchart (FPS) → Esc zurück zur Übersicht", async () => {
         await zeige("Einstellungen");
-        await exec(`document.querySelector('[data-testid="einstellungen-werkstatt"]')?.click();`);
+        await klickTestId("einstellungen-werkstatt");
         await warte(`document.querySelector('[data-testid="tutor-werkstatt"] .cw-tabs')`, "Tutor-Werkstatt Reiter");
 
-        await klickButtonText("Flowchart", '[data-testid="tutor-werkstatt"] .cw-tabs');
+        await klickTestId("cw-tab-whiteboard");
         await warte(`document.querySelector('[aria-label="Interaktiver 90°-Flowchart-Canvas"]')`, "90°-Flowchart");
         const fps = await missFps("D-flowchart", 1200);
         await bild("D-werkstatt-flowchart", "werkstatt-flowchart");
         await taste("Escape");
 
-        await klickButtonText("Übersicht", '[data-testid="tutor-werkstatt"] .cw-tabs');
-        await warte(`document.querySelector('[data-testid="tutor-werkstatt"] .cw-tabs button[aria-selected="true"]')?.textContent?.includes("Übersicht")`, "Übersicht nach Flowchart");
+        await klickTestId("cw-tab-uebersicht");
+        await warte(`document.querySelector('[data-testid="cw-tab-uebersicht"][aria-selected="true"]')`, "Übersicht nach Flowchart");
         return `90°-Flowchart ok (FPS ${fps.fps}, p95=${fps.p95Ms} ms), Esc → Übersicht`;
       });
 
       await pruefe("D", "Alle Werkstatt-Reiter echt anklicken & aktivieren", async () => {
         await zeige("Einstellungen");
-        await exec(`document.querySelector('[data-testid="einstellungen-werkstatt"]')?.click();`);
+        await klickTestId("einstellungen-werkstatt");
         await warte(`document.querySelector('[data-testid="tutor-werkstatt"] .cw-tabs')`, "Tutor-Werkstatt Reiter");
         const fehlend = [];
         for (const reiter of WERKSTATT_REITER) {
           const aktiv = await exec(
-            `const b = [...document.querySelectorAll('[data-testid="tutor-werkstatt"] .cw-tabs button')].find((el) => el.textContent?.includes(arguments[0]));
+            `const b = document.querySelector('[data-testid="cw-tab-' + arguments[0] + '"]');
              if (!b) return false;
              b.click();
              return true;`,
@@ -1272,8 +1344,7 @@ async function main() {
           } else {
             await pause(350);
             const selected = await exec(
-              `const b = [...document.querySelectorAll('[data-testid="tutor-werkstatt"] .cw-tabs button')].find((el) => el.textContent?.includes(arguments[0]));
-               return b?.getAttribute("aria-selected") === "true";`,
+              `return document.querySelector('[data-testid="cw-tab-' + arguments[0] + '"]')?.getAttribute("aria-selected") === "true";`,
               reiter,
             );
             if (!selected) fehlend.push(`${reiter} (nicht aktiv)`);
@@ -1285,16 +1356,17 @@ async function main() {
         }
         return `${WERKSTATT_REITER.length}/${WERKSTATT_REITER.length} Werkstatt-Reiter echt geöffnet`;
       });
+      await fuehreBlockAuditAus("D", "werkstatt");
     }
 
     // Abfolge E: A/B-Training (Individuell & Admin) + echte Tauri-Persistenz + Reload
     if (soll("E")) {
       await pruefe("E", "Individuelles A/B-Training → g3-ab-praeferenzen.json + Reload", async () => {
         await zeige("Einstellungen");
-        await exec(`document.querySelector('[data-testid="einstellungen-werkstatt"]')?.click();`);
+        await klickTestId("einstellungen-werkstatt");
         await warte(`document.querySelector('[data-testid="tutor-werkstatt"] .cw-tabs')`, "Tutor-Werkstatt");
         // Weg über den Übersicht-Knopf, damit auch er geprüft ist (#2201)
-        await klickButtonText("Übersicht", '[data-testid="tutor-werkstatt"] .cw-tabs');
+        await klickTestId("cw-tab-uebersicht");
         await klickButtonText("Individuelles A/B öffnen", '[data-testid="tutor-werkstatt"]');
         await warte(`document.querySelector('.cw-ab-karte')`, "Individuelle A/B-Karten");
         await exec(`document.querySelector('.cw-ab-karte')?.click();`);
@@ -1314,9 +1386,9 @@ async function main() {
 
       await pruefe("E", "Admin-A/B-Training (alle 3 Modi) → CW-L2 g2-kalibrierung.json + Reload", async () => {
         await zeige("Einstellungen");
-        await exec(`document.querySelector('[data-testid="einstellungen-werkstatt"]')?.click();`);
+        await klickTestId("einstellungen-werkstatt");
         await warte(`document.querySelector('[data-testid="tutor-werkstatt"] .cw-tabs')`, "Tutor-Werkstatt");
-        await klickButtonText("Admin-A/B-Training", ".cw-tabs");
+        await klickTestId("cw-tab-ab");
         await warte(`document.querySelector('[role="tablist"][aria-label="Was im Admin-A/B trainiert wird"]')`, "Admin-A/B Modi");
 
         for (const modusLabel of ["Einzel-Kacheln (G2)", "Wann / Wo / Wie (G1-Regie)", "Minilektionen (G1+G2)"]) {
@@ -1343,6 +1415,7 @@ async function main() {
         }
         return `Alle 3 Admin-Modi ok, g2-kalibrierung.json über Tauri gespeichert (${Object.keys(g2Nach.eintraege).length} Einträge) & nach Reload erhalten`;
       });
+      await fuehreBlockAuditAus("E", "werkstatt");
     }
 
     // Abfolge F: Alt-Regressionen, Dateien/Abgleich-Fehler, Tutor-Leereingabe, Feedback+Esc & Null-Gelb
@@ -1414,7 +1487,7 @@ async function main() {
 
         const eingangPfad = path.join(VAULT, "eingang");
         const vorher = fs.existsSync(eingangPfad) ? fs.readdirSync(eingangPfad).length : 0;
-        await exec(`document.querySelector('button[aria-label="Feedback"]')?.click();`);
+        await exec(`document.querySelector('[data-testid="feedback-symbol"]')?.click();`);
         await pause(400);
         await taste("Escape");
         const nachher = fs.existsSync(eingangPfad) ? fs.readdirSync(eingangPfad).length : 0;
@@ -1429,6 +1502,7 @@ async function main() {
         }
         return `0 Treffer in ${DIST}`;
       });
+      await fuehreBlockAuditAus("F", "faecher");
     }
   } finally {
     await sammleFehler();
@@ -1442,6 +1516,9 @@ async function main() {
     bilderUebersicht,
     fpsMessungen,
     geometrieFunde,
+    auditFunde,
+    auditBloecke,
+    ausnahmen,
     konsolenFehler,
     gestartet,
     beendet,

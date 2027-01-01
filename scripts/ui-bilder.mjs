@@ -15,6 +15,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { bericht, bewerte, geometrie, GRUENDE, KAPUTT, LEER_DETAILS, leseAusnahmen } from "./ui-geometrie.mjs";
+import { pruefeKontrast } from "./ui-audits/kontrast.mjs";
+import { pruefeSpracheLecks } from "./ui-audits/sprache-leck.mjs";
+import { pruefeTokensUndGelb } from "./ui-audits/tokens-gelb.mjs";
 
 const arg = (name, standard) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -27,9 +30,13 @@ const AUSNAHMEN = arg("geometrie");
 const SELBSTTEST = process.argv.includes("--selbsttest");
 const BASIS = `http://127.0.0.1:${arg("port", "4444")}`;
 const THEMEN = ["hell", "dunkel"];
-// 800 is the minWidth from tauri.conf.json; the check uses the widths the user named (11. 11.).
-const BREITEN = AUSNAHMEN ? [1024, 1280, 1920] : [800, 1280, 1920];
-const HOEHE = 900;
+export const VIEWPORTS = [
+  [1920, 1080],
+  [1280, 720],
+  [800, 720],
+];
+export const KERN_ANSICHTEN = ["heute", "dateien", "faecher", "einstellungen", "tutor", "gehirn"];
+const SELBSTTEST_HOEHE = 900;
 
 async function wd(methode, pfad, body) {
   const r = await fetch(BASIS + pfad, {
@@ -58,43 +65,60 @@ async function warte(ausdruck, was, ms = 15000) {
 }
 
 const NAV = "header.kopfzeile";
-const ANSICHT_IDS = {
-  Dateien: "dateien",
-  Cortex: "faecher",
-  Bau: "bau",
-  Einstellungen: "einstellungen",
-  Tutor: "tutor",
-};
+const knopf = (ort) => `document.querySelector('${NAV} button[data-ort="${ort}"]')`;
 
-const knopf = (t) => `document.querySelector('${NAV} button[aria-label="${t}"]')`;
-
-/** Opens a view from the header (or Ctrl+9 for Bau, which left the header in CW-1). */
-async function zeige(titel) {
-  const id = ANSICHT_IDS[titel];
-  if (titel === "Bau") {
+/** Opens a view via language-independent `data-ort` (or Ctrl+9 for Bau). */
+async function zeige(ort) {
+  if (ort === "bau") {
     await js(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "9", ctrlKey: true }));`);
   } else {
     // Waits instead of clicking blindly: right after a reload the header is still being built (#809).
-    await warte(knopf(titel), `Knopf ${titel}`);
-    await js(`${knopf(titel)}.click();`);
+    await warte(knopf(ort), `Knopf ${ort}`);
+    await js(`${knopf(ort)}.click();`);
   }
-  await warte(`document.querySelector('.shell[data-ansicht="${id}"]')`, `Ansicht ${titel} (${id})`);
+  await warte(`document.querySelector('.shell[data-ansicht="${ort}"]')`, `Ansicht ${ort}`);
   // Views load their data from the core after mounting; give them a moment to fill.
   await pause(1200);
 }
 
-// Measured layout faults next to each picture (scripts/ui-geometrie.mjs).
+/** Switches UI language in-session via AT-02 data-testids without reload. */
+async function wechsleSprache(sprache) {
+  await zeige("einstellungen");
+  await warte(`document.querySelector('[data-testid="einstellungen-darstellung"]')`, "Einstellungen Darstellung");
+  await js(`document.querySelector('[data-testid="einstellungen-darstellung"]').click();`);
+  await warte(`document.querySelector('[data-testid="darstellung-sprache-${sprache}"]')`, `Sprach-Knopf ${sprache}`);
+  await js(`document.querySelector('[data-testid="darstellung-sprache-${sprache}"]').click();`);
+  await warte(`document.documentElement.lang === ${JSON.stringify(sprache)}`, `Sprache ${sprache} aktiv`);
+  await pause(400);
+}
+
+// Measured layout & AT-03 audit scripts executed inside the live page.
 const MESSUNG = `return (${geometrie.toString()})(arguments[0]);`;
+const AUDIT_KONTRAST = `return (${pruefeKontrast.toString()})();`;
+const AUDIT_GELB = `return (${pruefeTokensUndGelb.toString()})();`;
+const AUDIT_SPRACHE = `return (${pruefeSpracheLecks.toString()})();`;
 
 const befunde = [];
 
-async function bild(name, ansicht, breite, thema, popoverSelektor = null) {
+async function bild(name, ansicht, breite, thema, popoverSelektor = null, { mitAudits = false, lang = "de" } = {}) {
   const png = await wd("GET", `/session/${sid}/screenshot`);
   const datei = path.join(AUS, `${name}.png`);
   fs.writeFileSync(datei, Buffer.from(png, "base64"));
   const funde = await js(MESSUNG, popoverSelektor);
-  fs.writeFileSync(path.join(AUS, `${name}.json`), JSON.stringify(funde, null, 2) + "\n");
-  for (const f of funde) befunde.push({ ansicht, breite, thema, ...f });
+  const eintraege = [...funde];
+  if (mitAudits) {
+    const kontrast = await js(AUDIT_KONTRAST);
+    const gelb = await js(AUDIT_GELB);
+    const sprache = await js(AUDIT_SPRACHE);
+    if (!Array.isArray(kontrast) || !Array.isArray(gelb) || !Array.isArray(sprache)) {
+      throw new Error(`AT-03-Audit lieferte ungültige Antwort auf ${ansicht}`);
+    }
+    for (const f of kontrast) eintraege.push({ ...f, grund: `kontrast:${f.grund}` });
+    for (const f of gelb) eintraege.push({ ...f, grund: `gelb:${f.grund}` });
+    for (const f of sprache) eintraege.push({ ...f, grund: `sprache:${f.grund}` });
+  }
+  fs.writeFileSync(path.join(AUS, `${name}.json`), JSON.stringify(eintraege, null, 2) + "\n");
+  for (const f of eintraege) befunde.push({ ansicht, breite, thema: `${thema}/${lang}`, ...f });
   console.log(datei);
 }
 
@@ -147,7 +171,7 @@ async function zeile(name) {
 
 /** True only on the freshly loaded page: marker gone, theme applied, header with Cortex built. */
 export const nachReload = (thema) =>
-  `!window.__vorReload && document.documentElement.dataset.theme === ${JSON.stringify(thema)} && ${knopf("Cortex")}`;
+  `!window.__vorReload && document.documentElement.dataset.theme === ${JSON.stringify(thema)} && ${knopf("faecher")}`;
 
 async function sitzung(thema) {
   sid = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: APP } } } })).sessionId;
@@ -158,6 +182,7 @@ async function sitzung(thema) {
     `localStorage.setItem("lern.letzterVault", arguments[0]);
      // Without movement: no start animation over the pictures, and nothing is caught half-way.
      localStorage.setItem("lern.darstellung", JSON.stringify({ thema: arguments[1], wenigerBewegung: true }));
+     localStorage.setItem("lern.appSprache", "de");
      // Mark the "Was ist neu" popup as seen so it does not cover the measured views (#2444).
      localStorage.setItem("lern.neuGesehenVersion", "99.99.99");
      window.__vorReload = true;
@@ -178,15 +203,18 @@ async function sitzung(thema) {
 async function durchgang(thema) {
   await sitzung(thema);
   try {
-    for (const breite of BREITEN) {
-      await wd("POST", `/session/${sid}/window/rect`, { width: breite, height: HOEHE });
+    for (const [breite, hoehe] of VIEWPORTS) {
+      await wd("POST", `/session/${sid}/window/rect`, { width: breite, height: hoehe });
       await pause(500);
-      const n = (s) => `${s}-${breite}-${thema}`;
+      const n = (s, lang = "de") => (lang === "de" ? `${s}-${breite}-${thema}` : `${s}-${breite}-${thema}-${lang}`);
+      // Core view: Home (heute)
+      await zeige("heute");
+      await bild(n("0-heute"), "heute", breite, thema, null, { mitAudits: true, lang: "de" });
       // Dateien (0.5, D5): the tree, a PDF and a plain Markdown file.
-      await zeige("Dateien");
+      await zeige("dateien");
       // The example has no tutor ready, so the field shows the short hint; measure the longest one it gets.
       await js(`document.querySelector('[data-testid="frei-feld"]').placeholder = "Frag etwas zu deinen Dateien, oder / für Befehle";`);
-      await bild(n("1-dateien"), "dateien", breite, thema);
+      await bild(n("1-dateien"), "dateien", breite, thema, null, { mitAudits: true, lang: "de" });
       await leistenBild(n("1-dateien-kopfzeile"));
       // The tree keeps what was open over a change of page; `zeile` opens a folder only if it is shut.
       await zeile("Mechanik");
@@ -204,8 +232,8 @@ async function durchgang(thema) {
       await js(`document.querySelector('.explorer-neu-knopf[aria-expanded="true"]')?.click();`);
       // From 1000 px the bar is a column with the field in its own row: the commands must open above it.
       await befehleBild(n("1e-dateien-befehle"), "dateien-befehle", breite, thema);
-      await zeige("Cortex");
-      await bild(n("2-faecher"), "faecher", breite, thema);
+      await zeige("faecher");
+      await bild(n("2-faecher"), "faecher", breite, thema, null, { mitAudits: true, lang: "de" });
       // P1 (0.8.56): the plan wizard from the Cortex header (Home opens the same), step 1 of "update".
       const updaten = `[...document.querySelectorAll('[data-testid="plan-wizard"] button')].find((b) => b.textContent === "Bestehenden Stand updaten")`;
       await js(`document.querySelector('[data-testid="plan-wizard-oeffnen"]').click();`);
@@ -215,7 +243,9 @@ async function durchgang(thema) {
       await bild(n("2b-plan-assistent"), "plan-assistent", breite, thema, ".plan-wizard");
       await js(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));`);
       await warte(`!document.querySelector('[data-testid="plan-wizard"]')`, "Plan-Assistent geschlossen");
-      await zeige("Bau");
+      await zeige("gehirn");
+      await bild(n("3-gehirn"), "gehirn", breite, thema, null, { mitAudits: true, lang: "de" });
+      await zeige("bau");
       // The pages of Bau; it remembers the page, so Stand is clicked first, too.
       for (const [seite, name] of [["stand", "9-bau"], ["neuerungen", "9e-bau-neuerungen"], ["ideen", "9b-bau-ideen"], ["feedback", "9c-bau-feedback"], ["einblick", "9d-bau-einblick"]]) {
         await js(`document.querySelector('[data-testid="bau-${seite}"]').click();`);
@@ -223,10 +253,10 @@ async function durchgang(thema) {
         await bild(n(name), "bau", breite, thema);
       }
       // Hans' bar in Cortex with its commands open (UI-G-2): typed into the field like a key.
-      await zeige("Cortex");
+      await zeige("faecher");
       await befehleBild(n("5-leiste-befehle"), "leiste-befehle", breite, thema);
-      await zeige("Einstellungen");
-      await bild(n("6-einstellungen"), "einstellungen", breite, thema);
+      await zeige("einstellungen");
+      await bild(n("6-einstellungen"), "einstellungen", breite, thema, null, { mitAudits: true, lang: "de" });
       // Verbindungen & MCP (Daten merged into Dateien below, CW-1).
       await js(`document.querySelector('[data-testid="einstellungen-verbindungen"]').click();`);
       await pause(800);
@@ -245,11 +275,11 @@ async function durchgang(thema) {
       await pause(800);
       await bild(n("6e-einstellungen-dateien-ordner"), "einstellungen", breite, thema);
       await js(`document.querySelector('[data-testid="einstellungen-darstellung"]').click();`);
-      await zeige("Tutor");
-      await bild(n("7-tutor-seite"), "tutor-seite", breite, thema);
+      await zeige("tutor");
+      await bild(n("7-tutor-seite"), "tutor-seite", breite, thema, null, { mitAudits: true, lang: "de" });
       // The PDF beside the whiteboard (0.6, A8): "Dateien" in the head opens his PDFs, then one of them.
       // From the second width on it brings that PDF back at once. It toggles (4. 12.), so only click while closed.
-      await js(`const b = document.querySelector('.wb-kopf [aria-label="Dateien"]'); if (b.getAttribute('aria-pressed') !== 'true') b.click();`);
+      await js(`const b = document.querySelector('.wb-kopf [aria-label="Dateien"]'); if (b && b.getAttribute('aria-pressed') !== 'true') b.click();`);
       await pause(1200);
       await bild(n("7b-tutor-pdf-wahl"), "tutor-pdf", breite, thema);
       await js(`document.querySelector('.wb-pdf-wahl button')?.click();`);
@@ -257,7 +287,7 @@ async function durchgang(thema) {
       await bild(n("7c-tutor-pdf"), "tutor-pdf", breite, thema);
       // A note at a place in the PDF (0.6, P2): set once, later runs open the one that is there.
       await js(`if (document.querySelector('.pdf-notiz-marke')) { document.querySelector('.pdf-notiz-marke').click(); return; }
-        [...document.querySelectorAll('.pdf-leiste button')].find((b) => (b.getAttribute("aria-label") ?? b.textContent).startsWith("Notiz")).click();`);
+        [...document.querySelectorAll('.pdf-leiste button')].find((b) => (b.getAttribute("aria-label") ?? b.textContent).startsWith("Notiz"))?.click();`);
       await warte(`document.querySelector('.pdf-notiz-marke') || document.querySelector('.pdf-notiz-flaeche')`, "PDF-Notiz bereit");
       if (await js(`return !!document.querySelector('.pdf-notiz-flaeche');`)) {
         await js(`document.querySelector('.pdf-notiz-flaeche').click();`);
@@ -274,10 +304,18 @@ async function durchgang(thema) {
       );
       await bild(n("7c2-tutor-pdf-notiz"), "tutor-pdf", breite, thema);
       await js(`document.querySelector('.pdf-notiz-marke')?.click();`);
-      await js(`document.querySelector('button[aria-label="Nach links"]').click();`);
+      await js(`document.querySelector('button[aria-label="Nach links"]')?.click();`);
       await pause(500);
       await bild(n("7d-tutor-pdf-links"), "tutor-pdf", breite, thema);
-      await js(`const k = (t) => document.querySelector('button[aria-label="' + t + '"]'); k("Nach rechts").click(); k("Schließen").click();`);
+      await js(`const k = (t) => document.querySelector('button[aria-label="' + t + '"]'); k("Nach rechts")?.click(); k("Schließen")?.click();`);
+
+      // In-session switch to English on all 6 core views including AT-03 audits.
+      await wechsleSprache("en");
+      for (const ort of KERN_ANSICHTEN) {
+        await zeige(ort);
+        await bild(n(`en-${ort}`, "en"), ort, breite, thema, null, { mitAudits: true, lang: "en" });
+      }
+      await wechsleSprache("de");
     }
   } finally {
     await wd("DELETE", `/session/${sid}`).catch(() => {});
@@ -290,7 +328,7 @@ async function durchgang(thema) {
 async function selbsttest() {
   await sitzung("hell");
   try {
-    await wd("POST", `/session/${sid}/window/rect`, { width: 1024, height: HOEHE });
+    await wd("POST", `/session/${sid}/window/rect`, { width: 1024, height: SELBSTTEST_HOEHE });
     await pause(500);
     // Replaces the app's page; the app's own CSS stays, as it would for a real view.
     await js(`document.body.innerHTML = arguments[0]; document.body.style.overflow = "visible";`, KAPUTT);
@@ -321,6 +359,25 @@ async function selbsttest() {
   }
 }
 
+const AUDIT_PRAEFIXE = ["kontrast:", "gelb:", "sprache:"];
+
+/** Splits geometry findings (fail-closed) from AT-03 audit findings (report-only in ui-bilder). */
+export function trenneBefunde(alle) {
+  const geometrieBefunde = [];
+  const auditBefunde = [];
+  const zaehler = { kontrast: 0, gelb: 0, sprache: 0 };
+  for (const b of alle) {
+    const praefix = AUDIT_PRAEFIXE.find((p) => b.grund?.startsWith(p));
+    if (praefix) {
+      auditBefunde.push(b);
+      zaehler[praefix.slice(0, -1)] += 1;
+    } else {
+      geometrieBefunde.push(b);
+    }
+  }
+  return { geometrieBefunde, auditBefunde, zaehler };
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   if (!APP || !VAULT || !AUS) {
     console.error("Aufruf: node scripts/ui-bilder.mjs --app <lern-app> --vault <vault-kopie> --aus <ordner> [--geometrie <ausnahmen> | --selbsttest]");
@@ -341,13 +398,18 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     for (const thema of THEMEN) await durchgang(thema);
     fs.writeFileSync(path.join(AUS, "befunde.json"), JSON.stringify(befunde, null, 2) + "\n");
     if (liste) {
-      const { neu, ungenutzt } = bewerte(befunde, liste.ausnahmen);
+      const { geometrieBefunde, auditBefunde, zaehler } = trenneBefunde(befunde);
+      console.log(
+        `AT-03 Report-Only: ${auditBefunde.length} Befunde (kontrast: ${zaehler.kontrast}, gelb: ${zaehler.gelb}, sprache: ${zaehler.sprache})`,
+      );
+      if (auditBefunde.length) console.log(bericht(auditBefunde).join("\n"));
+      const { neu, ungenutzt } = bewerte(geometrieBefunde, liste.ausnahmen);
       if (neu.length) console.error(`UI-Geometrie: ${neu.length} neue Befunde\n${bericht(neu).join("\n")}`);
       for (const a of ungenutzt) {
         console.error(`UI-Geometrie: Ausnahme in Zeile ${a.zeile} greift nicht mehr, bitte streichen: ${a.grund} | ${a.ansicht} | ${a.element}`);
       }
       if (neu.length || ungenutzt.length) process.exit(1);
-      console.log(`UI-Geometrie OK (${befunde.length} Messpunkte durch ${liste.ausnahmen.length} Ausnahmen gedeckt).`);
+      console.log(`UI-Geometrie OK (${geometrieBefunde.length} Messpunkte durch ${liste.ausnahmen.length} Ausnahmen gedeckt).`);
     }
   } catch (e) {
     console.error(`Fehler: ${e.message}`);

@@ -97,7 +97,7 @@ chmod 700 "$TMP/xdg/runtime"
 env DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null/kein-bus LERN_APP_DATEN="$TMP/daten" XDG_DATA_HOME="$TMP/xdg/data" XDG_CONFIG_HOME="$TMP/xdg/config" \
   XDG_CACHE_HOME="$TMP/xdg/cache" XDG_RUNTIME_DIR="$TMP/xdg/runtime" \
   http_proxy="" https_proxy="" all_proxy="" HTTP_PROXY="" HTTPS_PROXY="" ALL_PROXY="" NO_PROXY="*" no_proxy="*" \
-  xvfb-run -a -s "-screen 0 2000x1100x24" bash -c '
+  xvfb-run -a -s "-screen 0 2000x1200x24" bash -c '
     # Runs at the same time on one PC race for ports: a driver that lost its port either exits
     # (tauri-driver) or keeps going and forwards to the other run'"'"'s WebKitWebDriver ("Maximum number
     # of active sessions"). So a pair counts only once both listeners belong to this driver.
