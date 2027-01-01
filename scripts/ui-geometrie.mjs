@@ -14,7 +14,28 @@ export const GRUENDE = {
   leer: "leerer Knopf (kein Text, kein sichtbares Symbol oder kein Name)",
   klein: "Trefferfläche unter 24 × 24 px",
   ragt: "ragt rechts aus dem Fenster (waagrechtes Scrollen)",
+  offscreen: "Bedienelement außerhalb des sichtbaren Bereichs",
+  kollabiert: "kollabierter Bereich (0 px Breite oder Höhe trotz Inhalt)",
+  umbruch_clip: "vertikal abgeschnittener Text (Umbruch-Clipping)",
 };
+
+/** Prefixed AT-03 audit reason keys accepted by leseAusnahmen/bewerte alongside geometry reasons. */
+export const AUDIT_GRUENDE = {
+  "kontrast:text": "Normaltext unter WCAG AA 4,5:1",
+  "kontrast:grosstext": "Großtext unter WCAG AA 3,0:1",
+  "kontrast:platzhalter": "Eingabe-Platzhalter unter WCAG AA",
+  "kontrast:grafik": "Interaktiver Rand oder Icon unter WCAG 1.4.11 (3,0:1)",
+  "gelb:gelb": "Verbotenes gesättigtes Gelb außerhalb Allowlist",
+  "gelb:dev_leck": "Dev-Overlay oder Demo-Artefakt im Live-DOM",
+  "gelb:token_fehlt": "Kern-Token fehlt oder undefinierte var(--*)",
+  "gelb:polaritaet": "Hauptfläche widerspricht Hell/Dunkel-Schema",
+  "sprache:umlaut": "Deutscher Umlaut oder ß in englischer Oberfläche",
+  "sprache:lexikon": "Deutsches UI-Wort in englischer Oberfläche",
+  "sprache:format": "Deutsches Tastatur-, Datums- oder Zeitformat in englischer Oberfläche",
+  "sprache:platzhalter_roh": "Unersetzter Platzhalter, undefined oder NaN",
+};
+
+const ALLE_GRUENDE = { ...GRUENDE, ...AUDIT_GRUENDE };
 
 export function geometrie(popoverSelektor) {
   const befunde = [];
@@ -202,6 +223,64 @@ export function geometrie(popoverSelektor) {
     }
     if (!raus.length) befunde.push({ grund: "ragt", element: "html", text: "", detail: `scrollWidth ${document.documentElement.scrollWidth} > ${innerWidth}` });
   }
+
+  // 7. Offscreen interactive control: positioned outside the visible window area.
+  for (const e of bedienbar) {
+    const r2 = sicht.get(e);
+    if (r2.right <= 1 || r2.left < -2 || r2.left >= innerWidth || (window.scrollY === 0 && r2.top < -2)) {
+      melde("offscreen", e, `außerhalb des Fensters (${Math.round(r2.left)}..${Math.round(r2.right)} px, oben ${Math.round(r2.top)} px)`);
+    }
+  }
+
+  // 8. Collapsed container: 0 px width or height despite non-empty content (outermost only).
+  const kollabiertSkip = new Set([
+    "SCRIPT", "STYLE", "TEMPLATE", "META", "LINK", "NOSCRIPT", "BR", "WBR", "HR",
+    "OPTION", "OPTGROUP", "DATALIST", "SOURCE", "TRACK", "COL", "COLGROUP", "PARAM",
+    "AREA", "BASE", "TITLE", "SLOT", "INPUT", "SVG",
+  ]);
+  const istVerstecktKette = (e) => {
+    for (let p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+      const ps = getComputedStyle(p);
+      if (ps.display === "none" || ps.visibility === "hidden" || Number(ps.opacity) === 0) return true;
+      if (p.tagName === "DETAILS" && !p.open && ![...p.children].some((c) => c.tagName === "SUMMARY" && c.contains(e))) return true;
+      const pr = p.getBoundingClientRect();
+      if (pr.width === 0 || pr.height === 0) return true;
+    }
+    return false;
+  };
+  for (const e of alle) {
+    if (kollabiertSkip.has(e.tagName.toUpperCase())) continue;
+    if (e.closest('[hidden], [aria-hidden="true"], [inert]')) continue;
+    const s = getComputedStyle(e);
+    if (s.display === "none" || s.display === "contents" || s.visibility === "hidden" || Number(s.opacity) === 0) continue;
+    if (s.clip === "rect(0px, 0px, 0px, 0px)" || s.clipPath === "inset(50%)") continue;
+    const r = e.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) continue;
+    const hatText = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+    if (!hatText && e.scrollHeight <= 1 && e.scrollWidth <= 1) continue;
+    if (istVerstecktKette(e)) continue;
+    melde("kollabiert", e, `${Math.round(r.width)} × ${Math.round(r.height)} px bei Inhalt (scroll ${e.scrollWidth} × ${e.scrollHeight} px)`);
+  }
+
+  // 9. Vertical wrap-clipping: wrapped lines extend past the element's clipped vertical padding box.
+  for (const [e] of sicht) {
+    if (["INPUT", "TEXTAREA", "SELECT", "svg"].includes(e.tagName) || e.clientHeight === 0) continue;
+    const s = getComputedStyle(e);
+    if (s.overflowY !== "hidden" && s.overflowY !== "clip") continue;
+    if (s.webkitLineClamp && s.webkitLineClamp !== "none" && (e.getAttribute("title") || e.getAttribute("aria-label"))) continue;
+    if (s.color === "rgba(0, 0, 0, 0)") continue;
+    const r = e.getBoundingClientRect();
+    const oben = r.top + e.clientTop;
+    const unten = oben + e.clientHeight;
+    let ueber = 0;
+    for (const n of e.childNodes) {
+      if (n.nodeType !== 3 || !n.textContent.trim()) continue;
+      bereich.selectNodeContents(n);
+      for (const z of bereich.getClientRects()) ueber = Math.max(ueber, z.bottom - unten, oben - z.top);
+    }
+    if (ueber > 1.5) melde("umbruch_clip", e, `Text ragt ${Math.ceil(ueber)} px vertikal über den Rand`);
+  }
+
   return befunde;
 }
 
@@ -216,8 +295,8 @@ export function leseAusnahmen(inhalt) {
     const z = zeile.trim();
     if (!z || z.startsWith("#")) return;
     const teile = z.split("|").map((t) => t.trim());
-    if (teile.length !== 4 || !teile[3] || !teile[2] || !(teile[0] in GRUENDE)) {
-      fehler.push(`Zeile ${i + 1}: erwartet "grund | ansicht | element | Begründung" mit grund aus ${Object.keys(GRUENDE).join(", ")}`);
+    if (teile.length !== 4 || !teile[3] || !teile[2] || !(teile[0] in ALLE_GRUENDE)) {
+      fehler.push(`Zeile ${i + 1}: erwartet "grund | ansicht | element | Begründung" mit grund aus ${Object.keys(ALLE_GRUENDE).join(", ")}`);
       return;
     }
     ausnahmen.push({ grund: teile[0], ansicht: teile[1], element: teile[2], begruendung: teile[3], zeile: i + 1 });
@@ -251,7 +330,7 @@ export function bericht(befunde) {
     gruppen.get(k).wo.push(`${b.ansicht} ${b.breite} ${b.thema}`);
   }
   return [...gruppen.values()].map(
-    (g) => `- ${GRUENDE[g.grund] ?? g.grund}: ${g.element} „${g.text}“ (${g.detail})\n    in: ${g.wo.join(", ")}`,
+    (g) => `- ${ALLE_GRUENDE[g.grund] ?? g.grund}: ${g.element} „${g.text}“ (${g.detail})\n    in: ${g.wo.join(", ")}`,
   );
 }
 
@@ -282,4 +361,7 @@ export const KAPUTT = `
 <details class="t" style="left:400px; top:10px"><summary>Mehr</summary><button class="t" style="left:0; top:40px; width:60px; height:30px">Drin</button></details>
 <button class="t" style="left:400px; top:50px; width:60px; height:30px">Davor</button>
 <div class="t ragt" style="left:10px; top:300px; width:150vw; height:10px"></div>
+<button class="t offscreen" style="left:-80px; top:340px; width:60px; height:30px">Weg</button>
+<div class="t kollabiert" style="left:10px; top:350px; width:120px; height:0px; overflow:hidden">Verschwundener Inhalt</div>
+<p class="t umbruch_clip" style="left:10px; top:380px; width:90px; height:18px; line-height:18px; overflow:hidden">Eins zwei drei vier fuenf sechs sieben</p>
 `;

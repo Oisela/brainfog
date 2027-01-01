@@ -1,8 +1,9 @@
 # Bekannte, gewollte Funde der UI-Geometrie-Prüfung (scripts/ui-bilder.sh --geometrie).
 # Eine Zeile je Ausnahme: grund | ansicht | element | Begründung
-#   grund:   abgeschnitten, platzhalter, ueberlappung, leer, klein, ragt
-#   ansicht: dateien, dateien-pdf, dateien-md, faecher, bau, leiste-befehle,
-#            einstellungen, tutor-seite, tutor-pdf oder * für alle
+#   grund:   abgeschnitten, platzhalter, ueberlappung, leer, klein, ragt,
+#            offscreen, kollabiert, umbruch_clip (sowie kontrast:*, gelb:*, sprache:*)
+#   ansicht: heute, dateien, dateien-pdf, dateien-md, faecher, bau, leiste-befehle,
+#            einstellungen, tutor-seite, tutor-pdf, tutor, gehirn oder * für alle
 #   element: Teil des gemeldeten Selektors (bei Überlappung „a ↔ b“)
 # Greift eine Ausnahme nicht mehr, schlägt die Prüfung fehl, bis die Zeile gestrichen ist.
 

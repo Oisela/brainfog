@@ -108,7 +108,7 @@ env -u WAYLAND_DISPLAY \
   XDG_RUNTIME_DIR="$TMP/xdg/runtime" \
   http_proxy="" https_proxy="" all_proxy="" HTTP_PROXY="" HTTPS_PROXY="" ALL_PROXY="" \
   NO_PROXY="127.0.0.1,localhost" no_proxy="127.0.0.1,localhost" \
-  xvfb-run -a -s "-screen 0 2000x1100x24" bash -c '
+  xvfb-run -a -s "-screen 0 2000x1200x24" bash -c '
     frei() { ! (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
     eigen() { [ -n "$2" ] && ss -Hltnp "sport = :$1" | grep -q "pid=$2,"; }
     stopp() { [ -n "${TD:-}" ] || return 0; pkill -P "$TD" 2>/dev/null || true; kill "$TD" 2>/dev/null || true; }
