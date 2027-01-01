@@ -115,12 +115,12 @@ test("formatClipMarkdown produces YAML frontmatter, blockquote and optional note
     [
       "---",
       "art: web_clip",
-      "quelle_url: https://example.org/artikel",
+      'quelle_url: "https://example.org/artikel"',
       'titel: "Welle: Dualismus"',
-      "erstellt: 2027-01-01T18:30:00Z",
+      'erstellt: "2027-01-01T18:30:00Z"',
       "tags:",
-      "- physik",
-      "- optik",
+      '- "physik"',
+      '- "optik"',
       "---",
       "",
       "> Zeile 1",
@@ -133,6 +133,31 @@ test("formatClipMarkdown produces YAML frontmatter, blockquote and optional note
       "",
     ].join("\n"),
   );
+});
+
+test("formatClipMarkdown quotes YAML 1.2 edge cases safely", () => {
+  const cases = [
+    ["Kapitel 3:", '"Kapitel 3:"'],
+    ["Issue #42", '"Issue #42"'],
+    ['Zitat "A" \\ B', '"Zitat \\"A\\" \\\\ B"'],
+    ["0x10", '"0x10"'],
+    ["0o77", '"0o77"'],
+    [".inf", '".inf"'],
+    [".nan", '".nan"'],
+  ];
+
+  for (const [titel, expected] of cases) {
+    const md = formatClipMarkdown({
+      url: "https://example.org/a#frag",
+      titel,
+      zitat: "Text\nmit Umbruch",
+      tags: ["0x10", "Issue #42"],
+      zeitstempel: "2027-01-01T18:30:00Z",
+    });
+    assert.ok(md.includes(`titel: ${expected}\n`), `missing ${expected} in:\n${md}`);
+    assert.ok(md.includes('- "0x10"\n'));
+    assert.ok(md.includes('- "Issue #42"\n'));
+  }
 });
 
 test("buildClipFilename and normalizePort behave safely", () => {

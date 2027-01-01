@@ -1,12 +1,10 @@
 import {
   DEFAULT_PORT,
-  buildClipFilename,
   buildClipPayload,
-  formatClipMarkdown,
+  downloadClipMarkdown,
   normalizePort,
+  sendClipToApp,
 } from "./format.js";
-
-const SEND_TIMEOUT_MS = 2500;
 
 const form = document.getElementById("clip-form");
 const titelInput = document.getElementById("titel");
@@ -45,36 +43,6 @@ function collectPayload() {
   });
 }
 
-async function triggerDownload(payload) {
-  const markdown = formatClipMarkdown(payload);
-  const filename = `brainfog-clips/${buildClipFilename(payload)}`;
-  const dataUrl = `data:text/markdown;charset=utf-8,${encodeURIComponent(markdown)}`;
-  await chrome.downloads.download({
-    url: dataUrl,
-    filename,
-    saveAs: false,
-  });
-  return filename;
-}
-
-async function sendToApp(payload, port) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
-  try {
-    const res = await fetch(`http://127.0.0.1:${port}/clip`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    return res.ok;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 portInput.addEventListener("change", async () => {
   const port = normalizePort(portInput.value);
   portInput.value = String(port);
@@ -88,11 +56,11 @@ form.addEventListener("submit", async (event) => {
   try {
     const payload = collectPayload();
     const port = normalizePort(portInput.value);
-    const sent = await sendToApp(payload, port);
+    const sent = await sendClipToApp(payload, port);
     if (sent) {
       setStatus("Gespeichert in Brain Fog / Saved to Brain Fog.", "ok");
     } else {
-      const file = await triggerDownload(payload);
+      const file = await downloadClipMarkdown(payload);
       setStatus(
         `App nicht erreichbar – als ${file} geladen (fuer eingang/web-clips/).`,
         "ok",
@@ -110,7 +78,7 @@ downloadBtn.addEventListener("click", async () => {
   downloadBtn.disabled = true;
   try {
     const payload = collectPayload();
-    const file = await triggerDownload(payload);
+    const file = await downloadClipMarkdown(payload);
     setStatus(`Geladen: ${file} (fuer eingang/web-clips/).`, "ok");
   } catch (err) {
     setStatus(err.message || String(err), "error");

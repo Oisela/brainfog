@@ -185,20 +185,8 @@ export function buildClipPayload(input) {
 }
 
 function yamlScalar(value) {
-  const str = String(value);
-  // Quote anything that could be misinterpreted by a YAML parser.
-  if (
-    !str ||
-    /^[-?:,[\]{}#&*!|>'"%@`]|[:#]\s|^\s|\s$/.test(str) ||
-    /^(true|false|yes|no|null|~)$/i.test(str) ||
-    /^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(str) ||
-    str.includes("\n") ||
-    str.includes('"') ||
-    str.includes("\\")
-  ) {
-    return `"${str.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-  }
-  return str;
+  // Double-quoted JSON strings are valid YAML 1.2 for every string value.
+  return JSON.stringify(String(value));
 }
 
 /**
@@ -251,4 +239,40 @@ export function randomShortId() {
   const bytes = new Uint8Array(4);
   globalThis.crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Sends a validated clip payload to the local Brain Fog HTTP endpoint.
+ */
+export async function sendClipToApp(payload, port = DEFAULT_PORT, timeoutMs = 2500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`http://127.0.0.1:${normalizePort(port)}/clip`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Downloads a validated clip as a Markdown file for `<vault>/eingang/web-clips/`.
+ */
+export async function downloadClipMarkdown(payload) {
+  const markdown = formatClipMarkdown(payload);
+  const filename = `brainfog-clips/${buildClipFilename(payload)}`;
+  const dataUrl = `data:text/markdown;charset=utf-8,${encodeURIComponent(markdown)}`;
+  await chrome.downloads.download({
+    url: dataUrl,
+    filename,
+    saveAs: false,
+  });
+  return filename;
 }
