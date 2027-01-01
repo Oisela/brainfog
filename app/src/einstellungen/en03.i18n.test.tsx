@@ -2,10 +2,11 @@
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { einstellungenSuche } from "../ansichten/Einstellungen";
+import { einstellungenSuche, terminStand } from "../ansichten/Einstellungen";
 import { VaultContext } from "../vault";
 import type { ArtWahl, Verbindungen } from "../tutor/verbindungen";
 import { setzeAppSprache } from "./appSprache";
+import type { EinstellungenDateienApi } from "./dateien";
 import { DecisionRouterEinstellung } from "./DecisionRouterEinstellung";
 import { EntwicklerEinstellung } from "./EntwicklerEinstellung";
 import { FallbackEinstellung } from "./FallbackEinstellung";
@@ -14,12 +15,19 @@ import { GeraetEinstellung } from "./GeraetEinstellung";
 import { GeraeteWahl, type GeraeteApi } from "./GeraeteWahl";
 import { GespeichertRahmen } from "./gespeichert";
 import { InspektorEinstellung } from "./InspektorEinstellung";
+import { aktionText, plattformName } from "./mcp";
+import { BackupAnzeige, SyncAnzeige } from "./SeiteDaten";
+import { SeiteDateien } from "./SeiteDateien";
 import { KalenderEinstellung, WetterEinstellung } from "./SeiteHeute";
+import { KartenGrenzenEinstellung, LernzeitAnzeige, PausenEinstellung, Tagesgrenze } from "./SeiteLernen";
+import { McpAnzeige } from "./SeiteMcp";
 import { SeiteSchreiben } from "./SeiteSchreiben";
+import { SeiteSprache, type StimmeApi } from "./SeiteSprache";
 import { bereichText, LernstandZuruecksetzen, tagText, vorschauZeilen } from "./Zuruecksetzen";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke, isTauri: () => false }));
+vi.mock("../pdfquellen/PdfOrdner", () => ({ PdfOrdner: () => null }));
 
 const ARTEN: ArtWahl[] = [
   { art: "claude-abo", name: "Claude", modelle: [{ id: "sonnet", name: "Sonnet", hinweis: "" }] },
@@ -73,17 +81,25 @@ beforeEach(() => {
     if (cmd === "faecher_uebersicht") return { faecher: [] };
     if (cmd === "zuruecksetzen_liste") return [];
     if (cmd === "zuruecksetzen_vorschlaege") return [];
+    if (cmd === "tagesgrenze_lesen") return 60;
+    if (cmd === "lernzeit_heute") return { minuten: 30, grenze_min: 60, erreicht: false };
+    if (cmd === "pomodoro_lesen") return { an: true, arbeit_min: 25, pause_min: 5 };
+    if (cmd === "karten_grenzen_lesen") return { minuten: 20, neue: 15, mc_richtig: 2 };
     return null;
   });
 });
 
 afterEach(async () => {
-  await act(async () => {
-    root.unmount();
-  });
-  ziel.remove();
-  localStorage.clear();
-  vi.clearAllMocks();
+  try {
+    await act(async () => {
+      root.unmount();
+    });
+    ziel.remove();
+  } finally {
+    setzeAppSprache("de");
+    localStorage.clear();
+    vi.clearAllMocks();
+  }
 });
 
 describe("EN-03 settings search and component rendering in English mode", () => {
@@ -219,5 +235,123 @@ describe("EN-03 settings search and component rendering in English mode", () => 
     expect(text).toContain("Ready, currently using local heuristic");
     expect(text).toContain("Developer");
     expect(text).toContain("Developer inspector");
+  });
+
+  it("localizes terminStand and renders SeiteLernen components in English", async () => {
+    const heute = new Date(2026, 11, 5);
+    expect(terminStand("2026-12-05", heute, "en")).toBe("today");
+    expect(terminStand("2026-12-06", heute, "en")).toBe("tomorrow");
+    expect(terminStand("2026-12-17", heute, "en")).toBe("in 12 days");
+    expect(terminStand("2026-12-04", heute, "en")).toBe("past");
+    expect(terminStand("invalid", heute, "en")).toBe("open");
+
+    await zeichne(
+      <>
+        <LernzeitAnzeige l={{ minuten: 60, grenze_min: 60, erreicht: true }} />
+        <Tagesgrenze />
+        <PausenEinstellung />
+        <KartenGrenzenEinstellung />
+      </>,
+    );
+    const text = ziel.textContent ?? "";
+    expect(text).toContain("Daily limit reached, time for a break");
+    expect(text).toContain("Daily limit");
+    expect(text).toContain("Study until break");
+    expect(text).toContain("Break length");
+    expect(text).toContain("Cards: minutes per day");
+    expect(text).toContain("New cards per day");
+    expect(text).toContain("Correct answers before free recall");
+  });
+
+  it("renders BackupAnzeige, SyncAnzeige, and McpAnzeige in English", async () => {
+    expect(aktionText("geaendert", "en")).toBe("edited");
+    expect(plattformName("other", "en")).toBe("Other");
+
+    const jetzt = new Date(2026, 11, 5, 12, 0);
+    await zeichne(
+      <>
+        <BackupAnzeige s={{ ordner: "/backups", letztes: null, anzahl: 0, warnung: true, uncommitted: 0 }} jetzt={jetzt} />
+        <SyncAnzeige s={{ git: false, remote: false, status: null, konflikte: [] }} />
+        <McpAnzeige
+          s={{ schreiben: false, programm: "/usr/bin/lern-mcp", mitgeliefert: true, letzte: [] }}
+          vault="/vault"
+          jetzt={jetzt}
+          laeuft={false}
+          onSchreiben={() => {}}
+          os="linux"
+        />
+      </>,
+    );
+    const text = ziel.textContent ?? "";
+    expect(text).toContain("No backup on this device yet.");
+    expect(text).toContain("Folder:");
+    expect(text).toContain("The vault is not a Git repository; sync is not set up.");
+    expect(text).toContain("AIs can read your vault, but cannot change anything.");
+    expect(text).toContain("Allow AIs to write");
+    expect(text).toContain("Connect a client");
+    expect(text).toContain("Step-by-step guide (Linux)");
+    expect(text).toContain("Recently written");
+  });
+
+  it("renders SeiteDateien in English", async () => {
+    const api: EinstellungenDateienApi = {
+      vaults: async () => [{ id: "v1", name: "Uni", pfad: "/uni" }],
+      einrichten: async () => ({ id: "v2", schon_bekannt: false }),
+      entfernen: async () => {},
+      einlesen: async () => ({ gesamt: 0, neu: [], verschoben: 0 }),
+      baum: async () => ({ dateien: [], ordner: ["Physics"], cortex: [], verschieben: [] }),
+      schalter: async () => ({ cortex: false, lesen: true, ablegen: false, verschieben: false }),
+      schalterSetzen: async () => {},
+      einordnenVorschlagen: async () => ({ vorschlaege: [], mehr: 0, kosten_usd: 0, warnungen: [] }),
+      einordnenBestaetigen: async () => {},
+      driveBefehl: async () => [],
+      driveBefehlSetzen: async () => {},
+    };
+    await zeichne(
+      <GespeichertRahmen>
+        <SeiteDateien api={api} os="linux" />
+      </GespeichertRahmen>,
+    );
+    const text = ziel.textContent ?? "";
+    expect(text).toContain("Add folder");
+    expect(text).toContain("Sync with Google Drive");
+    expect(text).toContain("Folders in Uni");
+    expect(text).toContain("Is a Cortex");
+    expect(text).toContain("Classify folder");
+  });
+
+  it("renders SeiteSprache in English", async () => {
+    const stand = {
+      modell_da: true,
+      modell_bytes: 500_000_000,
+      laedt: false,
+      variante: "whisper",
+      varianten: [{ id: "whisper", titel: "Whisper", beschreibung: "local", bytes: 500_000_000, da: true }],
+    };
+    const stimme: StimmeApi = {
+      loeschen: async () => stand,
+      probe: async () => {},
+      kosten: async () => ({}),
+      grenzeSetzen: async () => ({}),
+    };
+    await zeichne(
+      <GespeichertRahmen>
+        <SeiteSprache
+          api={{ stand: async () => stand, laden: async () => true, abbruch: async () => {}, waehlen: async () => stand }}
+          stimme={stimme}
+          geraete={GERAETE_API}
+        />
+      </GespeichertRahmen>,
+    );
+    const text = ziel.textContent ?? "";
+    expect(text).toContain("Speech recognition");
+    expect(text).toContain("Listening on this device");
+    expect(text).toContain("Transcribe lectures");
+    expect(text).toContain("Live mode");
+    expect(text).toContain("Voice pipeline");
+    expect(text).toContain("Camera whiteboard");
+    expect(text).toContain("Live writing");
+    expect(text).toContain("How to speak");
+    expect(text).toContain("Your voice");
   });
 });

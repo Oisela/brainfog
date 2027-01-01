@@ -30,7 +30,7 @@ import { RahmenKalibrierung } from "../kamera/RahmenKalibrierung";
 import { kameraKalibrierungLaden, kameraKalibrierungSpeichern } from "../kamera/api";
 import { ladeKameraEinstellungen, speichereKameraEinstellungen } from "../kamera/einstellungen";
 import { STANDARD_ECKEN, type Ecken, type KameraGeraet, type KameraModus, type KameraProfil } from "../kamera/typen";
-import { QUELLEN_TEXT } from "../liveblick/QuelleWahlDialog";
+import { quellenTextFuer } from "../liveblick/QuelleWahlDialog";
 import type { Quelle } from "../liveblick/api";
 import {
   ladeLiveBlickEinstellungen,
@@ -52,6 +52,7 @@ import {
 } from "../sprache/live";
 import "../sprache/sprache.css";
 import { budgetAusEingabe } from "../tutor/BudgetEinstellung";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "./appSprache";
 import { GeraeteWahl, TAURI_GERAETE, type GeraeteApi } from "./GeraeteWahl";
 import { GespeichertMarke, useGespeichert } from "./gespeichert";
 import { fehlerText } from "./meldungen";
@@ -60,37 +61,37 @@ import { gemerkterTextWeg, merkeTextWeg, type TextWeg } from "../vorlesung/text"
 /** While another mount of this page downloads, the page has no channel and looks now and then. */
 const NACHSEHEN_MS = 3000;
 
-const TEXT_WEGE: readonly { id: TextWeg; titel: string }[] = [
-  { id: "lokal", titel: "Auf dem Gerät" },
-  { id: "scribe", titel: "ElevenLabs (Scribe)" },
+const TEXT_WEGE: readonly { id: TextWeg; titel: string; titelEn: string }[] = [
+  { id: "lokal", titel: "Auf dem Gerät", titelEn: "On this device" },
+  { id: "scribe", titel: "ElevenLabs (Scribe)", titelEn: "ElevenLabs (Scribe)" },
 ];
 
-const HOEREN_WEGE: readonly { id: HoerenWeg; titel: string }[] = [
-  { id: "lokal", titel: "Lokal (Whisper, Standard)" },
-  { id: "elevenlabs", titel: "ElevenLabs (Scribe)" },
+const HOEREN_WEGE: readonly { id: HoerenWeg; titel: string; titelEn: string }[] = [
+  { id: "lokal", titel: "Lokal (Whisper, Standard)", titelEn: "Local (Whisper, default)" },
+  { id: "elevenlabs", titel: "ElevenLabs (Scribe)", titelEn: "ElevenLabs (Scribe)" },
 ];
 
-const GESPRAECHSWEGE: readonly { id: Gespraechsweg; titel: string }[] = [
-  { id: "kette", titel: "Kette" },
-  { id: "gemini_live", titel: "Gemini Live" },
+const GESPRAECHSWEGE: readonly { id: Gespraechsweg; titel: string; titelEn: string }[] = [
+  { id: "kette", titel: "Kette", titelEn: "Pipeline" },
+  { id: "gemini_live", titel: "Gemini Live", titelEn: "Gemini Live" },
 ];
 
-const GEDULD_WAHL: readonly { id: Geduld; titel: string }[] = [
-  { id: "ungeduldig", titel: "Ungeduldig" },
-  { id: "normal", titel: "Normal" },
-  { id: "geduldig", titel: "Geduldig" },
+const GEDULD_WAHL: readonly { id: Geduld; titel: string; titelEn: string }[] = [
+  { id: "ungeduldig", titel: "Ungeduldig", titelEn: "Impatient" },
+  { id: "normal", titel: "Normal", titelEn: "Normal" },
+  { id: "geduldig", titel: "Geduldig", titelEn: "Patient" },
 ];
 
-const UNTERBRECHEN_WAHL: readonly { id: Unterbrechen; titel: string }[] = [
-  { id: "leicht", titel: "Leicht" },
-  { id: "normal", titel: "Normal" },
-  { id: "schwer", titel: "Schwer" },
+const UNTERBRECHEN_WAHL: readonly { id: Unterbrechen; titel: string; titelEn: string }[] = [
+  { id: "leicht", titel: "Leicht", titelEn: "Easy" },
+  { id: "normal", titel: "Normal", titelEn: "Normal" },
+  { id: "schwer", titel: "Schwer", titelEn: "Hard" },
 ];
 
-const KAMERA_MODI: readonly { id: KameraModus; titel: string }[] = [
-  { id: "manuell", titel: "Manuell" },
-  { id: "auto", titel: "Auto bei Änderung" },
-  { id: "live", titel: "Live" },
+const KAMERA_MODI: readonly { id: KameraModus; titel: string; titelEn: string }[] = [
+  { id: "manuell", titel: "Manuell", titelEn: "Manual" },
+  { id: "auto", titel: "Auto bei Änderung", titelEn: "Auto on change" },
+  { id: "live", titel: "Live", titelEn: "Live" },
 ];
 
 const LIVEBLICK_QUELLEN: readonly Quelle[] = ["blatt", "boox", "fenster", "bereich"];
@@ -99,12 +100,14 @@ const STIMME_PROBEN = [
   {
     sprache: "de" as const,
     zeile: "Deutsch",
+    zeileEn: "German",
     standard: "Helmut Stieglbauer",
     satz: "Hallo, ich bin deine Lernstimme auf Deutsch.",
   },
   {
     sprache: "en" as const,
     zeile: "Englisch",
+    zeileEn: "English",
     standard: "Michael C. Vincent",
     satz: "Hello, I am your study voice in English.",
   },
@@ -119,8 +122,8 @@ function mb(bytes: number): string {
   return `${Math.round(bytes / 1_000_000)} MB`;
 }
 
-function formatUsd(usd: number): string {
-  return usd.toFixed(2).replace(".", ",");
+function formatUsd(usd: number, sprache: AppSprache = "de"): string {
+  return sprache === "en" ? usd.toFixed(2) : usd.toFixed(2).replace(".", ",");
 }
 
 function parseWoerter(text: string): string[] {
@@ -137,9 +140,9 @@ function parseMinuten(text: string): number | null {
   return n >= 1 && n <= 60 ? n : null;
 }
 
-function eingabenAusKosten(k: StimmeKosten): Record<string, string> {
+function eingabenAusKosten(k: StimmeKosten, sprache: AppSprache = "de"): Record<string, string> {
   return Object.fromEntries(
-    KOSTEN_ANBIETER.flatMap((a) => (k[a.id] ? [[a.id, formatUsd(k[a.id].grenze_usd)]] : [])),
+    KOSTEN_ANBIETER.flatMap((a) => (k[a.id] ? [[a.id, formatUsd(k[a.id].grenze_usd, sprache)]] : [])),
   );
 }
 
@@ -178,6 +181,9 @@ export function SeiteSprache({
   stimme?: StimmeApi;
   geraete?: GeraeteApi;
 }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const quellenText = quellenTextFuer(sprache);
   const { melde } = useGespeichert();
 
   const [stand, setStand] = useState<SpracheStand | null>(null);
@@ -274,7 +280,7 @@ export function SeiteSprache({
       (k) => {
         if (!lebt) return;
         setKosten(k);
-        setGrenzeEingaben(eingabenAusKosten(k));
+        setGrenzeEingaben(eingabenAusKosten(k, leseAppSprache()));
         setKostenFehler(null);
       },
       (e) => {
@@ -310,7 +316,10 @@ export function SeiteSprache({
           setKameraListe(
             liste
               .filter((d) => d.kind === "videoinput" && Boolean(d.deviceId?.trim()))
-              .map((d, i) => ({ id: d.deviceId, label: d.label || `Kamera ${i + 1}` })),
+              .map((d, i) => ({
+                id: d.deviceId,
+                label: d.label || uebersetze(leseAppSprache(), `Kamera ${i + 1}`, `Camera ${i + 1}`),
+              })),
           );
         },
         () => {},
@@ -343,7 +352,7 @@ export function SeiteSprache({
     if (kameraRef.current) return;
     kameraRef.current = true;
     const id = standardKamera || "standard";
-    const name = kameraListe.find((k) => k.id === id)?.label ?? "Standard-Kamera";
+    const name = kameraListe.find((k) => k.id === id)?.label ?? t("Standard-Kamera", "Default camera");
     const profil: KameraProfil = {
       kamera_id: id,
       name,
@@ -438,7 +447,7 @@ export function SeiteSprache({
   function speicherePause() {
     const sek = parsePauseSekunden(pauseEingabe);
     if (sek === null) {
-      setLiveBlickFehler("Bitte ganze Sekunden von 1 bis 30 eintragen.");
+      setLiveBlickFehler(t("Bitte ganze Sekunden von 1 bis 30 eintragen.", "Please enter whole seconds from 1 to 30."));
       return;
     }
     speichereLiveBlickEinstellungen({ pauseSekunden: sek });
@@ -456,7 +465,7 @@ export function SeiteSprache({
   ) {
     const min = parseMinuten(minutenText);
     if (pruefeMinuten && min === null) {
-      setLiveFehler("Bitte ganze Minuten von 1 bis 60 eintragen.");
+      setLiveFehler(t("Bitte ganze Minuten von 1 bis 60 eintragen.", "Please enter whole minutes from 1 to 60."));
       return;
     }
     const sek = min !== null ? min * 60 : ausNachS;
@@ -480,7 +489,10 @@ export function SeiteSprache({
     if (usd === null) {
       setGrenzeFehler((f) => ({
         ...f,
-        [id]: "Bitte einen Betrag in Dollar eintragen, z. B. 10 oder 12,50.",
+        [id]: t(
+          "Bitte einen Betrag in Dollar eintragen, z. B. 10 oder 12,50.",
+          "Please enter a dollar amount, e.g. 10 or 12.50.",
+        ),
       }));
       return;
     }
@@ -492,12 +504,12 @@ export function SeiteSprache({
       const neu = await stimme.grenzeSetzen(id, usd);
       if (!lebtRef.current || grenzeSeqRef.current[id] !== seq) return;
       setKosten(neu);
-      setGrenzeEingaben(eingabenAusKosten(neu));
+      setGrenzeEingaben(eingabenAusKosten(neu, sprache));
       setGrenzeFehler((f) => ({ ...f, [id]: null }));
       melde(`stimme-${id}`);
     } catch (e) {
       if (lebtRef.current && grenzeSeqRef.current[id] === seq) {
-        setGrenzeFehler((f) => ({ ...f, [id]: fehlerText(e) }));
+        setGrenzeFehler((f) => ({ ...f, [id]: fehlerText(e, sprache) }));
       }
     }
   }
@@ -509,13 +521,15 @@ export function SeiteSprache({
   return (
     <>
       <section id="e-sprache-modell" aria-labelledby="h-sprache-modell">
-        <h2 id="h-sprache-modell">Spracherkennung</h2>
+        <h2 id="h-sprache-modell">{t("Spracherkennung", "Speech recognition")}</h2>
         <div className="einstellung">
           <div className="einstellung-text">
-            <span className="einstellung-name">Hören auf diesem Gerät</span>
+            <span className="einstellung-name">{t("Hören auf diesem Gerät", "Listening on this device")}</span>
             <span className="einstellung-beschreibung" data-testid="transkription-kosten-hinweis">
-              Standard ist Lokal (Whisper, kostenlos, bleibt auf dem Gerät). ElevenLabs (Scribe) sendet Audio übers
-              Netz und weicht ohne Netz oder Schlüssel auf lokales Whisper aus.
+              {t(
+                "Standard ist Lokal (Whisper, kostenlos, bleibt auf dem Gerät). ElevenLabs (Scribe) sendet Audio übers Netz und weicht ohne Netz oder Schlüssel auf lokales Whisper aus.",
+                "Default is Local (Whisper, free, stays on this device). ElevenLabs (Scribe) sends audio over the network and falls back to local Whisper without internet or an API key.",
+              )}
             </span>
           </div>
           <div className="einstellung-wert zeile-knoepfe">
@@ -523,7 +537,7 @@ export function SeiteSprache({
             <span
               className="auswahl sprache-modelle"
               role="group"
-              aria-label="Hören auf diesem Gerät"
+              aria-label={t("Hören auf diesem Gerät", "Listening on this device")}
               data-testid="sprache-weg-wahl"
             >
               {HOEREN_WEGE.map((w) => (
@@ -538,7 +552,7 @@ export function SeiteSprache({
                   }}
                   data-testid={`sprache-weg-${w.id}`}
                 >
-                  {w.titel}
+                  {t(w.titel, w.titelEn)}
                 </button>
               ))}
             </span>
@@ -546,14 +560,22 @@ export function SeiteSprache({
         </div>
         <div className="einstellung">
           <div className="einstellung-text">
-            <span className="einstellung-name">Vorlesungen aufschreiben</span>
+            <span className="einstellung-name">{t("Vorlesungen aufschreiben", "Transcribe lectures")}</span>
             <span className="einstellung-beschreibung">
-              Nach der Aufnahme schreibt die App den Text im Hintergrund. Auf dem Gerät kostet nichts, Scribe rund 0,20 $ pro Stunde (mit Fachwörtern 0,25 $); den Preis siehst du vorher.
+              {t(
+                "Nach der Aufnahme schreibt die App den Text im Hintergrund. Auf dem Gerät kostet nichts, Scribe rund 0,20 $ pro Stunde (mit Fachwörtern 0,25 $); den Preis siehst du vorher.",
+                "After recording, the app transcribes in the background. On-device is free; Scribe costs about $0.20 per hour ($0.25 with subject terms); you always see the price beforehand.",
+              )}
             </span>
           </div>
           <div className="einstellung-wert zeile-knoepfe">
             <GespeichertMarke zeile="text-weg" />
-            <span className="auswahl" role="group" aria-label="Vorlesungen aufschreiben" data-testid="vorlesung-weg-wahl">
+            <span
+              className="auswahl"
+              role="group"
+              aria-label={t("Vorlesungen aufschreiben", "Transcribe lectures")}
+              data-testid="vorlesung-weg-wahl"
+            >
               {TEXT_WEGE.map((w) => (
                 <button
                   key={w.id}
@@ -566,7 +588,7 @@ export function SeiteSprache({
                   }}
                   data-testid={`vorlesung-weg-${w.id}`}
                 >
-                  {w.titel}
+                  {t(w.titel, w.titelEn)}
                 </button>
               ))}
             </span>
@@ -574,9 +596,14 @@ export function SeiteSprache({
         </div>
         <div className="einstellung">
           <div className="einstellung-text">
-            <span className="einstellung-name">Fachwörter an die Spracherkennung, +20 % Kosten</span>
+            <span className="einstellung-name">
+              {t("Fachwörter an die Spracherkennung, +20 % Kosten", "Send subject terms to speech recognition, +20% cost")}
+            </span>
             <span className="einstellung-beschreibung">
-              Nur bei ElevenLabs: Die Namen der Themen und Lektionen deines Fachs helfen beim Hören. ElevenLabs berechnet dafür 20 % mehr fürs Hören. Standard: aus.
+              {t(
+                "Nur bei ElevenLabs: Die Namen der Themen und Lektionen deines Fachs helfen beim Hören. ElevenLabs berechnet dafür 20 % mehr fürs Hören. Standard: aus.",
+                "ElevenLabs only: topic and lesson names from your subject improve recognition. ElevenLabs charges 20% more for this. Default: off.",
+              )}
             </span>
           </div>
           <div className="einstellung-wert">
@@ -587,20 +614,25 @@ export function SeiteSprache({
                 merkeFachwoerter(an);
               }}
             >
-              <span className="visuell-verborgen">Fachwörter an die Spracherkennung</span>
+              <span className="visuell-verborgen">
+                {t("Fachwörter an die Spracherkennung", "Send subject terms to speech recognition")}
+              </span>
             </Schalter>
           </div>
         </div>
         <div className="einstellung">
           <div className="einstellung-text">
             <label className="einstellung-name" htmlFor="transkription-fachbegriffe">
-              Eigene Fachbegriffe (Custom Vocabulary)
+              {t("Eigene Fachbegriffe (Custom Vocabulary)", "Custom vocabulary")}
             </label>
             <span className="einstellung-beschreibung">
-              Optional für Gemini Transcribe: bis zu 1.000 Begriffe, getrennt durch Komma oder Zeilenumbruch.
+              {t(
+                "Optional für Gemini Transcribe: bis zu 1.000 Begriffe, getrennt durch Komma oder Zeilenumbruch.",
+                "Optional for Gemini Transcribe: up to 1,000 terms, separated by commas or line breaks.",
+              )}
             </span>
             <span className="klein gedaempft" data-testid="transkription-fachbegriffe-anzahl">
-              {fachbegriffeAnzahl} / 1.000 Begriffe
+              {t(`${fachbegriffeAnzahl} / 1.000 Begriffe`, `${fachbegriffeAnzahl} / 1,000 terms`)}
             </span>
           </div>
           <div className="einstellung-wert zeile-knoepfe">
@@ -608,7 +640,7 @@ export function SeiteSprache({
             <textarea
               id="transkription-fachbegriffe"
               rows={2}
-              placeholder="z. B. Hamiltonian, Hilbertraum, Eigenwert"
+              placeholder={t("z. B. Hamiltonian, Hilbertraum, Eigenwert", "e.g. Hamiltonian, Hilbert space, eigenvalue")}
               value={fachbegriffeEingabe}
               onChange={(e) => setFachbegriffeEingabe(e.target.value)}
               onBlur={() => {
@@ -623,7 +655,12 @@ export function SeiteSprache({
         </div>
         {stand && stand.varianten.length > 1 && (
           <div className="einstellung">
-            <span className="auswahl sprache-modelle" role="group" aria-label="Sprachmodell auswählen" data-testid="sprache-modell-wahl">
+            <span
+              className="auswahl sprache-modelle"
+              role="group"
+              aria-label={t("Sprachmodell auswählen", "Choose speech model")}
+              data-testid="sprache-modell-wahl"
+            >
               {stand.varianten.map((v) => (
                 <button
                   key={v.id}
@@ -643,7 +680,9 @@ export function SeiteSprache({
           <div className="einstellung" key={v.id}>
             <div className="einstellung-text">
               <span className="einstellung-name">{v.titel}</span>
-              <span className="einstellung-beschreibung">{mb(v.bytes)} auf diesem Gerät</span>
+              <span className="einstellung-beschreibung">
+                {t(`${mb(v.bytes)} auf diesem Gerät`, `${mb(v.bytes)} on this device`)}
+              </span>
             </div>
             <div className="einstellung-wert">
               <button
@@ -652,23 +691,30 @@ export function SeiteSprache({
                 onClick={() => void loesche(v.id)}
                 data-testid={`sprache-loeschen-${v.id}`}
               >
-                Löschen
+                {t("Löschen", "Delete")}
               </button>
             </div>
           </div>
         ))}
-        {stand === null && !fehler && <p className="gedaempft">Wird geprüft …</p>}
+        {stand === null && !fehler && <p className="gedaempft">{t("Wird geprüft …", "Checking …")}</p>}
         {stand?.modell_da && !laedt && (
-          <p data-testid="sprache-bereit">Das Modell ist da. Diktieren und Gedanken sammeln gehen auch ohne Netz.</p>
+          <p data-testid="sprache-bereit">
+            {t(
+              "Das Modell ist da. Diktieren und Gedanken sammeln gehen auch ohne Netz.",
+              "The model is ready. Dictation and capturing thoughts work offline too.",
+            )}
+          </p>
         )}
         {stand && !stand.modell_da && !laedt && (
           <>
             <p className="klein gedaempft">
-              Einmal nötig: {aktivesModell?.titel}, {mb(stand.modell_bytes)}, geladen von Hugging Face. Es bleibt auf diesem
-              Gerät, im Vault landet es nicht.
+              {t(
+                `Einmal nötig: ${aktivesModell?.titel}, ${mb(stand.modell_bytes)}, geladen von Hugging Face. Es bleibt auf diesem Gerät, im Vault landet es nicht.`,
+                `Needed once: ${aktivesModell?.titel}, ${mb(stand.modell_bytes)}, downloaded from Hugging Face. It stays on this device and is not stored in the vault.`,
+              )}
             </p>
             <button className="primaer" data-testid="sprache-laden" onClick={() => void laden()}>
-              Modell laden ({mb(stand.modell_bytes)})
+              {t(`Modell laden (${mb(stand.modell_bytes)})`, `Download model (${mb(stand.modell_bytes)})`)}
             </button>
           </>
         )}
@@ -677,13 +723,20 @@ export function SeiteSprache({
             {fortschritt ? (
               fortschritt.bytes <= 0 ? (
                 <>
-                  <progress className="sprache-fortschritt" aria-label="Verbindung wird hergestellt" />
-                  <p className="klein gedaempft">Verbindung wird hergestellt … ({mb(fortschritt.gesamt)})</p>
+                  <progress className="sprache-fortschritt" aria-label={t("Verbindung wird hergestellt", "Connecting")} />
+                  <p className="klein gedaempft">
+                    {t(
+                      `Verbindung wird hergestellt … (${mb(fortschritt.gesamt)})`,
+                      `Connecting … (${mb(fortschritt.gesamt)})`,
+                    )}
+                  </p>
                 </>
               ) : fortschritt.gesamt > 0 && fortschritt.bytes >= fortschritt.gesamt ? (
                 <>
-                  <progress className="sprache-fortschritt" aria-label="Modell wird geprüft" />
-                  <p className="klein gedaempft">Wird geprüft … ({mb(fortschritt.gesamt)})</p>
+                  <progress className="sprache-fortschritt" aria-label={t("Modell wird geprüft", "Verifying model")} />
+                  <p className="klein gedaempft">
+                    {t(`Wird geprüft … (${mb(fortschritt.gesamt)})`, `Verifying … (${mb(fortschritt.gesamt)})`)}
+                  </p>
                 </>
               ) : (
                 <>
@@ -691,22 +744,27 @@ export function SeiteSprache({
                     className="sprache-fortschritt"
                     max={fortschritt.gesamt || 1}
                     value={fortschritt.bytes}
-                    aria-label="Fortschritt des Downloads"
+                    aria-label={t("Fortschritt des Downloads", "Download progress")}
                   />
                   <p className="klein gedaempft">
-                    {mb(fortschritt.bytes)} von {mb(fortschritt.gesamt)}
-                    {fortschritt.gesamt > 0 ? ` (${Math.min(99, Math.round((fortschritt.bytes / fortschritt.gesamt) * 100))} %)` : ""}
+                    {t(
+                      `${mb(fortschritt.bytes)} von ${mb(fortschritt.gesamt)}`,
+                      `${mb(fortschritt.bytes)} of ${mb(fortschritt.gesamt)}`,
+                    )}
+                    {fortschritt.gesamt > 0
+                      ? ` (${Math.min(99, Math.round((fortschritt.bytes / fortschritt.gesamt) * 100))} %)`
+                      : ""}
                   </p>
                 </>
               )
             ) : (
               <>
-                <progress className="sprache-fortschritt" aria-label="Das Modell wird geladen" />
-                <p className="klein gedaempft">Das Modell wird gerade geladen …</p>
+                <progress className="sprache-fortschritt" aria-label={t("Das Modell wird geladen", "Downloading model")} />
+                <p className="klein gedaempft">{t("Das Modell wird gerade geladen …", "Downloading model …")}</p>
               </>
             )}
             <button data-testid="sprache-abbruch" onClick={() => void api.abbruch()}>
-              Abbrechen
+              {t("Abbrechen", "Cancel")}
             </button>
           </div>
         )}
@@ -719,64 +777,79 @@ export function SeiteSprache({
 
       <GeraeteWahl api={geraete} />
       <section id="e-sprache-stimme" aria-labelledby="h-sprache-stimme">
-        <h2 id="h-sprache-stimme">Stimme</h2>
-        {STIMME_PROBEN.map((p) => (
-          <div className="einstellung" key={p.sprache}>
-            <div className="einstellung-text">
-              <span className="einstellung-name">{p.zeile}</span>
-              {probeFehler[p.sprache] && (
-                <span className="klein fehler" role="alert">
-                  {probeFehler[p.sprache]}
-                </span>
-              )}
+        <h2 id="h-sprache-stimme">{t("Stimme", "Voice")}</h2>
+        {STIMME_PROBEN.map((p) => {
+          const zeile = t(p.zeile, p.zeileEn);
+          return (
+            <div className="einstellung" key={p.sprache}>
+              <div className="einstellung-text">
+                <span className="einstellung-name">{zeile}</span>
+                {probeFehler[p.sprache] && (
+                  <span className="klein fehler" role="alert">
+                    {probeFehler[p.sprache]}
+                  </span>
+                )}
+              </div>
+              <div className="einstellung-wert">
+                <GespeichertMarke zeile={`kette-stimme-${p.sprache}`} />
+                <select
+                  aria-label={t(`Stimme ${p.zeile}`, `Voice ${p.zeileEn}`)}
+                  value={ketteStimmen[p.sprache]?.id ?? ""}
+                  onChange={(e) => waehleStimme(p.sprache, e.target.value)}
+                  data-testid={`sprache-stimme-${p.sprache}`}
+                >
+                  <option value="">{p.standard}</option>
+                  {/* A chosen voice stays in the list even when the library does not send it this time. */}
+                  {[...(ketteStimmen[p.sprache] ? [ketteStimmen[p.sprache]!] : []), ...(angebot[p.sprache] ?? [])]
+                    .filter((s, i, alle) => s.name !== p.standard && alle.findIndex((t) => t.id === s.id) === i)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {/* A library voice can cost more than the default. */}
+                        {s.faktor !== 1
+                          ? `${s.name} (×${sprache === "en" ? String(s.faktor) : String(s.faktor).replace(".", ",")})`
+                          : s.name}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={probeLaeuft === p.sprache}
+                  onClick={() => void spieleProbe(p.sprache, p.satz)}
+                  data-testid={`sprache-probe-${p.sprache}`}
+                >
+                  {t("Probe", "Sample")}
+                </button>
+              </div>
             </div>
-            <div className="einstellung-wert">
-              <GespeichertMarke zeile={`kette-stimme-${p.sprache}`} />
-              <select
-                aria-label={`Stimme ${p.zeile}`}
-                value={ketteStimmen[p.sprache]?.id ?? ""}
-                onChange={(e) => waehleStimme(p.sprache, e.target.value)}
-                data-testid={`sprache-stimme-${p.sprache}`}
-              >
-                <option value="">{p.standard}</option>
-                {/* A chosen voice stays in the list even when the library does not send it this time. */}
-                {[...(ketteStimmen[p.sprache] ? [ketteStimmen[p.sprache]!] : []), ...(angebot[p.sprache] ?? [])]
-                  .filter((s, i, alle) => s.name !== p.standard && alle.findIndex((t) => t.id === s.id) === i)
-                  .map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {/* A library voice can cost more than the default. */}
-                      {s.faktor !== 1 ? `${s.name} (×${String(s.faktor).replace(".", ",")})` : s.name}
-                    </option>
-                  ))}
-              </select>
-              <button
-                type="button"
-                disabled={probeLaeuft === p.sprache}
-                onClick={() => void spieleProbe(p.sprache, p.satz)}
-                data-testid={`sprache-probe-${p.sprache}`}
-              >
-                Probe
-              </button>
-            </div>
-          </div>
-        ))}
-        <p className="klein gedaempft">Das Tempo richtet sich nach dem Tempo des Whiteboards.</p>
+          );
+        })}
+        <p className="klein gedaempft">
+          {t("Das Tempo richtet sich nach dem Tempo des Whiteboards.", "The speed follows the whiteboard pace.")}
+        </p>
       </section>
 
       <section id="e-sprache-live" aria-labelledby="h-sprache-live">
-        <h2 id="h-sprache-live">Live-Modus</h2>
+        <h2 id="h-sprache-live">{t("Live-Modus", "Live mode")}</h2>
         <div className="einstellung">
           <div className="einstellung-text">
-            <span className="einstellung-name">Gesprächsweg</span>
+            <span className="einstellung-name">{t("Gesprächsweg", "Voice pipeline")}</span>
             {gespraech === "gemini_live" && (
               <span className="einstellung-beschreibung" data-testid="sprache-gemini-live-hinweis">
-                Ersetzt nur das gesprochene Gespräch. Vorbereiten und getippter Tutor bleiben beim eingestellten Modell.
+                {t(
+                  "Ersetzt nur das gesprochene Gespräch. Vorbereiten und getippter Tutor bleiben beim eingestellten Modell.",
+                  "Only replaces spoken conversation. Preparation and typed tutor stay on the selected model.",
+                )}
               </span>
             )}
           </div>
           <div className="einstellung-wert zeile-knoepfe">
             <GespeichertMarke zeile="gespraechsweg" />
-            <span className="auswahl" role="group" aria-label="Gesprächsweg" data-testid="sprache-gespraechsweg-wahl">
+            <span
+              className="auswahl"
+              role="group"
+              aria-label={t("Gesprächsweg", "Voice pipeline")}
+              data-testid="sprache-gespraechsweg-wahl"
+            >
               {GESPRAECHSWEGE.map((g) => (
                 <button
                   key={g.id}
@@ -789,7 +862,7 @@ export function SeiteSprache({
                   }}
                   data-testid={`sprache-gespraechsweg-${g.id}`}
                 >
-                  {g.titel}
+                  {t(g.titel, g.titelEn)}
                 </button>
               ))}
             </span>
@@ -797,12 +870,14 @@ export function SeiteSprache({
         </div>
         <div className="einstellung">
           <div className="einstellung-text">
-            <span className="einstellung-name">Geduld</span>
-            <span className="einstellung-beschreibung">Wie lange er wartet, bevor er antwortet</span>
+            <span className="einstellung-name">{t("Geduld", "Patience")}</span>
+            <span className="einstellung-beschreibung">
+              {t("Wie lange er wartet, bevor er antwortet", "How long it waits before replying")}
+            </span>
           </div>
           <div className="einstellung-wert zeile-knoepfe">
             <GespeichertMarke zeile="live-regeln" />
-            <span className="auswahl" role="group" aria-label="Geduld im Live-Modus">
+            <span className="auswahl" role="group" aria-label={t("Geduld im Live-Modus", "Patience in live mode")}>
               {GEDULD_WAHL.map((g) => (
                 <button
                   key={g.id}
@@ -814,7 +889,7 @@ export function SeiteSprache({
                   }}
                   data-testid={`live-geduld-${g.id}`}
                 >
-                  {g.titel}
+                  {t(g.titel, g.titelEn)}
                 </button>
               ))}
             </span>
@@ -823,10 +898,13 @@ export function SeiteSprache({
         <div className="einstellung">
           <div className="einstellung-text">
             <label className="einstellung-name" htmlFor="live-gemini-stimme">
-              Stimme (Gemini Live)
+              {t("Stimme (Gemini Live)", "Voice (Gemini Live)")}
             </label>
             <span className="einstellung-beschreibung">
-              Gilt beim nächsten Live-Gespräch mit Gemini. Die Stimmen der Kette wählst du oben.
+              {t(
+                "Gilt beim nächsten Live-Gespräch mit Gemini. Die Stimmen der Kette wählst du oben.",
+                "Applies to the next live conversation with Gemini. Choose pipeline voices above.",
+              )}
             </span>
           </div>
           <div className="einstellung-wert">
@@ -839,7 +917,7 @@ export function SeiteSprache({
               }}
               data-testid="live-gemini-stimme"
             >
-              <option value="">Standard von Google</option>
+              <option value="">{t("Standard von Google", "Google default")}</option>
               {GEMINI_STIMMEN.map((n) => (
                 <option key={n} value={n}>
                   {n}
@@ -850,14 +928,23 @@ export function SeiteSprache({
         </div>
         <div className="einstellung">
           <div className="einstellung-text">
-            <span className="einstellung-name">Unterbrechen erlaubt</span>
-            <span className="einstellung-beschreibung">Wenn aus, ignoriert das Mikrofon dich, solange der Tutor spricht</span>
+            <span className="einstellung-name">{t("Unterbrechen erlaubt", "Allow interrupting")}</span>
+            <span className="einstellung-beschreibung">
+              {t(
+                "Wenn aus, ignoriert das Mikrofon dich, solange der Tutor spricht",
+                "When off, the microphone ignores you while the tutor is speaking",
+              )}
+            </span>
           </div>
           <div className="einstellung-wert zeile-knoepfe">
-            <span className="auswahl" role="group" aria-label="Unterbrechen erlaubt im Live-Modus">
+            <span
+              className="auswahl"
+              role="group"
+              aria-label={t("Unterbrechen erlaubt im Live-Modus", "Allow interrupting in live mode")}
+            >
               {[
-                { id: true, titel: "An", testId: "an" },
-                { id: false, titel: "Aus", testId: "aus" },
+                { id: true, titel: t("An", "On"), testId: "an" },
+                { id: false, titel: t("Aus", "Off"), testId: "aus" },
               ].map((w) => (
                 <button
                   key={w.testId}
@@ -877,11 +964,13 @@ export function SeiteSprache({
         </div>
         <div className="einstellung">
           <div className="einstellung-text">
-            <span className="einstellung-name">Unterbrechen</span>
-            <span className="einstellung-beschreibung">Wie laut und lang du reden musst, damit er still ist</span>
+            <span className="einstellung-name">{t("Unterbrechen", "Interruption sensitivity")}</span>
+            <span className="einstellung-beschreibung">
+              {t("Wie laut und lang du reden musst, damit er still ist", "How loudly and long you need to speak to stop it")}
+            </span>
           </div>
           <div className="einstellung-wert zeile-knoepfe">
-            <span className="auswahl" role="group" aria-label="Unterbrechen im Live-Modus">
+            <span className="auswahl" role="group" aria-label={t("Unterbrechen im Live-Modus", "Interrupting in live mode")}>
               {UNTERBRECHEN_WAHL.map((u) => (
                 <button
                   key={u.id}
@@ -893,7 +982,7 @@ export function SeiteSprache({
                   }}
                   data-testid={`live-unterbrechen-${u.id}`}
                 >
-                  {u.titel}
+                  {t(u.titel, u.titelEn)}
                 </button>
               ))}
             </span>
@@ -902,9 +991,11 @@ export function SeiteSprache({
         <div className="einstellung">
           <div className="einstellung-text">
             <label className="einstellung-name" htmlFor="live-woerter">
-              Länger warten nach
+              {t("Länger warten nach", "Wait longer after")}
             </label>
-            <span className="einstellung-beschreibung">Wörter am Satzende, durch Kommas getrennt</span>
+            <span className="einstellung-beschreibung">
+              {t("Wörter am Satzende, durch Kommas getrennt", "Words at the end of a sentence, separated by commas")}
+            </span>
           </div>
           <div className="einstellung-wert">
             <input
@@ -922,9 +1013,9 @@ export function SeiteSprache({
         <div className="einstellung">
           <div className="einstellung-text">
             <label className="einstellung-name" htmlFor="live-aus-nach">
-              Aus nach Stille
+              {t("Aus nach Stille", "Turn off after silence")}
             </label>
-            <span className="einstellung-beschreibung">Ganze Minuten von 1 bis 60</span>
+            <span className="einstellung-beschreibung">{t("Ganze Minuten von 1 bis 60", "Whole minutes from 1 to 60")}</span>
             {liveFehler && (
               <span className="klein fehler" role="alert">
                 {liveFehler}
@@ -952,8 +1043,13 @@ export function SeiteSprache({
         </div>
         <div className="einstellung">
           <div className="einstellung-text">
-            <span className="einstellung-name">Kurze Rückmeldung beim Nachdenken</span>
-            <span className="einstellung-beschreibung">Sagt „Mhm, okay.“ oder Ähnliches, wenn die Antwort auf sich warten lässt</span>
+            <span className="einstellung-name">{t("Kurze Rückmeldung beim Nachdenken", "Short feedback while thinking")}</span>
+            <span className="einstellung-beschreibung">
+              {t(
+                "Sagt „Mhm, okay.“ oder Ähnliches, wenn die Antwort auf sich warten lässt",
+                "Says “Mhm, okay.” or similar while a reply takes a moment",
+              )}
+            </span>
           </div>
           <div className="einstellung-wert">
             <Schalter
@@ -963,15 +1059,17 @@ export function SeiteSprache({
                 merkeQuittung(an);
               }}
             >
-              <span className="visuell-verborgen">Kurze Rückmeldung beim Nachdenken</span>
+              <span className="visuell-verborgen">
+                {t("Kurze Rückmeldung beim Nachdenken", "Short feedback while thinking")}
+              </span>
             </Schalter>
           </div>
         </div>
       </section>
 
       <section id="e-sprache-kosten" aria-labelledby="h-sprache-kosten">
-        <h2 id="h-sprache-kosten">Guthaben und Kosten</h2>
-        {kosten === null && !kostenFehler && <p className="gedaempft">Wird geprüft …</p>}
+        <h2 id="h-sprache-kosten">{t("Guthaben und Kosten", "Credit and costs")}</h2>
+        {kosten === null && !kostenFehler && <p className="gedaempft">{t("Wird geprüft …", "Checking …")}</p>}
         {kostenFehler && (
           <p className="klein fehler" role="alert">
             {kostenFehler}
@@ -987,7 +1085,12 @@ export function SeiteSprache({
                   <label className="einstellung-name" htmlFor={`stimme-grenze-${id}`}>
                     {name}
                   </label>
-                  <span className="einstellung-beschreibung">{`diesen Monat ${formatUsd(standAnbieter.ausgegeben_usd)} $`}</span>
+                  <span className="einstellung-beschreibung">
+                    {t(
+                      `diesen Monat ${formatUsd(standAnbieter.ausgegeben_usd, "de")} $`,
+                      `this month $${formatUsd(standAnbieter.ausgegeben_usd, "en")}`,
+                    )}
+                  </span>
                   {grenzeFehler[id] && (
                     <span className="klein fehler" role="alert">
                       {grenzeFehler[id]}
@@ -1019,21 +1122,24 @@ export function SeiteSprache({
       </section>
 
       <section id="e-sprache-kamera" aria-labelledby="h-sprache-kamera">
-        <h2 id="h-sprache-kamera">Kamera-Whiteboard</h2>
+        <h2 id="h-sprache-kamera">{t("Kamera-Whiteboard", "Camera whiteboard")}</h2>
         <div className="einstellung">
           <div className="einstellung-text">
             <label className="einstellung-name" htmlFor="kamera-standard-wahl">
-              Standard-Kamera
+              {t("Standard-Kamera", "Default camera")}
             </label>
             <span className="einstellung-beschreibung">
-              Wird beim Öffnen der Whiteboard-Kamera in der Tutor-Leiste vorausgewählt.
+              {t(
+                "Wird beim Öffnen der Whiteboard-Kamera in der Tutor-Leiste vorausgewählt.",
+                "Preselected when opening the whiteboard camera in the tutor bar.",
+              )}
             </span>
           </div>
           <div className="einstellung-wert zeile-knoepfe">
             <GespeichertMarke zeile="kamera-standard" />
             <select
               id="kamera-standard-wahl"
-              aria-label="Standard-Kamera"
+              aria-label={t("Standard-Kamera", "Default camera")}
               value={standardKamera}
               onChange={(e) => {
                 setStandardKamera(e.target.value);
@@ -1042,7 +1148,7 @@ export function SeiteSprache({
               }}
               data-testid="kamera-standard-wahl"
             >
-              <option value="">System-Standard</option>
+              <option value="">{t("System-Standard", "System default")}</option>
               {standardKamera && !kameraListe.some((k) => k.id === standardKamera) && (
                 <option value={standardKamera}>{standardKamera}</option>
               )}
@@ -1056,14 +1162,22 @@ export function SeiteSprache({
         </div>
         <div className="einstellung">
           <div className="einstellung-text">
-            <span className="einstellung-name">Standard-Modus</span>
+            <span className="einstellung-name">{t("Standard-Modus", "Default mode")}</span>
             <span className="einstellung-beschreibung">
-              Ob Bilder nur auf Klick, automatisch bei Änderung oder laufend im Live-Modus geprüft werden.
+              {t(
+                "Ob Bilder nur auf Klick, automatisch bei Änderung oder laufend im Live-Modus geprüft werden.",
+                "Whether frames are checked only on click, automatically on change, or continuously in live mode.",
+              )}
             </span>
           </div>
           <div className="einstellung-wert zeile-knoepfe">
             <GespeichertMarke zeile="kamera-modus" />
-            <span className="auswahl" role="group" aria-label="Kamera Standard-Modus" data-testid="kamera-modus-wahl">
+            <span
+              className="auswahl"
+              role="group"
+              aria-label={t("Kamera Standard-Modus", "Camera default mode")}
+              data-testid="kamera-modus-wahl"
+            >
               {KAMERA_MODI.map((m) => (
                 <button
                   key={m.id}
@@ -1076,7 +1190,7 @@ export function SeiteSprache({
                   }}
                   data-testid={`kamera-modus-${m.id}`}
                 >
-                  {m.titel}
+                  {t(m.titel, m.titelEn)}
                 </button>
               ))}
             </span>
@@ -1084,10 +1198,12 @@ export function SeiteSprache({
         </div>
         <div className="einstellung">
           <div className="einstellung-text">
-            <span className="einstellung-name">4-Ecken-Rahmen</span>
+            <span className="einstellung-name">{t("4-Ecken-Rahmen", "4-corner frame")}</span>
             <span className="einstellung-beschreibung" data-testid="kamera-rahmen-stand">
-              {kameraProfil ? "Gespeicherter Rahmen aktiv" : "Standard-Rahmen aktiv"} · nur der markierte Bereich wird
-              gesendet.
+              {kameraProfil
+                ? t("Gespeicherter Rahmen aktiv", "Saved frame active")
+                : t("Standard-Rahmen aktiv", "Default frame active")}
+              {t(" · nur der markierte Bereich wird gesendet.", " · only the marked area is sent.")}
             </span>
             {kameraFehler && (
               <span className="klein fehler" role="alert">
@@ -1105,13 +1221,16 @@ export function SeiteSprache({
               }}
               data-testid="kamera-kalibrieren-oeffnen"
             >
-              Rahmen kalibrieren
+              {t("Rahmen kalibrieren", "Calibrate frame")}
             </button>
           </div>
         </div>
         {kameraRahmenOffen && (
-          <Dialog label="4-Ecken-Rahmen kalibrieren" onSchliessen={() => setKameraRahmenOffen(false)}>
-            <h3>4-Ecken-Rahmen kalibrieren</h3>
+          <Dialog
+            label={t("4-Ecken-Rahmen kalibrieren", "Calibrate 4-corner frame")}
+            onSchliessen={() => setKameraRahmenOffen(false)}
+          >
+            <h3>{t("4-Ecken-Rahmen kalibrieren", "Calibrate 4-corner frame")}</h3>
             <RahmenKalibrierung
               ecken={kameraProfil?.ecken ?? STANDARD_ECKEN}
               onSpeichern={(ecken) => void speichereKameraRahmen(ecken)}
@@ -1122,21 +1241,24 @@ export function SeiteSprache({
       </section>
 
       <section id="e-sprache-liveblick" aria-labelledby="h-sprache-liveblick">
-        <h2 id="h-sprache-liveblick">Live-Schreiben</h2>
+        <h2 id="h-sprache-liveblick">{t("Live-Schreiben", "Live writing")}</h2>
         <div className="einstellung">
           <div className="einstellung-text">
             <label className="einstellung-name" htmlFor="liveblick-standard-quelle">
-              Standard-Quelle
+              {t("Standard-Quelle", "Default source")}
             </label>
             <span className="einstellung-beschreibung">
-              Wird in der Quellen-Wahl des Live-Blicks als Standard markiert.
+              {t(
+                "Wird in der Quellen-Wahl des Live-Blicks als Standard markiert.",
+                "Marked as default in the Live View source picker.",
+              )}
             </span>
           </div>
           <div className="einstellung-wert zeile-knoepfe">
             <GespeichertMarke zeile="liveblick-quelle" />
             <select
               id="liveblick-standard-quelle"
-              aria-label="Standard-Quelle"
+              aria-label={t("Standard-Quelle", "Default source")}
               value={standardQuelle ?? ""}
               onChange={(e) => {
                 const wert = (e.target.value || null) as Quelle | null;
@@ -1146,10 +1268,10 @@ export function SeiteSprache({
               }}
               data-testid="liveblick-standard-quelle"
             >
-              <option value="">Keine Vorauswahl</option>
+              <option value="">{t("Keine Vorauswahl", "No preselection")}</option>
               {LIVEBLICK_QUELLEN.map((q) => (
                 <option key={q} value={q}>
-                  {QUELLEN_TEXT[q].name}
+                  {quellenText[q].name}
                 </option>
               ))}
             </select>
@@ -1158,10 +1280,13 @@ export function SeiteSprache({
         <div className="einstellung">
           <div className="einstellung-text">
             <label className="einstellung-name" htmlFor="liveblick-pause-sekunden">
-              Pausen-Schwelle
+              {t("Pausen-Schwelle", "Pause threshold")}
             </label>
             <span className="einstellung-beschreibung">
-              Ganze Sekunden von 1 bis 30 (Stillstand nach dem Schreiben bzw. Boox-Prüftakt).
+              {t(
+                "Ganze Sekunden von 1 bis 30 (Stillstand nach dem Schreiben bzw. Boox-Prüftakt).",
+                "Whole seconds from 1 to 30 (pause after writing or Boox polling interval).",
+              )}
             </span>
             {liveBlickFehler && (
               <span className="klein fehler" role="alert">
@@ -1193,45 +1318,71 @@ export function SeiteSprache({
         </div>
         <div className="einstellung">
           <div className="einstellung-text">
-            <span className="einstellung-name">Globale Tastenkürzel</span>
+            <span className="einstellung-name">{t("Globale Tastenkürzel", "Global shortcuts")}</span>
             <span className="einstellung-beschreibung">
-              <kbd>Strg+Alt+B</kbd> Start/Stopp · <kbd>Strg+Alt+S</kbd> Jetzt schauen · <kbd>Strg+Alt+M</kbd> Mikrofon
-              {" "}(unter reinem Wayland nur in Brainfog und im Live-Blick-Fenster).
+              <kbd>{t("Strg+Alt+B", "Ctrl+Alt+B")}</kbd> {t("Start/Stopp", "Start/stop")} ·{" "}
+              <kbd>{t("Strg+Alt+S", "Ctrl+Alt+S")}</kbd> {t("Jetzt schauen", "Look now")} ·{" "}
+              <kbd>{t("Strg+Alt+M", "Ctrl+Alt+M")}</kbd> {t("Mikrofon", "Microphone")}{" "}
+              {t(
+                "(unter reinem Wayland nur in Brainfog und im Live-Blick-Fenster).",
+                "(on pure Wayland, only inside Brainfog and the Live View window).",
+              )}
             </span>
           </div>
         </div>
       </section>
 
       <section id="e-sprache-nutzen" aria-labelledby="h-sprache-nutzen">
-        <h2 id="h-sprache-nutzen">So sprichst du</h2>
+        <h2 id="h-sprache-nutzen">{t("So sprichst du", "How to speak")}</h2>
         <ul className="stapel">
           <li>
-            <kbd>Alt+D</kbd> in einem Textfeld oder der Mikrofon-Knopf daneben: Der Text kommt an die Cursor-Stelle und
-            bleibt bearbeitbar.
+            <kbd>Alt+D</kbd>{" "}
+            {t(
+              "in einem Textfeld oder der Mikrofon-Knopf daneben: Der Text kommt an die Cursor-Stelle und bleibt bearbeitbar.",
+              "in a text field or the microphone button next to it: text is inserted at the cursor and stays editable.",
+            )}
           </li>
           <li>
-            <kbd>Alt+G</kbd> überall in der App: kurz reden, noch einmal <kbd>Alt+G</kbd>, und der Gedanke liegt in den
-            Notizen unter „Gedanken“. In einer Lektion merkt er sich Fach und Thema, ändern kannst du das an der Notiz.
+            <kbd>Alt+G</kbd>{" "}
+            {t("überall in der App: kurz reden, noch einmal ", "anywhere in the app: speak briefly, press ")}
+            <kbd>Alt+G</kbd>
+            {t(
+              ", und der Gedanke liegt in den Notizen unter „Gedanken“. In einer Lektion merkt er sich Fach und Thema, ändern kannst du das an der Notiz.",
+              " again, and the thought is saved in Notes under “Thoughts”. In a lesson it remembers subject and topic, which you can edit on the note.",
+            )}
           </li>
           <li>
-            <kbd>Esc</kbd> verwirft die laufende Aufnahme.
+            <kbd>Esc</kbd> {t("verwirft die laufende Aufnahme.", "discards the current recording.")}
           </li>
         </ul>
       </section>
 
       <section id="e-sprache-daten" aria-labelledby="h-sprache-daten">
-        <h2 id="h-sprache-daten">Deine Stimme</h2>
+        <h2 id="h-sprache-daten">{t("Deine Stimme", "Your voice")}</h2>
         <p className="klein gedaempft">
           {weg === "elevenlabs" || gespraech === "gemini_live" || textWeg === "scribe"
-            ? `Je nach Wahl geht deine Sprache übers Netz an ${[
-                weg === "elevenlabs" || textWeg === "scribe" ? "ElevenLabs (Scribe)" : null,
-                gespraech === "gemini_live" ? "Google (Gemini Live)" : null,
-              ]
-                .filter(Boolean)
-                .join(" und ")}; lokale Erkennung bleibt auf diesem Gerät.`
-            : "Die Erkennung läuft auf diesem Gerät, es geht keine Sprache ins Netz."}{" "}
-          Die Aufnahme liegt hier nur im Arbeitsspeicher und ist weg, sobald der Text da ist. Gespeichert wird nur der
-          Text.
+            ? t(
+                `Je nach Wahl geht deine Sprache übers Netz an ${[
+                  weg === "elevenlabs" || textWeg === "scribe" ? "ElevenLabs (Scribe)" : null,
+                  gespraech === "gemini_live" ? "Google (Gemini Live)" : null,
+                ]
+                  .filter(Boolean)
+                  .join(" und ")}; lokale Erkennung bleibt auf diesem Gerät.`,
+                `Depending on your choice, your voice is sent over the network to ${[
+                  weg === "elevenlabs" || textWeg === "scribe" ? "ElevenLabs (Scribe)" : null,
+                  gespraech === "gemini_live" ? "Google (Gemini Live)" : null,
+                ]
+                  .filter(Boolean)
+                  .join(" and ")}; local recognition stays on this device.`,
+              )
+            : t(
+                "Die Erkennung läuft auf diesem Gerät, es geht keine Sprache ins Netz.",
+                "Recognition runs on this device; no voice data is sent over the network.",
+              )}{" "}
+          {t(
+            "Die Aufnahme liegt hier nur im Arbeitsspeicher und ist weg, sobald der Text da ist. Gespeichert wird nur der Text.",
+            "Recordings stay in memory only and are discarded as soon as the text is ready. Only the text is saved.",
+          )}
         </p>
       </section>
     </>

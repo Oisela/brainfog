@@ -5,6 +5,7 @@ import { SyncEinstellungen } from "../sync/SyncEinstellungen";
 import UpdateBereich from "../update/UpdateBereich";
 import { UpdateKnopf } from "../update/UpdateHinweis";
 import { useVault } from "../vault";
+import { uebersetze, useAppSprache } from "./appSprache";
 import { EntwicklerEinstellung } from "./EntwicklerEinstellung";
 import { Gefahrenzone } from "./Gefahrenzone";
 import { InspektorEinstellung } from "./InspektorEinstellung";
@@ -63,11 +64,13 @@ function Meldungen({ zeilen }: { zeilen: readonly Meldung[] }) {
 
 /** Backup state from data; also used by the tests. */
 export function BackupAnzeige({ s, jetzt }: { s: BackupStatus; jetzt: Date }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
     <>
-      <Meldungen zeilen={backupMeldungen(s, jetzt)} />
+      <Meldungen zeilen={backupMeldungen(s, jetzt, sprache)} />
       <p className="klein gedaempft">
-        Ordner: <span className="mono">{ohneVerbatim(s.ordner)}</span>
+        {t("Ordner:", "Folder:")} <span className="mono">{ohneVerbatim(s.ordner)}</span>
       </p>
     </>
   );
@@ -75,7 +78,8 @@ export function BackupAnzeige({ s, jetzt }: { s: BackupStatus; jetzt: Date }) {
 
 /** Sync state from data; also used by the tests. */
 export function SyncAnzeige({ s }: { s: SyncStand }) {
-  const m = syncMeldung(s);
+  const [sprache] = useAppSprache();
+  const m = syncMeldung(s, sprache);
   return <Meldungen zeilen={[m]} />;
 }
 
@@ -140,7 +144,8 @@ function Aktion({
 }
 
 export function Zustand<T>({ stand, kind }: { stand: Laden<T>; kind: (wert: T) => ReactNode }) {
-  if (stand.art === "laedt") return <p className="gedaempft">Wird gelesen …</p>;
+  const [sprache] = useAppSprache();
+  if (stand.art === "laedt") return <p className="gedaempft">{uebersetze(sprache, "Wird gelesen …", "Loading …")}</p>;
   if (stand.art === "fehler") {
     return (
       <p className="fehler" role="alert">
@@ -152,13 +157,18 @@ export function Zustand<T>({ stand, kind }: { stand: Laden<T>; kind: (wert: T) =
 }
 
 export function BackupAbschnitt() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [stand, neu] = useLaden(backupStatus);
   const keinGit = stand.art === "da" && stand.wert.uncommitted === null;
   const kann = stand.art === "da" && !keinGit;
   const grund = keinGit
-    ? "Der Vault ist noch kein Git-Repository. Backups brauchen eins."
+    ? t(
+        "Der Vault ist noch kein Git-Repository. Backups brauchen eins.",
+        "The vault is not a Git repository yet. Backups require one.",
+      )
     : stand.art === "laedt"
-      ? "Backup-Status wird gelesen …"
+      ? t("Backup-Status wird gelesen …", "Loading backup status …")
       : stand.art === "fehler"
         ? stand.text
         : undefined;
@@ -166,22 +176,25 @@ export function BackupAbschnitt() {
     <section aria-labelledby="h-backup">
       <h2 id="h-backup">
         <Hilfe
-          name="Backup"
-          text="Beim Öffnen sichert die App den Vault einmal am Tag als Git-Bundle außerhalb des Vaults. Ältere Backups räumt sie selbst auf."
+          name={t("Backup", "Backup")}
+          text={t(
+            "Beim Öffnen sichert die App den Vault einmal am Tag als Git-Bundle außerhalb des Vaults. Ältere Backups räumt sie selbst auf.",
+            "On startup, the app backs up the vault once a day as a Git bundle outside the vault and cleans up older backups automatically.",
+          )}
         >
-          Backup
+          {t("Backup", "Backup")}
         </Hilfe>
       </h2>
       <Zustand stand={stand} kind={(s) => <BackupAnzeige s={s} jetzt={new Date()} />} />
       <Aktion
-        titel="Jetzt sichern"
-        laeuftTitel="Sichert …"
+        titel={t("Jetzt sichern", "Back up now")}
+        laeuftTitel={t("Sichert …", "Backing up …")}
         disabled={!kann}
         title={grund}
         aus={async () => {
           const res = await backupJetzt();
           window.dispatchEvent(new Event("lern-backup"));
-          return { text: backupNeuText(res), warnung: false };
+          return { text: backupNeuText(res, sprache), warnung: false };
         }}
         danach={neu}
       />
@@ -190,17 +203,22 @@ export function BackupAbschnitt() {
 }
 
 export function SyncAbschnitt() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [stand, neu] = useLaden(syncStatus);
-  const meldung = stand.art === "da" ? syncMeldung(stand.wert) : null;
+  const meldung = stand.art === "da" ? syncMeldung(stand.wert, sprache) : null;
   const kann = !!meldung?.kannSyncen;
   return (
     <section aria-labelledby="h-sync">
       <h2 id="h-sync">
         <Hilfe
-          name="Sync"
-          text="Abgleichen committet deine Änderungen, holt die vom anderen Gerät und lädt hoch. Bei einem Konflikt lädt sie nichts hoch."
+          name={t("Sync", "Sync")}
+          text={t(
+            "Abgleichen committet deine Änderungen, holt die vom anderen Gerät und lädt hoch. Bei einem Konflikt lädt sie nichts hoch.",
+            "Syncing commits your changes, pulls changes from other devices, and pushes. If there is a conflict, nothing is pushed.",
+          )}
         >
-          Sync
+          {t("Sync", "Sync")}
         </Hilfe>
       </h2>
       <Zustand stand={stand} kind={(s) => <SyncAnzeige s={s} />} />
@@ -211,11 +229,11 @@ export function SyncAbschnitt() {
         </>
       )}
       <Aktion
-        titel="Jetzt abgleichen"
-        laeuftTitel="Gleicht ab …"
+        titel={t("Jetzt abgleichen", "Sync now")}
+        laeuftTitel={t("Gleicht ab …", "Syncing …")}
         disabled={!kann}
         title={meldung && !meldung.kannSyncen ? meldung.text : undefined}
-        aus={async () => syncErgebnisText(await syncJetzt())}
+        aus={async () => syncErgebnisText(await syncJetzt(), sprache)}
         danach={neu}
       />
     </section>
@@ -227,6 +245,8 @@ export function SyncAbschnitt() {
  * the copy of the live mode stay off whatever it says; the sign in the sidebar tells why.
  */
 function AutoSyncSchalter() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [an, neu] = useLaden(autoSyncAn);
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -254,7 +274,7 @@ function AutoSyncSchalter() {
     try {
       await autoSyncSetzen(wert);
     } catch (e) {
-      if (lebtRef.current) setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e, sprache));
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) {
@@ -267,10 +287,13 @@ function AutoSyncSchalter() {
     <div className="einstellung">
       <div className="einstellung-text">
         <Hilfe
-          name="Automatisch synchronisieren"
-          text="Gleicht von selbst ab: beim Öffnen des Vaults, eine Minute nach einer Änderung, alle fünf Minuten und beim Schließen. Bei einem Konflikt hält er an, bis du ihn gelöst und von Hand abgeglichen hast. Gilt nur für dieses Gerät."
+          name={t("Automatisch synchronisieren", "Sync automatically")}
+          text={t(
+            "Gleicht von selbst ab: beim Öffnen des Vaults, eine Minute nach einer Änderung, alle fünf Minuten und beim Schließen. Bei einem Konflikt hält er an, bis du ihn gelöst und von Hand abgeglichen hast. Gilt nur für dieses Gerät.",
+            "Syncs automatically when opening the vault, one minute after a change, every five minutes, and on close. Pauses on a conflict until you resolve it and sync manually. Applies to this device only.",
+          )}
         >
-          <span className="einstellung-name">Automatisch synchronisieren</span>
+          <span className="einstellung-name">{t("Automatisch synchronisieren", "Sync automatically")}</span>
         </Hilfe>
         {fehler && (
           <p className="klein fehler" role="alert">
@@ -280,7 +303,7 @@ function AutoSyncSchalter() {
       </div>
       <div className="einstellung-wert">
         <Schalter an={an.wert} disabled={laeuft} onWechsel={(w) => void wechsel(w)}>
-          Automatisch
+          {t("Automatisch", "Automatic")}
         </Schalter>
       </div>
     </div>
@@ -292,6 +315,8 @@ function AutoSyncSchalter() {
  * total) in the learner's own private vault repository. Raw originals (`*-roh.png`) stay excluded.
  */
 function FeedbackBilderSyncSchalter() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [an, neu] = useLaden(feedbackBilderSyncAn);
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -319,7 +344,7 @@ function FeedbackBilderSyncSchalter() {
     try {
       await feedbackBilderSyncSetzen(wert);
     } catch (e) {
-      if (lebtRef.current) setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e, sprache));
     } finally {
       laeuftRef.current = false;
       if (lebtRef.current) {
@@ -332,10 +357,13 @@ function FeedbackBilderSyncSchalter() {
     <div className="einstellung">
       <div className="einstellung-text">
         <Hilfe
-          name="Feedback-Screenshots mitsyncen"
-          text="Standardmäßig aus. Wenn aktiv, werden komprimierte Feedback-Screenshots (max. 400 KB pro Bild, höchstens 10 MB insgesamt) im eigenen privaten Vault-Repo mitgesynct. Rohbilder (*-roh.png) und größere Anhänge bleiben immer ausgeschlossen."
+          name={t("Feedback-Screenshots mitsyncen", "Sync feedback screenshots")}
+          text={t(
+            "Standardmäßig aus. Wenn aktiv, werden komprimierte Feedback-Screenshots (max. 400 KB pro Bild, höchstens 10 MB insgesamt) im eigenen privaten Vault-Repo mitgesynct. Rohbilder (*-roh.png) und größere Anhänge bleiben immer ausgeschlossen.",
+            "Off by default. When enabled, compressed feedback screenshots (up to 400 KB each, 10 MB total) are synced in your private vault repo. Raw originals (*-roh.png) and larger attachments are always excluded.",
+          )}
         >
-          <span className="einstellung-name">Feedback-Screenshots mitsyncen</span>
+          <span className="einstellung-name">{t("Feedback-Screenshots mitsyncen", "Sync feedback screenshots")}</span>
         </Hilfe>
         {fehler && (
           <p className="klein fehler" role="alert">
@@ -345,7 +373,7 @@ function FeedbackBilderSyncSchalter() {
       </div>
       <div className="einstellung-wert">
         <Schalter an={an.wert} disabled={laeuft} onWechsel={(w) => void wechsel(w)}>
-          Mitsyncen
+          {t("Mitsyncen", "Sync")}
         </Schalter>
       </div>
     </div>
@@ -353,14 +381,19 @@ function FeedbackBilderSyncSchalter() {
 }
 
 export function UpdateAbschnitt() {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
     <section id="e-update" tabIndex={-1} aria-labelledby="h-update">
       <h2 id="h-update">
         <Hilfe
-          name="Update"
-          text="Nach Updates suchen und installieren, vorige Version der App oder einen früheren Stand des Vaults wiederherstellen."
+          name={t("Update", "Update")}
+          text={t(
+            "Nach Updates suchen und installieren, vorige Version der App oder einen früheren Stand des Vaults wiederherstellen.",
+            "Check for and install updates, or restore a previous app version or an earlier vault state.",
+          )}
         >
-          Update
+          {t("Update", "Update")}
         </Hilfe>
       </h2>
       <UpdateKnopf />
@@ -371,13 +404,23 @@ export function UpdateAbschnitt() {
 
 export function SeiteDaten() {
   const { vault, wechsle, fehler } = useVault();
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
     <>
       <section id="e-vault" aria-labelledby="h-vault">
-        <h2 id="h-vault">Lern-Vault (alt)</h2>
-        <p className="klein gedaempft">Bisheriger Speicherort für Lektionen, Karten und Fortschritt. Neue Inhalte liegen in den Cortex-Ordnern deiner Vaults (Einstellungen › Dateien &amp; Daten).</p>
-        <Zeile name="Vault-Ordner" hilfe="Alles, was du lernst, liegt in diesem Ordner.">
-          <button onClick={wechsle}>Anderen Vault öffnen</button>
+        <h2 id="h-vault">{t("Lern-Vault (alt)", "Study vault (legacy)")}</h2>
+        <p className="klein gedaempft">
+          {t(
+            "Bisheriger Speicherort für Lektionen, Karten und Fortschritt. Neue Inhalte liegen in den Cortex-Ordnern deiner Vaults (Einstellungen › Dateien & Daten).",
+            "Previous location for lessons, cards, and progress. New content lives in the Cortex folders of your vaults (Settings › Files & Data).",
+          )}
+        </p>
+        <Zeile
+          name={t("Vault-Ordner", "Vault folder")}
+          hilfe={t("Alles, was du lernst, liegt in diesem Ordner.", "Everything you study is stored in this folder.")}
+        >
+          <button onClick={wechsle}>{t("Anderen Vault öffnen", "Open another vault")}</button>
         </Zeile>
         <p className="mono pfad">{ohneVerbatim(vault.root)}</p>
         {fehler && (
