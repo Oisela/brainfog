@@ -359,6 +359,25 @@ async function selbsttest() {
   }
 }
 
+const AUDIT_PRAEFIXE = ["kontrast:", "gelb:", "sprache:"];
+
+/** Splits geometry findings (fail-closed) from AT-03 audit findings (report-only in ui-bilder). */
+export function trenneBefunde(alle) {
+  const geometrieBefunde = [];
+  const auditBefunde = [];
+  const zaehler = { kontrast: 0, gelb: 0, sprache: 0 };
+  for (const b of alle) {
+    const praefix = AUDIT_PRAEFIXE.find((p) => b.grund?.startsWith(p));
+    if (praefix) {
+      auditBefunde.push(b);
+      zaehler[praefix.slice(0, -1)] += 1;
+    } else {
+      geometrieBefunde.push(b);
+    }
+  }
+  return { geometrieBefunde, auditBefunde, zaehler };
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   if (!APP || !VAULT || !AUS) {
     console.error("Aufruf: node scripts/ui-bilder.mjs --app <lern-app> --vault <vault-kopie> --aus <ordner> [--geometrie <ausnahmen> | --selbsttest]");
@@ -379,13 +398,18 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     for (const thema of THEMEN) await durchgang(thema);
     fs.writeFileSync(path.join(AUS, "befunde.json"), JSON.stringify(befunde, null, 2) + "\n");
     if (liste) {
-      const { neu, ungenutzt } = bewerte(befunde, liste.ausnahmen);
+      const { geometrieBefunde, auditBefunde, zaehler } = trenneBefunde(befunde);
+      console.log(
+        `AT-03 Report-Only: ${auditBefunde.length} Befunde (kontrast: ${zaehler.kontrast}, gelb: ${zaehler.gelb}, sprache: ${zaehler.sprache})`,
+      );
+      if (auditBefunde.length) console.log(bericht(auditBefunde).join("\n"));
+      const { neu, ungenutzt } = bewerte(geometrieBefunde, liste.ausnahmen);
       if (neu.length) console.error(`UI-Geometrie: ${neu.length} neue Befunde\n${bericht(neu).join("\n")}`);
       for (const a of ungenutzt) {
         console.error(`UI-Geometrie: Ausnahme in Zeile ${a.zeile} greift nicht mehr, bitte streichen: ${a.grund} | ${a.ansicht} | ${a.element}`);
       }
       if (neu.length || ungenutzt.length) process.exit(1);
-      console.log(`UI-Geometrie OK (${befunde.length} Messpunkte durch ${liste.ausnahmen.length} Ausnahmen gedeckt).`);
+      console.log(`UI-Geometrie OK (${geometrieBefunde.length} Messpunkte durch ${liste.ausnahmen.length} Ausnahmen gedeckt).`);
     }
   } catch (e) {
     console.error(`Fehler: ${e.message}`);

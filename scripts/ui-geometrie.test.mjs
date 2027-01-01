@@ -111,6 +111,28 @@ test("ui-bilder: sprachunabhängiges nachReload, Viewports und Kernansichten", a
   assert.equal(pruefe("hell", { theme: "hell" }), true);
 });
 
+test("ui-bilder: trenneBefunde trennt Geometrie (Fail-Closed) und AT-03-Audits (Report-Only)", async () => {
+  const { trenneBefunde } = await import("./ui-bilder.mjs");
+  const eingabe = [
+    { grund: "klein", ansicht: "gehirn", element: "button.x" },
+    { grund: "offscreen", ansicht: "heute", element: "button.y" },
+    { grund: "kontrast:text", ansicht: "dateien", element: "span.a" },
+    { grund: "kontrast:grafik", ansicht: "faecher", element: "button.b" },
+    { grund: "gelb:gelb", ansicht: "heute", element: "div.c" },
+    { grund: "sprache:umlaut", ansicht: "tutor", element: "p.d" },
+  ];
+  const { geometrieBefunde, auditBefunde, zaehler } = trenneBefunde(eingabe);
+  assert.deepEqual(
+    geometrieBefunde.map((b) => b.grund),
+    ["klein", "offscreen"],
+  );
+  assert.deepEqual(
+    auditBefunde.map((b) => b.grund),
+    ["kontrast:text", "kontrast:grafik", "gelb:gelb", "sprache:umlaut"],
+  );
+  assert.deepEqual(zaehler, { kontrast: 2, gelb: 1, sprache: 1 });
+});
+
 test("geometrie: offscreen meldet Bedienelemente unterhalb innerHeight in Dialog/position:fixed, nicht im normalen Scrollfluss", () => {
   const mkBtn = ({ left, top, width, height, dialog = false, fixed = false, cls }) => {
     const el = {
