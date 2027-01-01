@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { ablageVon, baue, ziele } from "./baum";
 import { useNotizBestand } from "./bestand";
 import { Zeichen } from "./Zeichen";
@@ -24,6 +25,8 @@ interface Props {
  * quiet (entwuerfe/gesamt, Notizen). Arrow keys walk the items, Esc closes and returns the focus.
  */
 export function NotizMenue(props: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const { konflikt, quelltext, onQuelltext, lesen, onLesen, onUmbenennen, onVerschieben, onSuche, onAlle, onLoeschen } = props;
   const [offen, setOffen] = useState(false);
   const huelle = useRef<HTMLDivElement>(null);
@@ -71,24 +74,24 @@ export function NotizMenue(props: Props) {
         ref={knopf}
         type="button"
         className="notiz-mehr-knopf"
-        aria-label="Mehr zu dieser Notiz"
+        aria-label={tr("Mehr zu dieser Notiz", "More for this note")}
         aria-haspopup="menu"
         aria-expanded={offen}
         data-testid="notiz-mehr"
-        title="Mehr"
+        title={tr("Mehr", "More")}
         onClick={() => setOffen((o) => !o)}
       >
         <Zeichen name="mehr" groesse={20} />
       </button>
-      <div className="notiz-mehr-menue" role="menu" aria-label="Mehr zu dieser Notiz" hidden={!offen}>
+      <div className="notiz-mehr-menue" role="menu" aria-label={tr("Mehr zu dieser Notiz", "More for this note")} hidden={!offen}>
         <button type="button" role="menuitem" className="notiz-menue-punkt" onClick={tu(onUmbenennen)}>
-          Umbenennen …
+          {tr("Umbenennen …", "Rename …")}
         </button>
         <button type="button" role="menuitem" className="notiz-menue-punkt" onClick={tu(onVerschieben)}>
-          Verschieben …
+          {tr("Verschieben …", "Move …")}
         </button>
         <button type="button" role="menuitem" className="notiz-menue-punkt" onClick={tu(onSuche)}>
-          Notiz suchen <kbd>Strg O</kbd>
+          {tr("Notiz suchen", "Search notes")} <kbd>{tr("Strg O", "Ctrl O")}</kbd>
         </button>
         <button
           type="button"
@@ -98,7 +101,9 @@ export function NotizMenue(props: Props) {
           data-testid="notiz-quelltext"
           onClick={tu(() => onQuelltext(!quelltext))}
         >
-          {quelltext ? "Wieder als fertige Seite zeigen" : "Ganzen Quelltext zeigen"}
+          {quelltext
+            ? tr("Wieder als fertige Seite zeigen", "Show as rendered page again")
+            : tr("Ganzen Quelltext zeigen", "Show full source")}
         </button>
         <button
           type="button"
@@ -108,10 +113,10 @@ export function NotizMenue(props: Props) {
           data-testid="notiz-lesen"
           onClick={tu(() => onLesen(!lesen))}
         >
-          {lesen ? "Zurück zum Schreiben" : "Lesen"} {lesen && <kbd>Esc</kbd>}
+          {lesen ? tr("Zurück zum Schreiben", "Back to writing") : tr("Lesen", "Read")} {lesen && <kbd>Esc</kbd>}
         </button>
         <button type="button" role="menuitem" className="notiz-menue-punkt" onClick={tu(onAlle)}>
-          Alle Notizen
+          {tr("Alle Notizen", "All notes")}
         </button>
         <div className="notiz-menue-trenner" />
         <button
@@ -120,10 +125,10 @@ export function NotizMenue(props: Props) {
           className="notiz-menue-punkt gefahr"
           data-testid="notiz-loeschen"
           disabled={konflikt}
-          title="Die Datei wandert in den Papierkorb des Vaults."
+          title={tr("Die Datei wandert in den Papierkorb des Vaults.", "The file moves to the vault's Trash.")}
           onClick={tu(onLoeschen)}
         >
-          Löschen
+          {tr("Löschen", "Delete")}
         </button>
       </div>
     </div>
@@ -144,6 +149,8 @@ export function NotizVerschieben({
   onVerschieben: (ablage: string, wohin: string) => void;
   onAbbrechen: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const { liste, faecher } = useNotizBestand();
   const [wahl, setWahl] = useState<string | null>(null);
   // The same folders the tree offers, without the one the note is in.
@@ -168,14 +175,14 @@ export function NotizVerschieben({
       }}
     >
       <label>
-        <span>Verschieben nach</span>
+        <span>{tr("Verschieben nach", "Move to")}</span>
         <select
           autoFocus
-          aria-label="Verschieben nach"
+          aria-label={tr("Verschieben nach", "Move to")}
           value={wahl === null ? "" : `ziel:${wahl}`}
           onChange={(e) => setWahl(e.target.value ? e.target.value.slice("ziel:".length) : null)}
         >
-          <option value="">Ordner wählen</option>
+          <option value="">{tr("Ordner wählen", "Choose folder")}</option>
           {orte.map((o) => (
             <option key={o.pfad} value={`ziel:${o.pfad}`}>
               {o.titel}
@@ -184,10 +191,10 @@ export function NotizVerschieben({
         </select>
       </label>
       <button type="submit" disabled={!ziel}>
-        Verschieben
+        {tr("Verschieben", "Move")}
       </button>
       <button type="button" onClick={onAbbrechen}>
-        Abbrechen
+        {tr("Abbrechen", "Cancel")}
       </button>
     </form>
   );

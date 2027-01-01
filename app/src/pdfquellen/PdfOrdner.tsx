@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { pdfOrdnerEntfernen, pdfOrdnerListe } from "../api";
 import { Hilfe } from "../design/Hilfe";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { textAbgleich } from "./abgleich";
 import "./pdf-ordner.css";
@@ -12,11 +13,21 @@ function prozentWert(fertig: number, gesamt: number): number {
   return Math.max(0, Math.min(100, Math.round((fertig / gesamt) * 100)));
 }
 
-function abgleichText(s: ReturnType<typeof textAbgleich.stand>): string {
-  if (s.fehler) return `Texte lassen sich gerade nicht lesen: ${s.fehler}`;
-  if (s.laeuft) return s.gesamt > 0 ? "Liest Texte für die Suche" : "Sucht neue PDFs …";
-  if (s.fertig < s.gesamt) return "Abgleich angehalten.";
-  return "Die Texte aller PDFs sind gelesen.";
+function abgleichText(s: ReturnType<typeof textAbgleich.stand>, sprache: AppSprache): string {
+  if (s.fehler) {
+    return uebersetze(
+      sprache,
+      `Texte lassen sich gerade nicht lesen: ${s.fehler}`,
+      `Could not read texts right now: ${s.fehler}`,
+    );
+  }
+  if (s.laeuft) {
+    return s.gesamt > 0
+      ? uebersetze(sprache, "Liest Texte für die Suche", "Reading text for search")
+      : uebersetze(sprache, "Sucht neue PDFs …", "Looking for new PDFs …");
+  }
+  if (s.fertig < s.gesamt) return uebersetze(sprache, "Abgleich angehalten.", "Sync paused.");
+  return uebersetze(sprache, "Die Texte aller PDFs sind gelesen.", "Text from all PDFs has been indexed.");
 }
 
 /**
@@ -25,6 +36,7 @@ function abgleichText(s: ReturnType<typeof textAbgleich.stand>): string {
  * count until removed. Nothing of them goes into the vault.
  */
 export function PdfOrdner() {
+  const [sprache] = useAppSprache();
   const [liste, setListe] = useState<string[] | null>(null);
   const [filter, setFilter] = useState("");
   const [fehler, setFehler] = useState<string | null>(null);
@@ -84,14 +96,24 @@ export function PdfOrdner() {
     <section id="e-pdf" aria-labelledby="h-pdf">
       <h2 id="h-pdf">
         <Hilfe
-          name="Texte der PDFs"
-          text="Die PDFs deiner Vaults bleiben, wo sie sind; die App liest nur ihren Text für die Suche des Tutors. Altprüfungen, die du zurückhältst, liest sie nicht. Unter Windows lädt Drive für Desktop dabei jede Datei herunter, bei einem ganzen Uni-Ordner viele Gigabyte; wähle dort die Ordner, die du brauchst, oder stell sie in Drive auf „Offline verfügbar“."
+          name={uebersetze(sprache, "Texte der PDFs", "PDF texts")}
+          text={uebersetze(
+            sprache,
+            "Die PDFs deiner Vaults bleiben, wo sie sind; die App liest nur ihren Text für die Suche des Tutors. Altprüfungen, die du zurückhältst, liest sie nicht. Unter Windows lädt Drive für Desktop dabei jede Datei herunter, bei einem ganzen Uni-Ordner viele Gigabyte; wähle dort die Ordner, die du brauchst, oder stell sie in Drive auf „Offline verfügbar“.",
+            "The PDFs in your vaults stay where they are; the app only reads their text for tutor search. Past exams you keep sealed are never read. On Windows, Drive for Desktop downloads each file when read, which can be many gigabytes for a full university folder; choose only the folders you need or mark them as “Available offline” in Drive.",
+          )}
         >
-          Texte der PDFs
+          {uebersetze(sprache, "Texte der PDFs", "PDF texts")}
         </Hilfe>
       </h2>
       {liste && liste.length > 0 && (
-        <p className="gedaempft klein">Früher gewählte PDF-Ordner, sie zählen weiter mit:</p>
+        <p className="gedaempft klein">
+          {uebersetze(
+            sprache,
+            "Früher gewählte PDF-Ordner, sie zählen weiter mit:",
+            "Previously selected PDF folders (still included):",
+          )}
+        </p>
       )}
       {zeigeFilter && (
         <div className="pdf-ordner-filter">
@@ -105,8 +127,8 @@ export function PdfOrdner() {
             <input
               ref={sucheRef}
               type="search"
-              aria-label="PDF-Ordner filtern"
-              placeholder="Ordner filtern …"
+              aria-label={uebersetze(sprache, "PDF-Ordner filtern", "Filter PDF folders")}
+              placeholder={uebersetze(sprache, "Ordner filtern …", "Filter folders …")}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               onKeyDown={(e) => {
@@ -127,8 +149,8 @@ export function PdfOrdner() {
               <button
                 type="button"
                 className="pdf-ordner-suche-leeren"
-                aria-label="Filter leeren"
-                title="Filter leeren"
+                aria-label={uebersetze(sprache, "Filter leeren", "Clear filter")}
+                title={uebersetze(sprache, "Filter leeren", "Clear filter")}
                 onClick={leereFilter}
               >
                 ×
@@ -137,16 +159,22 @@ export function PdfOrdner() {
           </div>
           {nadel && sichtbar.length > 0 && (
             <span className="gedaempft klein pdf-ordner-suche-status" role="status" aria-live="polite">
-              {sichtbar.length} von {liste.length}
+              {uebersetze(sprache, `${sichtbar.length} von ${liste.length}`, `${sichtbar.length} of ${liste.length}`)}
             </span>
           )}
         </div>
       )}
       {liste && liste.length > 0 && nadel && sichtbar.length === 0 && (
         <div className="pdf-ordner-leer" role="status" aria-live="polite">
-          <p className="gedaempft klein">Kein Ordner passt zu „{filter.trim()}“.</p>
+          <p className="gedaempft klein">
+            {uebersetze(
+              sprache,
+              `Kein Ordner passt zu „${filter.trim()}“.`,
+              `No folder matches “${filter.trim()}”.`,
+            )}
+          </p>
           <button type="button" onClick={leereFilter}>
-            Filter leeren
+            {uebersetze(sprache, "Filter leeren", "Clear filter")}
           </button>
         </div>
       )}
@@ -155,8 +183,12 @@ export function PdfOrdner() {
           {sichtbar.map((o) => (
             <li key={o}>
               <span className="mono pfad">{o}</span>
-              <button type="button" aria-label={`${o} entfernen`} onClick={() => void machen(() => pdfOrdnerEntfernen(o))}>
-                Entfernen
+              <button
+                type="button"
+                aria-label={uebersetze(sprache, `${o} entfernen`, `Remove ${o}`)}
+                onClick={() => void machen(() => pdfOrdnerEntfernen(o))}
+              >
+                {uebersetze(sprache, "Entfernen", "Remove")}
               </button>
             </li>
           ))}
@@ -166,15 +198,17 @@ export function PdfOrdner() {
         <div className="pdf-abgleich">
           <div className="pdf-abgleich-kopf">
             <span className={stand.fehler ? "fehler klein pdf-abgleich-text" : "gedaempft klein pdf-abgleich-text"}>
-              {abgleichText(stand)}
+              {abgleichText(stand, sprache)}
             </span>
             {stand.laeuft ? (
               <button type="button" onClick={() => textAbgleich.stoppe()}>
-                Anhalten
+                {uebersetze(sprache, "Anhalten", "Pause")}
               </button>
             ) : (
               <button type="button" onClick={() => void textAbgleich.starte()}>
-                {neuEinlesen ? "Neu einlesen" : "Jetzt prüfen"}
+                {neuEinlesen
+                  ? uebersetze(sprache, "Neu einlesen", "Re-index")
+                  : uebersetze(sprache, "Jetzt prüfen", "Check now")}
               </button>
             )}
           </div>
@@ -183,16 +217,24 @@ export function PdfOrdner() {
               <div
                 className="pdf-abgleich-balken"
                 role="progressbar"
-                aria-label="Fortschritt beim Lesen der PDF-Texte"
+                aria-label={uebersetze(sprache, "Fortschritt beim Lesen der PDF-Texte", "PDF text indexing progress")}
                 aria-valuemin={0}
                 aria-valuemax={stand.gesamt}
                 aria-valuenow={fertigGeklemmt}
-                aria-valuetext={`${fertigGeklemmt} von ${stand.gesamt} (${prozent} %)`}
+                aria-valuetext={uebersetze(
+                  sprache,
+                  `${fertigGeklemmt} von ${stand.gesamt} (${prozent} %)`,
+                  `${fertigGeklemmt} of ${stand.gesamt} (${prozent}%)`,
+                )}
               >
                 <div className="pdf-abgleich-balken-fuellung" style={{ width: `${prozent}%` }} />
               </div>
               <span className="gedaempft klein pdf-abgleich-zahl">
-                {fertigGeklemmt} / {stand.gesamt} ({prozent} %)
+                {uebersetze(
+                  sprache,
+                  `${fertigGeklemmt} / ${stand.gesamt} (${prozent} %)`,
+                  `${fertigGeklemmt} / ${stand.gesamt} (${prozent}%)`,
+                )}
               </span>
             </div>
           )}

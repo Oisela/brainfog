@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { kopiereInZwischenablage } from "../zwischenablage";
 import { tauriAnlegenApi, type AnlegenApi, type FachBestand } from "./api";
 import "./anlegen.css";
 
-function Liste({ titel, zeilen }: { titel: string; zeilen: readonly string[] }) {
+function Liste({ titel, zeilen, leerText }: { titel: string; zeilen: readonly string[]; leerText: string }) {
   return (
     <div className="bestand-spalte">
       <span className="etikett">{titel}</span>
@@ -14,7 +15,7 @@ function Liste({ titel, zeilen }: { titel: string; zeilen: readonly string[] }) 
           ))}
         </ul>
       ) : (
-        <p className="gedaempft klein">Nichts.</p>
+        <p className="gedaempft klein">{leerText}</p>
       )}
     </div>
   );
@@ -31,6 +32,7 @@ export function Bestand({
   pruefung: boolean;
   api?: Pick<AnlegenApi, "bestand">;
 }) {
+  const [sprache] = useAppSprache();
   const [b, setB] = useState<FachBestand | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [kopiert, setKopiert] = useState<"ja" | "nein" | null>(null);
@@ -58,24 +60,46 @@ export function Bestand({
   }
 
   if (fehler) return <p className="fehler klein">{fehler}</p>;
-  if (!b) return <p className="gedaempft klein">Der Bestand wird gelesen …</p>;
+  if (!b) {
+    return (
+      <p className="gedaempft klein">
+        {uebersetze(sprache, "Der Bestand wird gelesen …", "Reading inventory …")}
+      </p>
+    );
+  }
+  const leerText = uebersetze(sprache, "Nichts.", "None.");
   return (
     <div className="bestand" data-testid="bestand">
       <div className="bestand-spalten">
-        <Liste titel="Da" zeilen={b.da} />
-        <Liste titel="Fehlt noch" zeilen={b.fehlt} />
+        <Liste titel={uebersetze(sprache, "Da", "Present")} zeilen={b.da} leerText={leerText} />
+        <Liste titel={uebersetze(sprache, "Fehlt noch", "Still missing")} zeilen={b.fehlt} leerText={leerText} />
       </div>
-      <section className="bestand-auftrag" aria-label="Auftrag für eine KI">
-        <h3>Inhalte über eine KI bauen</h3>
+      <section
+        className="bestand-auftrag"
+        aria-label={uebersetze(sprache, "Auftrag für eine KI", "Prompt for an AI")}
+      >
+        <h3>{uebersetze(sprache, "Inhalte über eine KI bauen", "Build content with an AI")}</h3>
         <p className="klein gedaempft">
-          Die App baut aus den Dateien keine Inhalte, das macht eine KI über die MCP-Brücke. Trag den Server unter
-          Einstellungen › Verbindungen & MCP ein und gib dort das Schreiben frei. Dann kopier den Auftrag in die KI und
-          häng die PDFs an.
+          {uebersetze(
+            sprache,
+            "Die App baut aus den Dateien keine Inhalte, das macht eine KI über die MCP-Brücke. Trag den Server unter Einstellungen › Verbindungen & MCP ein und gib dort das Schreiben frei. Dann kopier den Auftrag in die KI und häng die PDFs an.",
+            "The app does not generate content from files itself—an AI does that via the MCP bridge. Register the server under Settings › Connections & MCP and enable write access there. Then copy the prompt into your AI and attach the PDFs.",
+          )}
         </p>
         <button type="button" onClick={() => void kopiere()}>
-          {kopiert === "ja" ? "Kopiert" : "Auftrag kopieren"}
+          {kopiert === "ja"
+            ? uebersetze(sprache, "Kopiert", "Copied")
+            : uebersetze(sprache, "Auftrag kopieren", "Copy prompt")}
         </button>
-        {kopiert === "nein" && <p className="klein gedaempft">Kopieren ging nicht, bitte den Text markieren.</p>}
+        {kopiert === "nein" && (
+          <p className="klein gedaempft">
+            {uebersetze(
+              sprache,
+              "Kopieren ging nicht, bitte den Text markieren.",
+              "Could not copy—please select the text manually.",
+            )}
+          </p>
+        )}
         <pre className="mono bestand-text">{b.auftrag}</pre>
       </section>
     </div>

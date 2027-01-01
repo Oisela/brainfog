@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { begrenzeBildMasse, freigebenCanvas } from "../bild/speicher";
+import { leseAppSprache, uebersetze } from "../einstellungen/appSprache";
 import { KameraPanel } from "./KameraPanel";
 import {
   kameraFensterOeffnen,
@@ -143,7 +144,10 @@ export function KameraAnschluss({
   onAbgeloestRef.current = onAbgeloest;
 
   const kameraBezeichnung = useCallback(
-    (id: string | null) => kameras.find((k) => k.id === id)?.label ?? id ?? "Standard-Kamera",
+    (id: string | null) =>
+      kameras.find((k) => k.id === id)?.label ??
+      id ??
+      uebersetze(leseAppSprache(), "Standard-Kamera", "Default camera"),
     [kameras],
   );
 
@@ -153,9 +157,13 @@ export function KameraAnschluss({
     try {
       const geraete = await mediaDevices.enumerateDevices();
       if (!lebtRef.current || lauf !== kameraListeRef.current) return;
+      const sprache = leseAppSprache();
       const video = geraete
         .filter((d) => d.kind === "videoinput" && Boolean(d.deviceId?.trim()))
-        .map((d, i) => ({ id: d.deviceId, label: d.label || `Kamera ${i + 1}` }));
+        .map((d, i) => ({
+          id: d.deviceId,
+          label: d.label || uebersetze(sprache, `Kamera ${i + 1}`, `Camera ${i + 1}`),
+        }));
       setKameras(video);
       setAktiveKamera((alt) => (alt && video.some((v) => v.id === alt) ? alt : (video[0]?.id ?? alt)));
     } catch {
@@ -318,7 +326,11 @@ export function KameraAnschluss({
     } catch (e) {
       if (lebtRef.current) {
         setFehler({
-          meldung: "Eigenes Kamera-Fenster konnte nicht geöffnet werden.",
+          meldung: uebersetze(
+            leseAppSprache(),
+            "Eigenes Kamera-Fenster konnte nicht geöffnet werden.",
+            "Could not open detached camera window.",
+          ),
           hinweis: e instanceof Error ? e.message : String(e),
         });
       }
@@ -330,7 +342,15 @@ export function KameraAnschluss({
       if (laeuftFrame.current) return;
       const bild = frameLesen ? frameLesen() : leseVideoFrame(containerRef.current);
       if (!bild) {
-        if (erzwingen) setHinweis("Noch kein Kamerabild verfügbar. Einen Moment warten.");
+        if (erzwingen) {
+          setHinweis(
+            uebersetze(
+              leseAppSprache(),
+              "Noch kein Kamerabild verfügbar. Einen Moment warten.",
+              "No camera image available yet. Please wait a moment.",
+            ),
+          );
+        }
         return;
       }
       const lauf = anfrageRef.current;
@@ -429,7 +449,13 @@ export function KameraAnschluss({
             .then(
               (erg) => {
                 if (!lebtRef.current || lauf !== anfrageRef.current) return;
-                setHinweis(`Foto gespeichert: ${erg.pfad}`);
+                setHinweis(
+                  uebersetze(
+                    leseAppSprache(),
+                    `Foto gespeichert: ${erg.pfad}`,
+                    `Photo saved: ${erg.pfad}`,
+                  ),
+                );
               },
               (e) => {
                 if (!lebtRef.current || lauf !== anfrageRef.current) return;

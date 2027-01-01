@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 
 export type BlattAnsicht = "seiten" | "scrollen";
 export type SchreibModus = "app" | "papier";
@@ -75,6 +76,8 @@ export function PruefKopfLeiste({
   onPauseChange,
   onZeitAktivChange,
 }: PruefKopfLeisteProps) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [zeitAktiv, setZeitAktiv] = useState(initialZeitAktiv);
   const [dauerMin, setDauerMin] = useState(Math.max(1, Math.round(initialDauerMin)));
   const [restS, setRestS] = useState(
@@ -154,7 +157,7 @@ export function PruefKopfLeiste({
     setRestS(min * 60);
   }
 
-  const uhrAnzeige = abgegeben ? "Abgegeben" : zeitAktiv ? formatiereUhr(restS) : formatiereUhr(vergangenS);
+  const uhrAnzeige = abgegeben ? t("Abgegeben", "Handed in") : zeitAktiv ? formatiereUhr(restS) : formatiereUhr(vergangenS);
 
   return (
     <header className="pruef-kopf-leiste" data-testid="pruef-kopf-leiste">
@@ -166,49 +169,49 @@ export function PruefKopfLeiste({
           className="pruef-kopf-knopf"
           aria-pressed={zeitAktiv}
           disabled={abgegeben}
-          title={zeitAktiv ? "Zeitlimit ausschalten (ohne Countdown)" : "Zeitlimit einschalten"}
-          aria-label={zeitAktiv ? "Zeitlimit ausschalten" : "Zeitlimit einschalten"}
+          title={zeitAktiv ? t("Zeitlimit ausschalten (ohne Countdown)", "Disable time limit (no countdown)") : t("Zeitlimit einschalten", "Enable time limit")}
+          aria-label={zeitAktiv ? t("Zeitlimit ausschalten", "Disable time limit") : t("Zeitlimit einschalten", "Enable time limit")}
           onClick={toggleZeitAktiv}
         >
-          {zeitAktiv ? "Zeit: AN" : "Zeit: AUS"}
+          {zeitAktiv ? t("Zeit: AN", "Timer: ON") : t("Zeit: AUS", "Timer: OFF")}
         </button>
 
         <div
           className={`pruef-zeit-kachel${knapp ? " pruef-zeit-knapp" : ""}`}
           role="group"
-          aria-label="Zeitsteuerung"
+          aria-label={t("Zeitsteuerung", "Timer controls")}
         >
           <span className="pruef-uhr-anzeige mono" data-testid="pruef-uhr-anzeige">
             {uhrAnzeige}
           </span>
           {knapp && (
             <span className="pruef-zeit-hinweis" role="status">
-              Noch unter 5 min
+              {t("Noch unter 5 min", "Under 5 min left")}
             </span>
           )}
           <button
             type="button"
             className={`pruef-kopf-knopf${!laeuft && !abgegeben ? " aktiv" : ""}`}
             disabled={abgegeben}
-            title={laeuft ? "Prüfung pausieren" : "Prüfung starten oder fortsetzen"}
-            aria-label={laeuft ? "Prüfung pausieren" : "Prüfung starten oder fortsetzen"}
+            title={laeuft ? t("Prüfung pausieren", "Pause exam") : t("Prüfung starten oder fortsetzen", "Start or resume exam")}
+            aria-label={laeuft ? t("Prüfung pausieren", "Pause exam") : t("Prüfung starten oder fortsetzen", "Start or resume exam")}
             onClick={togglePause}
           >
-            {laeuft ? "Pause" : "Start"}
+            {laeuft ? t("Pause", "Pause") : t("Start", "Start")}
           </button>
           <button
             type="button"
             className="pruef-kopf-knopf"
             disabled={abgegeben || (!laeuft && (zeitAktiv ? restS === dauerMin * 60 : vergangenS === 0))}
-            title="Uhr stoppen und zurücksetzen"
-            aria-label="Uhr stoppen und zurücksetzen"
+            title={t("Uhr stoppen und zurücksetzen", "Stop and reset timer")}
+            aria-label={t("Uhr stoppen und zurücksetzen", "Stop and reset timer")}
             onClick={stoppeUhr}
           >
-            Stopp
+            {t("Stopp", "Stop")}
           </button>
           {zeitAktiv && (
             <>
-              <span className="pruef-dauer-gruppe" role="group" aria-label="Prüfungsdauer">
+              <span className="pruef-dauer-gruppe" role="group" aria-label={t("Prüfungsdauer", "Exam duration")}>
                 {([60, 90, 120] as const).map((m) => (
                   <button
                     key={m}
@@ -216,64 +219,64 @@ export function PruefKopfLeiste({
                     className="pruef-kopf-knopf"
                     disabled={laeuft || abgegeben}
                     aria-pressed={dauerMin === m}
-                    title={`Prüfungsdauer auf ${m} Minuten setzen`}
-                    aria-label={`Prüfungsdauer ${m} Minuten`}
+                    title={t(`Prüfungsdauer auf ${m} Minuten setzen`, `Set exam duration to ${m} minutes`)}
+                    aria-label={t(`Prüfungsdauer ${m} Minuten`, `Exam duration ${m} minutes`)}
                     onClick={() => waehleDauer(m)}
                   >
                     {m}m
                   </button>
                 ))}
               </span>
-              <span className="gedaempft klein">~{proAufgabe} min/Aufg.</span>
+              <span className="gedaempft klein">~{proAufgabe} {t("min/Aufg.", "min/task")}</span>
             </>
           )}
         </div>
       </div>
 
       <div className="pruef-kopf-gruppe pruef-kopf-rechts">
-        <span className="pruef-umschalter" role="group" aria-label="Blattansicht">
+        <span className="pruef-umschalter" role="group" aria-label={t("Blattansicht", "Sheet view")}>
           <button
             type="button"
             className="pruef-kopf-knopf"
             aria-pressed={ansicht === "seiten"}
-            title="Aufgabenblatt als einzelne A4-Seiten anzeigen"
-            aria-label="Ansicht Seiten"
+            title={t("Aufgabenblatt als einzelne A4-Seiten anzeigen", "Show exam sheet as individual A4 pages")}
+            aria-label={t("Ansicht Seiten", "Pages view")}
             onClick={() => onAnsichtChange("seiten")}
           >
-            Seiten
+            {t("Seiten", "Pages")}
           </button>
           <button
             type="button"
             className="pruef-kopf-knopf"
             aria-pressed={ansicht === "scrollen"}
-            title="Aufgabenblatt fortlaufend scrollen"
-            aria-label="Ansicht Scrollen"
+            title={t("Aufgabenblatt fortlaufend scrollen", "Scroll exam sheet continuously")}
+            aria-label={t("Ansicht Scrollen", "Scroll view")}
             onClick={() => onAnsichtChange("scrollen")}
           >
-            Scrollen
+            {t("Scrollen", "Scroll")}
           </button>
         </span>
 
-        <span className="pruef-umschalter" role="group" aria-label="Schreibmodus">
+        <span className="pruef-umschalter" role="group" aria-label={t("Schreibmodus", "Writing mode")}>
           <button
             type="button"
             className="pruef-kopf-knopf"
             aria-pressed={schreibModus === "app"}
-            title="Direkt in der App auf dem Lösungsblatt schreiben"
-            aria-label="In der App schreiben"
+            title={t("Direkt in der App auf dem Lösungsblatt schreiben", "Write directly on the answer sheet in the app")}
+            aria-label={t("In der App schreiben", "Write in the app")}
             onClick={() => onSchreibModusChange("app")}
           >
-            In der App
+            {t("In der App", "In the app")}
           </button>
           <button
             type="button"
             className="pruef-kopf-knopf"
             aria-pressed={schreibModus === "papier"}
-            title="Auf Papier oder externem Gerät rechnen"
-            aria-label="Auf Papier oder extern rechnen"
+            title={t("Auf Papier oder externem Gerät rechnen", "Work on paper or an external device")}
+            aria-label={t("Auf Papier oder extern rechnen", "Work on paper or externally")}
             onClick={() => onSchreibModusChange("papier")}
           >
-            Auf Papier
+            {t("Auf Papier", "On paper")}
           </button>
         </span>
 
@@ -282,22 +285,26 @@ export function PruefKopfLeiste({
           className="pruef-kopf-knopf"
           disabled={!erlaubt}
           aria-pressed={erlaubt && hilfsmittelOffen}
-          title={erlaubt ? `Erlaubte Hilfsmittel anzeigen: ${hilfsmittel.join(", ")}` : "Keine Hilfsmittel erlaubt"}
-          aria-label={erlaubt ? "Erlaubte Hilfsmittel umschalten" : "Keine Hilfsmittel erlaubt"}
+          title={
+            erlaubt
+              ? t(`Erlaubte Hilfsmittel anzeigen: ${hilfsmittel.join(", ")}`, `Show allowed aids: ${hilfsmittel.join(", ")}`)
+              : t("Keine Hilfsmittel erlaubt", "No aids allowed")
+          }
+          aria-label={erlaubt ? t("Erlaubte Hilfsmittel umschalten", "Toggle allowed aids") : t("Keine Hilfsmittel erlaubt", "No aids allowed")}
           onClick={onHilfsmittelToggle}
         >
-          Hilfsmittel
+          {t("Hilfsmittel", "Aids")}
         </button>
 
         <button
           type="button"
           className="primaer pruef-kopf-abgeben"
           disabled={abgegeben}
-          title={abgegeben ? "Prüfung wurde bereits abgegeben" : "Prüfung jetzt abgeben und auswerten"}
-          aria-label={abgegeben ? "Prüfung abgegeben" : "Prüfung abgeben"}
+          title={abgegeben ? t("Prüfung wurde bereits abgegeben", "Exam has already been handed in") : t("Prüfung jetzt abgeben und auswerten", "Hand in and grade exam now")}
+          aria-label={abgegeben ? t("Prüfung abgegeben", "Exam handed in") : t("Prüfung abgeben", "Hand in exam")}
           onClick={onAbgeben}
         >
-          {abgegeben ? "Abgegeben" : "Abgeben"}
+          {abgegeben ? t("Abgegeben", "Handed in") : t("Abgeben", "Hand in")}
         </button>
       </div>
     </header>

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { tauriBrettApi, type BrettApi } from "../brett/api";
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 import type { ZettelAntwort } from "../../../typen/ZettelAntwort";
 import type { ZettelEintrag } from "../../../typen/ZettelEintrag";
 import type { ZettelStand } from "../../../typen/ZettelStand";
@@ -8,6 +9,13 @@ import type { ZettelStand } from "../../../typen/ZettelStand";
 /** Hans' opening question when the prior-knowledge slip is open at the start of a lesson (0.8, I3). */
 export const VORWISSEN_SATZ =
   "Ich habe gesammelt, was das Gehirn schon weiß. **Stimmt das so? Was weißt du noch dazu?**";
+
+export const VORWISSEN_SATZ_EN =
+  "I gathered what your brain already knows. **Does this look right? What else do you know about it?**";
+
+export function vorwissenSatz(sprache: AppSprache = leseAppSprache()): string {
+  return uebersetze(sprache, VORWISSEN_SATZ, VORWISSEN_SATZ_EN);
+}
 
 /** The commands of `app/src-tauri/src/zettel.rs` (0.8, I1/I2/I3); the rules are in the core. */
 export const zettelApi = {

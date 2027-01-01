@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { faecherUebersicht, type FachZeile } from "../api";
 import { obersterDialog } from "../design/Dialog";
 import { Balken } from "../design/Tinte";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { setzeKontext } from "../feedback/kontext";
 import { useNavigation } from "../layout/navigation";
 import { Denkfeld } from "../lernen/Denkfeld";
@@ -71,20 +72,53 @@ interface Props {
   aufnahme?: Aufnahme;
 }
 
-const ARTEN: Record<Karte["art"], string> = {
-  formel: "Formel",
-  begriff: "Begriff",
-  groessenordnung: "Größenordnung",
-  verwechslung: "Verwechslung",
-  mc: "Frage",
-};
+function artName(art: Karte["art"], sprache: AppSprache): string {
+  switch (art) {
+    case "formel":
+      return uebersetze(sprache, "Formel", "Formula");
+    case "begriff":
+      return uebersetze(sprache, "Begriff", "Term");
+    case "groessenordnung":
+      return uebersetze(sprache, "Größenordnung", "Order of magnitude");
+    case "verwechslung":
+      return uebersetze(sprache, "Verwechslung", "Distinction");
+    case "mc":
+      return uebersetze(sprache, "Frage", "Question");
+  }
+}
 
 /** The grades the core knows as 1, 2, 3, in the words of the learner. */
-const BEWERTUNGEN = [
-  { note: 1, name: "Wusste ich nicht", hilfe: "Die Antwort war nicht da oder falsch. Die Karte kommt bald wieder." },
-  { note: 2, name: "Mit Mühe", hilfe: "Die Antwort stimmte, aber du musstest lange suchen oder warst unsicher." },
-  { note: 3, name: "Sofort gewusst", hilfe: "Die Antwort war gleich da und stimmte." },
-];
+function bewertungenFuer(sprache: AppSprache) {
+  return [
+    {
+      note: 1,
+      name: uebersetze(sprache, "Wusste ich nicht", "Didn't know"),
+      hilfe: uebersetze(
+        sprache,
+        "Die Antwort war nicht da oder falsch. Die Karte kommt bald wieder.",
+        "The answer wasn't there or was wrong. The card will return soon.",
+      ),
+    },
+    {
+      note: 2,
+      name: uebersetze(sprache, "Mit Mühe", "With effort"),
+      hilfe: uebersetze(
+        sprache,
+        "Die Antwort stimmte, aber du musstest lange suchen oder warst unsicher.",
+        "The answer was right, but you had to search hard or felt unsure.",
+      ),
+    },
+    {
+      note: 3,
+      name: uebersetze(sprache, "Sofort gewusst", "Knew right away"),
+      hilfe: uebersetze(
+        sprache,
+        "Die Antwort war gleich da und stimmte.",
+        "The answer came right away and was correct.",
+      ),
+    },
+  ];
+}
 
 function istBedienelement(el: Element | null): boolean {
   if (!el || (el.tagName !== "BUTTON" && el.tagName !== "INPUT")) return false;
@@ -93,23 +127,25 @@ function istBedienelement(el: Element | null): boolean {
 
 /** Everything the back of a card adds to the answer. */
 function Zusatz({ karte }: { karte: Karte }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   return (
     <>
       {karte.gueltig_wenn && (
         <div className="karte-zusatz">
-          <span className="etikett">Gilt, wenn</span>
+          <span className="etikett">{t("Gilt, wenn", "Valid when")}</span>
           <Markdown text={karte.gueltig_wenn} />
         </div>
       )}
       {karte.grenzfaelle.length > 0 && (
         <div className="karte-zusatz">
-          <span className="etikett">Grenzfälle</span>
+          <span className="etikett">{t("Grenzfälle", "Edge cases")}</span>
           <Markdown text={karte.grenzfaelle.map((g) => `- ${g}`).join("\n")} />
         </div>
       )}
       {karte.fallen.length > 0 && (
         <div className="karte-zusatz">
-          <span className="etikett">Fallen</span>
+          <span className="etikett">{t("Fallen", "Pitfalls")}</span>
           <Markdown text={karte.fallen.map((f) => `- ${f}`).join("\n")} />
         </div>
       )}
@@ -123,6 +159,9 @@ function Zusatz({ karte }: { karte: Karte }) {
  * from the core; here is only the order of one round.
  */
 export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const bewertungen = bewertungenFuer(sprache);
   const { vault } = useVault();
   const { geheZu, lernpfad } = useNavigation();
   const [fachFilter, setFachFilter] = useState<string | null>(() => wiederholenFach.lies());
@@ -262,7 +301,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
     if (lage.art === "laeuft" && !stimme.an && karte) {
       meldeOffeneKarte({
         id: karte.id,
-        art: ARTEN[karte.art],
+        art: artName(karte.art, sprache),
         frage: karte.frage,
         ...(karte.auftrag ? { auftrag: karte.auftrag } : {}),
         antwort: karte.antwort,
@@ -280,7 +319,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
       meldeOffeneKarte(null);
     }
     return () => meldeOffeneKarte(null);
-  }, [lage.art, karte, runde.phase, stimme.an]);
+  }, [lage.art, karte, runde.phase, stimme.an, sprache]);
 
   useEffect(() => {
     const ziel = fokusZiel.current;
@@ -352,8 +391,8 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
       if (wirkung) {
         setLage({
           art: "fertig",
-          satz: wirkungSatz(wirkung),
-          ...rundeZahlen(wirkung),
+          satz: wirkungSatz(wirkung, sprache),
+          ...rundeZahlen(wirkung, sprache),
           heute: lage.heute,
           schwach: schwacheKarten,
           allesSitzt: schwacheKarten.length === 0 && wirkung.muehe === 0 && wirkung.nicht_gewusst === 0,
@@ -543,12 +582,12 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
 
   /** Next to the grades, as in the design: a bad card is a verdict on the card, not on him. */
   const schlechtKnopf = schlechtSicher ? (
-    <span className="zeile" role="group" aria-label="Karte wirklich löschen?">
+    <span className="zeile" role="group" aria-label={t("Karte wirklich löschen?", "Really delete card?")}>
       <button type="button" className="verweis" disabled={speichert} onClick={schlecht}>
-        Wirklich löschen?
+        {t("Wirklich löschen?", "Really delete?")}
       </button>
       <button type="button" className="verweis" onClick={() => setSchlechtSicher(false)}>
-        Abbrechen
+        {t("Abbrechen", "Cancel")}
       </button>
     </span>
   ) : (
@@ -560,7 +599,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
         setSchlechtSicher(true);
       }}
     >
-      Karte ist schlecht
+      {t("Karte ist schlecht", "Card is bad")}
     </button>
   );
 
@@ -581,7 +620,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
   const verbessernKnopf =
     karte && vorgemerkt === karte.id ? (
       <span className="klein gedaempft" role="status">
-        Unter „zum Verbessern“ vorgemerkt.
+        {t("Unter „zum Verbessern“ vorgemerkt.", "Flagged under “to improve”.")}
       </span>
     ) : grund === null ? (
       <button
@@ -592,20 +631,20 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
           setGrund("");
         }}
       >
-        Zum Verbessern
+        {t("Zum Verbessern", "Flag to improve")}
       </button>
     ) : (
       <form className="zeile" onSubmit={markieren}>
         <input
           type="text"
-          aria-label="Was ist an der Karte schlecht?"
-          placeholder="Was ist schlecht daran?"
+          aria-label={t("Was ist an der Karte schlecht?", "What is wrong with this card?")}
+          placeholder={t("Was ist schlecht daran?", "What is wrong with it?")}
           value={grund}
           onChange={(e) => setGrund(e.target.value)}
           autoFocus
         />
         <button type="submit" disabled={speichert || !grund.trim()}>
-          Merken
+          {t("Merken", "Save")}
         </button>
       </form>
     );
@@ -752,11 +791,11 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
   }, [fertig, geheZu]);
 
   const filterLeiste = (
-    <div className="wiederholen-filter" role="group" aria-label="Cortex wählen">
+    <div className="wiederholen-filter" role="group" aria-label={t("Cortex wählen", "Select Cortex")}>
       {faecher.length > 0 && (
         <>
           <button type="button" aria-pressed={fachFilter === null} onClick={() => waehleFach(null)}>
-            Alle
+            {t("Alle", "All")}
           </button>
           {faecher.map((f) => (
             <button key={f.id} type="button" aria-pressed={fachFilter === f.id} onClick={() => waehleFach(f.id)}>
@@ -768,10 +807,10 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
       <button
         type="button"
         aria-pressed={nurMc}
-        title="Unterwegs: nur Karten mit Optionen, ohne Stichworte davor"
+        title={t("Unterwegs: nur Karten mit Optionen, ohne Stichworte davor", "On the go: multiple-choice cards only, without keywords first")}
         onClick={() => setNurMc((n) => !n)}
       >
-        Nur MC
+        {t("Nur MC", "MC only")}
       </button>
       {api === tauriWiederholenApi && <KartenStimmeKnopf />}
     </div>
@@ -781,7 +820,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
   if (stimme.an) {
     return (
       <section className="ansicht">
-        <h1>Wiederholen</h1>
+        <h1>{t("Wiederholen", "Review")}</h1>
         {filterLeiste}
       </section>
     );
@@ -791,20 +830,20 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
     return (
       <section className="ansicht">
         {filterLeiste}
-        <p className="gedaempft">Die Karten werden gelesen …</p>
+        <p className="gedaempft">{t("Die Karten werden gelesen …", "Loading cards …")}</p>
       </section>
     );
   }
   if (lage.art === "fehler") {
     return (
       <section className="ansicht">
-        <h1>Wiederholen</h1>
+        <h1>{t("Wiederholen", "Review")}</h1>
         {filterLeiste}
-        <p className="fehler">Die Karten konnten nicht gelesen werden: {lage.text}</p>
+        <p className="fehler">{t("Die Karten konnten nicht gelesen werden:", "Could not load cards:")} {lage.text}</p>
       </section>
     );
   }
-  const kalibrierungText = kalibrierung ? kalibrierungSatz(kalibrierung) : null;
+  const kalibrierungText = kalibrierung ? kalibrierungSatz(kalibrierung, sprache) : null;
   const kalibrierungHinweis = kalibrierungText ? (
     <p className="gedaempft klein wiederholen-kalibrierung" data-testid="kalibrierung">
       {kalibrierungText}
@@ -813,31 +852,37 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
 
   if (lage.art === "leer") {
     const fachName = faecher.find((f) => f.id === fachFilter);
+    const cortexLabel = fachName?.kurz ?? fachName?.titel ?? t("diesem Cortex", "this Cortex");
     return (
       <section className="ansicht">
-        <h1>Wiederholen</h1>
+        <h1>{t("Wiederholen", "Review")}</h1>
         {filterLeiste}
         <p className="gedaempft wiederholen-leer">
           {fachFilter
-            ? `In ${fachName?.kurz ?? fachName?.titel ?? "diesem Cortex"} ist heute nichts fällig.`
-            : "Heute ist nichts dran."}
+            ? t(`In ${cortexLabel} ist heute nichts fällig.`, `Nothing is due today in ${cortexLabel}.`)
+            : t("Heute ist nichts dran.", "Nothing is due today.")}
         </p>
         {lage.heute.wartet_auf_stufe && (
           <p className="gedaempft klein" data-testid="wartet-auf-stufe">
-            Manche Karten haben noch kein bekanntes Thema und kommen darum nicht dran.
+            {t(
+              "Manche Karten haben noch kein bekanntes Thema und kommen darum nicht dran.",
+              "Some cards do not have a known topic yet and are skipped for now.",
+            )}
           </p>
         )}
         {lage.heute.neue_pausiert && (
-          <p className="gedaempft klein">Für heute reicht’s, neue Karten warten bis morgen.</p>
+          <p className="gedaempft klein">
+            {t("Für heute reicht’s, neue Karten warten bis morgen.", "Enough for today — new cards wait until tomorrow.")}
+          </p>
         )}
         {kalibrierungHinweis}
         <div className="wiederholen-knoepfe">
           {fachFilter && (
             <button type="button" className="primaer" onClick={() => waehleFach(null)}>
-              Alle Cortexe anzeigen
+              {t("Alle Cortexe anzeigen", "Show all Cortices")}
             </button>
           )}
-          <button onClick={() => geheZu("heute")}>Zu Heute</button>
+          <button onClick={() => geheZu("heute")}>{t("Zu Heute", "Go to Today")}</button>
         </div>
       </section>
     );
@@ -845,7 +890,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
   if (lage.art === "fertig") {
     const hatSchwach = lage.schwach.length > 0;
     return (
-      <section className="wiederholen" aria-label="Wiederholen">
+      <section className="wiederholen" aria-label={t("Wiederholen", "Review")}>
         <div className="wiederholen-innen">
           <p className="karte-frage" data-testid="wirkung">
             {lage.satz}
@@ -860,13 +905,15 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
               )}
               {lage.allesSitzt && (
                 <p className="status status-geloest" data-testid="alles-sitzt">
-                  Alles sitzt.
+                  {t("Alles sitzt.", "Everything stuck.")}
                 </p>
               )}
             </div>
           )}
           {lage.heute.rueckstand && (
-            <p className="gedaempft klein">Der Rest verteilt sich auf die nächsten Tage.</p>
+            <p className="gedaempft klein">
+              {t("Der Rest verteilt sich auf die nächsten Tage.", "The rest is spread over the next few days.")}
+            </p>
           )}
           {kalibrierungHinweis}
           <div className="wiederholen-knoepfe">
@@ -878,14 +925,14 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
                 disabled={speichert}
                 onClick={() => void starteNachrunde(lage.schwach, lage.heute)}
               >
-                Nochmal-Karten direkt üben ({lage.schwach.length})
+                {t(`Nochmal-Karten direkt üben (${lage.schwach.length})`, `Practice missed cards now (${lage.schwach.length})`)}
               </button>
             )}
             <button type="button" className={hatSchwach ? undefined : "primaer"} autoFocus={!hatSchwach} onClick={() => geheZu("heute")}>
-              Zu Heute
+              {t("Zu Heute", "Go to Today")}
             </button>
           </div>
-          {fehler && <p className="fehler klein">Nicht gestartet: {fehler}</p>}
+          {fehler && <p className="fehler klein">{t("Nicht gestartet:", "Could not start:")} {fehler}</p>}
         </div>
       </section>
     );
@@ -903,22 +950,25 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
   const sichtbareAntwort = hatPruefpunkte ? antwortOhnePruefpunkte(karte.antwort, pruefpunkte) : karte.antwort;
   const kannWechseln = hatAuswahlOptionen(karte);
   const rhythmusHinweis =
-    abfrageModus === "rhythmus" ? rhythmusHinweisText(rhythmus.hinweis, rhythmus.stufe) : null;
+    abfrageModus === "rhythmus" ? rhythmusHinweisText(rhythmus.hinweis, rhythmus.stufe, sprache) : null;
   optionKnoepfe.current.length = karte.optionen.length;
 
   return (
-    <section className="wiederholen" aria-label="Wiederholen" ref={flaeche}>
+    <section className="wiederholen" aria-label={t("Wiederholen", "Review")} ref={flaeche}>
       <div className="wiederholen-innen">
         {filterLeiste}
         {!bearbeite && fortschritt.gesamt > 0 && (
           <div className="wiederholen-fortschritt" data-testid="sitzungs-fortschritt">
             <Balken
               anteil={fortschritt.anteil}
-              name={`${istNachrunde ? "Nachrunde" : "Sitzungsfortschritt"}: ${fortschritt.erledigt} von ${fortschritt.gesamt} Karten`}
+              name={t(
+                `${istNachrunde ? "Nachrunde" : "Sitzungsfortschritt"}: ${fortschritt.erledigt} von ${fortschritt.gesamt} Karten`,
+                `${istNachrunde ? "Follow-up round" : "Session progress"}: ${fortschritt.erledigt} of ${fortschritt.gesamt} cards`,
+              )}
             />
             <span className="etikett wiederholen-fortschritt-zaehler" data-testid="fortschritt-zaehler">
               {istNachrunde
-                ? `Nachrunde · ${fortschritt.erledigt} / ${fortschritt.gesamt}`
+                ? `${t("Nachrunde", "Follow-up")} · ${fortschritt.erledigt} / ${fortschritt.gesamt}`
                 : `${fortschritt.erledigt} / ${fortschritt.gesamt}`}
             </span>
           </div>
@@ -926,27 +976,27 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
         <header className="wiederholen-kopf">
           <span className="etikett">
             {karte.thema_titel ? `${karte.thema_titel} · ` : ""}
-            {ARTEN[karte.art]}
-            {karte.optionen.length > 0 && !karte.luecke && !karte.eintippen ? " · Multiple Choice" : ""}
-            {karte.stichworte_zuerst ? " · erst Stichworte" : ""}
-            {karte.luecke ? " · Lückentext" : ""}
-            {karte.eintippen ? " · Eintippen" : ""}
-            {karte.bild_verdeckung ? " · Bild verdecken" : ""}
+            {artName(karte.art, sprache)}
+            {karte.optionen.length > 0 && !karte.luecke && !karte.eintippen ? t(" · Multiple Choice", " · Multiple choice") : ""}
+            {karte.stichworte_zuerst ? t(" · erst Stichworte", " · keywords first") : ""}
+            {karte.luecke ? t(" · Lückentext", " · Cloze") : ""}
+            {karte.eintippen ? t(" · Eintippen", " · Type answer") : ""}
+            {karte.bild_verdeckung ? t(" · Bild verdecken", " · Image occlusion") : ""}
           </span>
           {!bearbeite && (
             <span className="wiederholen-kopf-knoepfe">
               <button
                 className="verweis klein"
-                title={karte.thema ? "Zum Lernpfad des Themas" : "Zum Tutor"}
+                title={karte.thema ? t("Zum Lernpfad des Themas", "Go to topic learning path") : t("Zum Tutor", "Go to Tutor")}
                 onClick={() => setVerstehe(true)}
               >
-                Verstehe ich nicht
+                {t("Verstehe ich nicht", "I don't understand")}
               </button>
               <button className="verweis klein" onClick={() => setBearbeite(true)}>
-                Bearbeiten <kbd>E</kbd>
+                {t("Bearbeiten", "Edit")} <kbd>E</kbd>
               </button>
               <button className="verweis klein" onClick={() => void beende()}>
-                Beenden <kbd>Esc</kbd>
+                {t("Beenden", "End")} <kbd>Esc</kbd>
               </button>
             </span>
           )}
@@ -954,33 +1004,33 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
 
         {!bearbeite && kannWechseln && (
           <div className="wiederholen-modus-zeile">
-            <div className="auswahl" role="group" aria-label="Abfrage-Modus" data-testid="abfrage-modus">
+            <div className="auswahl" role="group" aria-label={t("Abfrage-Modus", "Query mode")} data-testid="abfrage-modus">
               <button
                 type="button"
                 aria-pressed={abfrageModus === "auswahl"}
-                aria-label="Auswahl (leicht): Antwort aus Optionen wählen"
-                title="Auswahlfrage (leicht): Antwort aus Optionen wählen (Alt+M zum Wechseln)"
+                aria-label={t("Auswahl (leicht): Antwort aus Optionen wählen", "Choice (easy): pick answer from options")}
+                title={t("Auswahlfrage (leicht): Antwort aus Optionen wählen (Alt+M zum Wechseln)", "Multiple choice (easy): pick answer from options (Alt+M to switch)")}
                 onClick={() => wechsleAbfrageModus("auswahl")}
               >
-                Auswahl (leicht)
+                {t("Auswahl (leicht)", "Choice (easy)")}
               </button>
               <button
                 type="button"
                 aria-pressed={abfrageModus === "frei"}
-                aria-label="Frei antworten (schwer): Frei aus dem Kopf beantworten"
-                title="Offene Frage (schwer): Frei aus dem Kopf beantworten (Alt+M zum Wechseln)"
+                aria-label={t("Frei antworten (schwer): Frei aus dem Kopf beantworten", "Free recall (hard): answer from memory")}
+                title={t("Offene Frage (schwer): Frei aus dem Kopf beantworten (Alt+M zum Wechseln)", "Open recall (hard): answer from memory (Alt+M to switch)")}
                 onClick={() => wechsleAbfrageModus("frei")}
               >
-                Frei antworten (schwer)
+                {t("Frei antworten (schwer)", "Free recall (hard)")}
               </button>
               <button
                 type="button"
                 aria-pressed={abfrageModus === "rhythmus"}
-                aria-label="Auf-und-Ab-Rhythmus umschalten"
-                title="Auf-und-Ab-Rhythmus: nach sicherer Auswahl steigern auf offene Frage, bei Hänger mit Auswahl-Hilfe"
+                aria-label={t("Auf-und-Ab-Rhythmus umschalten", "Toggle Up & Down rhythm")}
+                title={t("Auf-und-Ab-Rhythmus: nach sicherer Auswahl steigern auf offene Frage, bei Hänger mit Auswahl-Hilfe", "Up & Down rhythm: escalate to open recall after confident choice, offer choice help when stuck")}
                 onClick={() => wechsleAbfrageModus("rhythmus")}
               >
-                Auf &amp; Ab
+                {t("Auf & Ab", "Up & Down")}
               </button>
             </div>
             {rhythmusHinweis && (
@@ -995,14 +1045,20 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
           <div className="karte-gespeichert klein" role="status" data-testid="verstehe">
             <span>
               {karte.thema
-                ? `Wir schauen uns „${karte.thema_titel ?? "das Thema"}“ an. Du verlässt die Runde, die Karte bleibt für die nächste fällig.`
-                : "Wir gehen zum Tutor. Du verlässt die Runde, die Karte bleibt für die nächste fällig."}
+                ? t(
+                    `Wir schauen uns „${karte.thema_titel ?? "das Thema"}“ an. Du verlässt die Runde, die Karte bleibt für die nächste fällig.`,
+                    `Let's look at “${karte.thema_titel ?? "the topic"}”. You leave this round, and the card stays due for the next one.`,
+                  )
+                : t(
+                    "Wir gehen zum Tutor. Du verlässt die Runde, die Karte bleibt für die nächste fällig.",
+                    "Let's go to the Tutor. You leave this round, and the card stays due for the next one.",
+                  )}
             </span>
             <button className="primaer" onClick={nichtVerstanden}>
-              {karte.thema ? "Zum Lernpfad" : "Zum Tutor"}
+              {karte.thema ? t("Zum Lernpfad", "Go to learning path") : t("Zum Tutor", "Go to Tutor")}
             </button>
             <button className="verweis" onClick={() => setVerstehe(false)}>
-              Zurück zu den Karten
+              {t("Zurück zu den Karten", "Back to cards")}
             </button>
           </div>
         )}
@@ -1011,9 +1067,9 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
         )}
         {gespeichert && !bearbeite && (
           <p className="karte-gespeichert klein" role="status" data-testid="karte-gespeichert">
-            <span>Gespeichert. Der Lernstand bleibt.</span>
+            <span>{t("Gespeichert. Der Lernstand bleibt.", "Saved. Learning progress is kept.")}</span>
             <button className="verweis" onClick={() => void nimmZurueck()}>
-              Rückgängig
+              {t("Rückgängig", "Undo")}
             </button>
           </p>
         )}
@@ -1035,7 +1091,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
         {!zeigeOptionen && karte.auftrag && <p className="gedaempft">{karte.auftrag}</p>}
         {karte.ohne_optionen && runde.phase === "frage" && (
           <p className="gedaempft klein" data-testid="ohne-optionen">
-            Diesmal ohne Optionen, aus dem Kopf.
+            {t("Diesmal ohne Optionen, aus dem Kopf.", "Without options this time — from memory.")}
           </p>
         )}
 
@@ -1049,17 +1105,17 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
           >
             <input
               type="text"
-              aria-label="Deine Antwort"
-              placeholder="Antwort eintippen"
+              aria-label={t("Deine Antwort", "Your answer")}
+              placeholder={t("Antwort eintippen", "Type your answer")}
               value={eingabe}
               onChange={(e) => setEingabe(e.target.value)}
               autoFocus
             />
             <button type="submit" className="primaer" disabled={speichert || !eingabe.trim()}>
-              Prüfen
+              {t("Prüfen", "Check")}
             </button>
             <button type="button" disabled={speichert} onClick={() => tippePruefen("")}>
-              Weiß ich nicht
+              {t("Weiß ich nicht", "I don't know")}
             </button>
           </form>
         )}
@@ -1069,10 +1125,10 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
             <div className="karte-produzieren" data-testid="erst-produzieren">
               <div className="karte-produzieren-kopf">
                 <label htmlFor="karte-eigene-antwort" className="etikett">
-                  Erst selbst antworten (optional)
+                  {t("Erst selbst antworten (optional)", "Try answering first (optional)")}
                 </label>
                 <span className="gedaempft klein">
-                  <kbd>Strg+Enter</kbd> deckt auf
+                  <kbd>{t("Strg+Enter", "Ctrl+Enter")}</kbd> {t("deckt auf", "reveals")}
                 </span>
               </div>
               <textarea
@@ -1082,7 +1138,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
                 data-testid="erst-produzieren-eingabe"
                 rows={2}
                 value={eigeneAntwort}
-                placeholder="Kurz tippen, Formel mit $…$ oder diktieren …"
+                placeholder={t("Kurz tippen, Formel mit $…$ oder diktieren …", "Type briefly, formula with $…$, or dictate …")}
                 spellCheck={false}
                 onChange={(e) => setEigeneAntwort(e.target.value)}
               />
@@ -1097,7 +1153,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
               {eigeneAntwort.includes("$") && (
                 <div
                   className="karte-produzieren-vorschau"
-                  aria-label="Vorschau"
+                  aria-label={t("Vorschau", "Preview")}
                   data-testid="erst-produzieren-vorschau"
                 >
                   <Markdown text={eigeneAntwort} />
@@ -1106,16 +1162,16 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
             </div>
             <div className="wiederholen-knoepfe">
               <button ref={antwortZeigenRef} className="primaer" onClick={weiter}>
-                {karte.bild_verdeckung ? "Aufdecken" : "Antwort zeigen"} <kbd>Leertaste</kbd>
+                {karte.bild_verdeckung ? t("Aufdecken", "Reveal") : t("Antwort zeigen", "Show answer")} <kbd>{t("Leertaste", "Space")}</kbd>
               </button>
               {kannWechseln && (
                 <button
                   type="button"
-                  title="Hänger? Optionen als sanfte Hilfe einblenden (Alt+A)"
-                  aria-label="Auswahl-Hilfe: Optionen einblenden"
+                  title={t("Hänger? Optionen als sanfte Hilfe einblenden (Alt+A)", "Stuck? Show options as gentle help (Alt+A)")}
+                  aria-label={t("Auswahl-Hilfe: Optionen einblenden", "Choice help: show options")}
                   onClick={auswahlHilfeAnfordern}
                 >
-                  Auswahl-Hilfe <kbd>Alt+A</kbd>
+                  {t("Auswahl-Hilfe", "Choice help")} <kbd>Alt+A</kbd>
                 </button>
               )}
             </div>
@@ -1124,28 +1180,30 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
 
         {istErgebnis && getippt && (
           <p className={getippt.richtig ? "status status-geloest" : "status status-fehler"} data-testid="getippt">
-            {getippt.richtig ? "Richtig." : `Nicht ganz. Erwartet: ${getippt.erwartet}`}
+            {getippt.richtig
+              ? t("Richtig.", "Correct.")
+              : t(`Nicht ganz. Erwartet: ${getippt.erwartet}`, `Not quite. Expected: ${getippt.erwartet}`)}
           </p>
         )}
         {istErgebnis && getippt && !getippt.richtig && (
           <div className="wiederholen-knoepfe">
-            <button disabled={speichert} onClick={warRichtig}>War doch richtig</button>
+            <button disabled={speichert} onClick={warRichtig}>{t("War doch richtig", "It was right")}</button>
           </div>
         )}
 
         {runde.phase === "stichworte" && (
           <>
             <Denkfeld
-              titel="Deine Stichworte, ein Satz reicht"
+              titel={t("Deine Stichworte, ein Satz reicht", "Your keywords — one sentence is enough")}
               wert={stichworte}
               onWert={setStichworte}
               onAbschicken={() => stichworte.trim() && zuDenOptionen(false)}
               feldRef={feld}
-              knopf="Zu den Optionen"
+              knopf={t("Zu den Optionen", "To options")}
             />
             <div className="wiederholen-knoepfe">
               <button onClick={() => zuDenOptionen(true)}>
-                Weiß ich nicht <kbd>Alt+W</kbd>
+                {t("Weiß ich nicht", "I don't know")} <kbd>Alt+W</kbd>
               </button>
             </div>
           </>
@@ -1153,8 +1211,14 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
 
         {zeigeOptionen && (
           <>
-            {stichworte.trim() && <p className="gedaempft klein">Deine Stichworte: {stichworte.trim()}</p>}
-            {mehrfach && runde.phase === "optionen" && <p className="gedaempft klein">Mehrere sind richtig.</p>}
+            {stichworte.trim() && (
+              <p className="gedaempft klein">
+                {t("Deine Stichworte:", "Your keywords:")} {stichworte.trim()}
+              </p>
+            )}
+            {mehrfach && runde.phase === "optionen" && (
+              <p className="gedaempft klein">{t("Mehrere sind richtig.", "Multiple answers are correct.")}</p>
+            )}
             <ol className="karte-optionen">
               {karte.optionen.map((o, i) => {
                 const gewaehlte = gewaehlt.includes(o.index);
@@ -1181,7 +1245,11 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
                     </button>
                     {istErgebnis && (richtig || gewaehlte) && (
                       <span className={richtig ? "status status-geloest" : "status status-fehler"}>
-                        {richtig ? (gewaehlte ? "richtig" : "richtig, nicht gewählt") : "falsch gewählt"}
+                        {richtig
+                          ? gewaehlte
+                            ? t("richtig", "correct")
+                            : t("richtig, nicht gewählt", "correct, not selected")
+                          : t("falsch gewählt", "selected wrongly")}
                       </span>
                     )}
                   </li>
@@ -1194,7 +1262,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
         {runde.phase === "optionen" && (
           <div className="wiederholen-knoepfe">
             <button className="primaer" disabled={speichert || gewaehlt.length === 0} onClick={pruefe}>
-              Prüfen <kbd>Leertaste</kbd>
+              {t("Prüfen", "Check")} <kbd>{t("Leertaste", "Space")}</kbd>
             </button>
           </div>
         )}
@@ -1203,21 +1271,21 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
           <div className="karte-rueckseite">
             {zeigeSelbstabgleich && (
               <div className="karte-selbstabgleich" data-testid="selbstabgleich">
-                <span className="etikett">Deine Antwort</span>
+                <span className="etikett">{t("Deine Antwort", "Your answer")}</span>
                 <Markdown text={eigeneAntwortTrim} />
               </div>
             )}
             {sichtbareAntwort && (
               <div className="karte-musterloesung" data-testid="musterloesung">
-                {zeigeSelbstabgleich && <span className="etikett">Musterlösung</span>}
+                {zeigeSelbstabgleich && <span className="etikett">{t("Musterlösung", "Sample solution")}</span>}
                 <Markdown text={sichtbareAntwort} />
               </div>
             )}
             <Zusatz karte={karte} />
-            {karte.quelle && <p className="gedaempft klein">Quelle: {karte.quelle}</p>}
+            {karte.quelle && <p className="gedaempft klein">{t("Quelle:", "Source:")} {karte.quelle}</p>}
             {hatPruefpunkte && (
               <fieldset className="karte-pruefpunkte" data-testid="pruefpunkte">
-                <legend className="etikett">Prüfpunkte</legend>
+                <legend className="etikett">{t("Prüfpunkte", "Checkpoints")}</legend>
                 <ul>
                   {pruefpunkte.map((p, i) => {
                     const checkId = `pruefpunkt-${i}`;
@@ -1250,10 +1318,10 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
             <div
               className="wiederholen-knoepfe"
               role="group"
-              aria-label="Wie gut saß die Antwort?"
+              aria-label={t("Wie gut saß die Antwort?", "How well did you know the answer?")}
               aria-busy={speichert || undefined}
             >
-              {BEWERTUNGEN.map((b) => {
+              {bewertungen.map((b) => {
                 const vorgeschlagen = hatPruefpunkte && vorschlag === b.note;
                 const klassen = [b.note === 3 ? "primaer" : null, vorgeschlagen ? "wiederholen-vorschlag" : null]
                   .filter(Boolean)
@@ -1280,7 +1348,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
                 role="status"
                 data-testid="pruefpunkte-vorschlag"
               >
-                Vorschlag: {BEWERTUNGEN.find((b) => b.note === vorschlag)?.name} ({vorschlag})
+                {t("Vorschlag:", "Suggestion:")} {bewertungen.find((b) => b.note === vorschlag)?.name} ({vorschlag})
               </p>
             )}
             {schlechtKnopf}
@@ -1291,7 +1359,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
         {runde.phase === "ergebnis" && (
           <div className="wiederholen-knoepfe wiederholen-haftend">
             <button className="primaer" disabled={speichert} onClick={weiter}>
-              Weiter <kbd>Leertaste</kbd>
+              {t("Weiter", "Next")} <kbd>{t("Leertaste", "Space")}</kbd>
             </button>
             {schlechtKnopf}
             {verbessernKnopf}
@@ -1301,7 +1369,7 @@ export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
           </>
         )}
 
-        {fehler && <p className="fehler klein">Nicht gespeichert: {fehler}</p>}
+        {fehler && <p className="fehler klein">{t("Nicht gespeichert:", "Not saved:")} {fehler}</p>}
       </div>
     </section>
   );

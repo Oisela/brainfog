@@ -12,6 +12,7 @@ import {
   type NotizVerschoben,
   type NotizZeile,
 } from "../api";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { gedanken } from "../sprache/gedanke";
 import { ablageVon, baue, fachVonZiel, ziele } from "./baum";
 import { notizBestand, useNotizBestand } from "./bestand";
@@ -53,6 +54,8 @@ export async function echteAblage(ablage: string): Promise<string> {
  * follows, and a refusal is said.
  */
 export function NotizLeiste({ onZeige, onFachSeite, onSuche }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const { liste, faecher, fehler } = useNotizBestand();
   const { aktiv } = useNotizTabs();
   const [gezogen, setGezogen] = useState<Gezogen | null>(null);
@@ -81,7 +84,7 @@ export function NotizLeiste({ onZeige, onFachSeite, onSuche }: Props) {
   }
 
   function ordnerName(ablage: string): string {
-    if (ablage === "") return "Notizen";
+    if (ablage === "") return tr("Notizen", "Notes");
     return (wurzel ? ziele(wurzel) : []).find((o) => o.pfad === ablage)?.titel ?? ablage;
   }
 
@@ -98,7 +101,7 @@ export function NotizLeiste({ onZeige, onFachSeite, onSuche }: Props) {
       const ziel = await echteAblage(ablage);
       if (ablageVon(n.pfad) === ziel) return;
       const m = await notizVerschieben(n.id, ziel);
-      setGezogen({ ...m, titel: n.titel || "Ohne Titel", wohin });
+      setGezogen({ ...m, titel: n.titel || tr("Ohne Titel", "Untitled"), wohin });
     });
   }
 
@@ -137,13 +140,13 @@ export function NotizLeiste({ onZeige, onFachSeite, onSuche }: Props) {
 
   const fachName = (id: string) => {
     const f = faecher.find((x) => x.id === id);
-    return f ? (f.kurz ?? f.titel) : "dem Fach";
+    return f ? (f.kurz ?? f.titel) : tr("dem Fach", "the subject");
   };
 
   if (!wurzel) {
     return (
       <p className="klein gedaempft notiz-baum-leer" role={fehler ? "alert" : undefined}>
-        {fehler ?? "Notizen werden gelesen …"}
+        {fehler ?? tr("Notizen werden gelesen …", "Loading notes …")}
       </p>
     );
   }
@@ -167,19 +170,20 @@ export function NotizLeiste({ onZeige, onFachSeite, onSuche }: Props) {
       {gezogen && (
         <p className="notiz-rueckgaengig klein" role="status" data-testid="notiz-gezogen">
           <span>
-            „{gezogen.titel}“ liegt jetzt in {gezogen.wohin}
-            {gezogen.fach && ` und gehört zu ${fachName(gezogen.fach)}`}.
+            {sprache === "en"
+              ? `"${gezogen.titel}" is now in ${gezogen.wohin}${gezogen.fach ? ` and belongs to ${fachName(gezogen.fach)}` : ""}.`
+              : `„${gezogen.titel}“ liegt jetzt in ${gezogen.wohin}${gezogen.fach ? ` und gehört zu ${fachName(gezogen.fach)}` : ""}.`}
           </span>
           <button className="verweis" onClick={() => zurueck(gezogen)}>
-            Rückgängig
+            {tr("Rückgängig", "Undo")}
           </button>
         </p>
       )}
       {bereich && (
         <p className="notiz-rueckgaengig klein" role="status" data-testid="notiz-bereich">
-          <span>„{bereich.titel}“ ist jetzt ein Bereich.</span>
+          <span>{tr(`„${bereich.titel}“ ist jetzt ein Bereich.`, `"${bereich.titel}" is now an area.`)}</span>
           <button className="verweis" onClick={() => bereichZurueck(bereich)}>
-            Rückgängig
+            {tr("Rückgängig", "Undo")}
           </button>
         </p>
       )}

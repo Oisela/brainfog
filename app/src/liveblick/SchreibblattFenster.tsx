@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { freigebenCanvas } from "../bild/speicher";
 import { SymbolBild } from "../design/SymbolBild";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "./liveblick.css";
 
 type Papier = "blanko" | "karo" | "liniert";
@@ -10,20 +11,22 @@ interface Strich {
   punkte: [number, number][];
 }
 
-const PAPIERE: { art: Papier; name: string }[] = [
-  { art: "blanko", name: "Blanko" },
-  { art: "karo", name: "Karo" },
-  { art: "liniert", name: "Liniert" },
-];
+function papiereFuer(sprache: AppSprache): { art: Papier; name: string }[] {
+  return [
+    { art: "blanko", name: uebersetze(sprache, "Blanko", "Blank") },
+    { art: "karo", name: uebersetze(sprache, "Karo", "Grid") },
+    { art: "liniert", name: uebersetze(sprache, "Liniert", "Lined") },
+  ];
+}
 // `druck`: the light-theme value, for the frame the core diffs against a white page; in the
 // dark theme the tokens are light and would vanish there.
-const FARBEN = [
-  { token: "--ink", name: "Tinte", druck: "#1a1d23" },
-  { token: "--x1", name: "Blau", druck: "#3d5a80" },
-  { token: "--bad", name: "Rot", druck: "#a3402f" },
-  { token: "--accent", name: "Grün", druck: "#4a5d4e" },
-];
-const DRUCK = Object.fromEntries(FARBEN.map((f) => [f.token, f.druck]));
+const FARBEN_BASIS = [
+  { token: "--ink", de: "Tinte", en: "Ink", druck: "#1a1d23" },
+  { token: "--x1", de: "Blau", en: "Blue", druck: "#3d5a80" },
+  { token: "--bad", de: "Rot", en: "Red", druck: "#a3402f" },
+  { token: "--accent", de: "Grün", en: "Green", druck: "#4a5d4e" },
+] as const;
+const DRUCK = Object.fromEntries(FARBEN_BASIS.map((f) => [f.token, f.druck]));
 // A4 portrait at a size the core never has to scale much (it caps at 1568 px).
 const BREITE = 1000;
 const HOEHE = 1414;
@@ -39,10 +42,11 @@ const token = (el: Element, name: string) => getComputedStyle(el).getPropertyVal
 
 /** The slim Brainfog writing sheet: pen, four colours, eraser, undo, new page, hand-over as a frame. */
 export function SchreibblattFenster({ onFrame, onExport }: Props) {
+  const [sprache] = useAppSprache();
   const flaeche = useRef<HTMLCanvasElement>(null);
   const [striche, setStriche] = useState<Strich[]>([]);
   const [papier, setPapier] = useState<Papier>("blanko");
-  const [farbe, setFarbe] = useState(FARBEN[0].token);
+  const [farbe, setFarbe] = useState<string>(FARBEN_BASIS[0].token);
   const [radierer, setRadierer] = useState(false);
   const aktiv = useRef<Strich | null>(null);
   const melden = useRef(false);
@@ -107,24 +111,29 @@ export function SchreibblattFenster({ onFrame, onExport }: Props) {
   }
 
   return (
-    <section className="schreibblatt" aria-label="Schreibblatt">
+    <section className="schreibblatt" aria-label={uebersetze(sprache, "Schreibblatt", "Writing pad")}>
       <div className="schreibblatt-werkzeuge">
-        <div className="auswahl" role="group" aria-label="Papier">
-          {PAPIERE.map((p) => (
+        <div className="auswahl" role="group" aria-label={uebersetze(sprache, "Papier", "Paper")}>
+          {papiereFuer(sprache).map((p) => (
             <button key={p.art} type="button" aria-pressed={papier === p.art} onClick={() => setPapier(p.art)}>
               {p.name}
             </button>
           ))}
         </div>
-        <button type="button" aria-label="Stift" aria-pressed={!radierer} onClick={() => setRadierer(false)}>
+        <button
+          type="button"
+          aria-label={uebersetze(sprache, "Stift", "Pen")}
+          aria-pressed={!radierer}
+          onClick={() => setRadierer(false)}
+        >
           <SymbolBild name="stift" />
         </button>
-        <div className="schreibblatt-farben" role="group" aria-label="Farbe">
-          {FARBEN.map((f) => (
+        <div className="schreibblatt-farben" role="group" aria-label={uebersetze(sprache, "Farbe", "Color")}>
+          {FARBEN_BASIS.map((f) => (
             <button
               key={f.token}
               type="button"
-              aria-label={f.name}
+              aria-label={uebersetze(sprache, f.de, f.en)}
               aria-pressed={!radierer && farbe === f.token}
               onClick={() => {
                 setFarbe(f.token);
@@ -135,18 +144,28 @@ export function SchreibblattFenster({ onFrame, onExport }: Props) {
             </button>
           ))}
         </div>
-        <button type="button" aria-label="Radierer" aria-pressed={radierer} onClick={() => setRadierer(true)}>
+        <button
+          type="button"
+          aria-label={uebersetze(sprache, "Radierer", "Eraser")}
+          aria-pressed={radierer}
+          onClick={() => setRadierer(true)}
+        >
           <SymbolBild name="radierer" />
         </button>
-        <button type="button" aria-label="Rückgängig" disabled={striche.length === 0} onClick={() => aendern(striche.slice(0, -1))}>
+        <button
+          type="button"
+          aria-label={uebersetze(sprache, "Rückgängig", "Undo")}
+          disabled={striche.length === 0}
+          onClick={() => aendern(striche.slice(0, -1))}
+        >
           <SymbolBild name="zurueck" />
         </button>
         <button type="button" disabled={striche.length === 0} onClick={() => aendern([])}>
-          <SymbolBild name="plus" /> Neue Seite
+          <SymbolBild name="plus" /> {uebersetze(sprache, "Neue Seite", "New page")}
         </button>
         {onExport && (
           <button type="button" onClick={() => onExport(bild())}>
-            Als Bild speichern
+            {uebersetze(sprache, "Als Bild speichern", "Save as image")}
           </button>
         )}
       </div>
@@ -155,7 +174,7 @@ export function SchreibblattFenster({ onFrame, onExport }: Props) {
           ref={flaeche}
           width={BREITE}
           height={HOEHE}
-          aria-label="Zeichenfläche"
+          aria-label={uebersetze(sprache, "Zeichenfläche", "Drawing canvas")}
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture?.(e.pointerId);
             aktiv.current = { farbe, radierer, punkte: [punkt(e)] };

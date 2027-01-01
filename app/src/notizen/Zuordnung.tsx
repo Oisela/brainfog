@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { FachZeile, NotizSeite, VerweisZiel } from "../api";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { themaTitel, uniZuerst } from "./liste";
 import { zielVon } from "./verweise";
 
@@ -19,11 +20,12 @@ interface Props {
 }
 
 function Marke({ wort, titel, onWeg }: { wort: string; titel?: string; onWeg?: () => void }) {
+  const [sprache] = useAppSprache();
   return (
     <span className="notiz-marke" title={titel}>
       {wort}
       {onWeg && (
-        <button aria-label={`${wort} entfernen`} onClick={onWeg}>
+        <button aria-label={uebersetze(sprache, `${wort} entfernen`, `Remove ${wort}`)} onClick={onWeg}>
           ×
         </button>
       )}
@@ -36,6 +38,8 @@ function Marke({ wort, titel, onWeg }: { wort: string; titel?: string; onWeg?: (
  * and what the brain will read. All of it is optional, a note may stand entirely on its own.
  */
 export function Zuordnung({ seite, faecher, ziele, text, onAendern }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const [knotenFeld, setKnotenFeld] = useState("");
   const geordnet = useMemo(() => uniZuerst(faecher), [faecher]);
   const themaVon = useMemo(() => {
@@ -51,8 +55,8 @@ export function Zuordnung({ seite, faecher, ziele, text, onAendern }: Props) {
   // The properties under the title, as marks: subject, each topic, each node.
   const teile = [
     ...(fachWort ? [{ art: "fach", wort: fachWort }] : []),
-    ...seite.themen.map((t) => ({ art: "thema", wort: themaVon.get(t)?.titel ?? "Thema" })),
-    ...seite.knoten.map((k) => ({ art: "knoten", wort: zielVon(ziele, k)?.titel ?? "Knoten" })),
+    ...seite.themen.map((t) => ({ art: "thema", wort: themaVon.get(t)?.titel ?? tr("Thema", "Topic") })),
+    ...seite.knoten.map((k) => ({ art: "knoten", wort: zielVon(ziele, k)?.titel ?? tr("Knoten", "Node") })),
   ];
 
   function knotenWahl(wert: string) {
@@ -74,14 +78,14 @@ export function Zuordnung({ seite, faecher, ziele, text, onAendern }: Props) {
             </span>
           ))
         ) : (
-          <span className="gedaempft">Freie Notiz</span>
+          <span className="gedaempft">{tr("Freie Notiz", "Free note")}</span>
         )}
       </summary>
       <div className="notiz-bezug-felder">
         <label className="klein">
-          <span className="etikett">Fach oder Bereich</span>
+          <span className="etikett">{tr("Fach oder Bereich", "Subject or area")}</span>
           <select
-            aria-label="Fach oder Bereich"
+            aria-label={tr("Fach oder Bereich", "Subject or area")}
             value={seite.fach ?? ""}
             onChange={(e) => {
               const fach = e.target.value || null;
@@ -93,7 +97,7 @@ export function Zuordnung({ seite, faecher, ziele, text, onAendern }: Props) {
               }));
             }}
           >
-            <option value="">Keins</option>
+            <option value="">{tr("Keins", "None")}</option>
             {geordnet.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.kurz ?? f.titel}
@@ -102,7 +106,7 @@ export function Zuordnung({ seite, faecher, ziele, text, onAendern }: Props) {
           </select>
         </label>
         <div className="notiz-marken klein">
-          <span className="etikett">Themen</span>
+          <span className="etikett">{tr("Themen", "Topics")}</span>
           {seite.themen.map((t) => (
             <Marke
               key={t}
@@ -112,14 +116,14 @@ export function Zuordnung({ seite, faecher, ziele, text, onAendern }: Props) {
           ))}
           {themenWahl.length > 0 && (
             <select
-              aria-label="Thema zuordnen"
+              aria-label={tr("Thema zuordnen", "Assign topic")}
               value=""
               onChange={(e) => {
                 const t = e.target.value;
                 if (t) onAendern((b) => ({ ...b, fach: b.fach ?? themaVon.get(t)?.fach ?? null, themen: [...b.themen, t] }));
               }}
             >
-              <option value="">Thema wählen</option>
+              <option value="">{tr("Thema wählen", "Choose topic")}</option>
               {themenWahl.map((t) => (
                 <option key={t.id} value={t.id}>
                   {themaTitel(t)}
@@ -129,14 +133,14 @@ export function Zuordnung({ seite, faecher, ziele, text, onAendern }: Props) {
           )}
         </div>
         <div className="notiz-marken klein">
-          <span className="etikett">Knoten</span>
+          <span className="etikett">{tr("Knoten", "Nodes")}</span>
           {seite.knoten.map((k) => {
             const verlinkt = text.toUpperCase().includes(k.toUpperCase());
             return (
               <Marke
                 key={k}
                 wort={zielVon(ziele, k)?.titel ?? k}
-                titel={verlinkt ? "Im Text verlinkt" : undefined}
+                titel={verlinkt ? tr("Im Text verlinkt", "Linked in text") : undefined}
                 onWeg={verlinkt ? undefined : () => onAendern((b) => ({ ...b, knoten: b.knoten.filter((x) => x !== k) }))}
               />
             );
@@ -145,8 +149,8 @@ export function Zuordnung({ seite, faecher, ziele, text, onAendern }: Props) {
             <>
               <input
                 list="notiz-knoten-liste"
-                aria-label="Knoten zuordnen"
-                placeholder="Knoten suchen"
+                aria-label={tr("Knoten zuordnen", "Assign node")}
+                placeholder={tr("Knoten suchen", "Search nodes")}
                 value={knotenFeld}
                 onChange={(e) => knotenWahl(e.target.value)}
               />

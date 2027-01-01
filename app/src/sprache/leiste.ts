@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { ansichtStand } from "../layout/ansichtStand";
 import { chat, meldeSprecher, spricht, type Sprecher } from "../brett/chat";
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { trenneWerkzeuge } from "../tutor/TutorAntwort";
 import type { Aufnahme } from "./aufnahme";
@@ -9,6 +10,9 @@ import { gemerkteRegeln, stimmeSprecher, type LiveApi, type neuerLive } from "./
 export const VORLESEN_KEY = "lern.vorlesen";
 export const AUSGABE_GETRENNT_EREIGNIS = "ausgabe-getrennt";
 export const AUSGABE_GETRENNT = "Audio-Ausgabe getrennt — Sprachausgabe gestoppt.";
+export function ausgabeGetrenntText(sprache: AppSprache = leseAppSprache()): string {
+  return uebersetze(sprache, AUSGABE_GETRENNT, "Audio output disconnected — speech output stopped.");
+}
 
 export interface LeisteZustand {
   /** "Vorlesen" as he set it; in the live mode it is on whatever this says. */
@@ -370,7 +374,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     if (z.vorlesen) schreib(VORLESEN_KEY, "aus");
     brichLesenAb();
     gesagt = null;
-    setze({ vorlesen: false, pausiert: false, fehler: null, hinweis: AUSGABE_GETRENNT });
+    setze({ vorlesen: false, pausiert: false, fehler: null, hinweis: ausgabeGetrenntText() });
     melde();
     void api.still().catch(() => {});
     if (liveAn) void live.aus();

@@ -1,11 +1,12 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { chat } from "../brett/chat";
 import { SymbolBild } from "../design/SymbolBild";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { sprachAufnahme } from "./aufnahme";
 import { SpracheFehler, useAufnahme } from "./DiktatKnopf";
 import { neueLeiste } from "./leiste";
-import { GESPRAECHSWEG_TITEL, gemerkterGespraechsweg, liveModus, tauriLiveApi } from "./live";
+import { gemerkterGespraechsweg, gespraechswegTitel, liveModus, tauriLiveApi } from "./live";
 import { Meldung } from "./meldung";
 import "./sprache.css";
 import { MikrofonPegel } from "./MikrofonPegel";
@@ -16,7 +17,7 @@ const useLive = () => useSyncExternalStore(liveModus.abonniere, liveModus.zustan
 
 export type LiveStatusArt = "aus" | "hoert" | "nimmt_auf" | "spricht" | "pausiert" | "verarbeitet";
 
-const LIVE_STATUS_TEXT: Record<Exclude<LiveStatusArt, "aus">, string> = {
+const LIVE_STATUS_TEXT_DE: Record<Exclude<LiveStatusArt, "aus">, string> = {
   hoert: "Live · Hört zu",
   nimmt_auf: "Live · Nimmt auf",
   spricht: "Live · Spricht",
@@ -24,8 +25,18 @@ const LIVE_STATUS_TEXT: Record<Exclude<LiveStatusArt, "aus">, string> = {
   verarbeitet: "Live · Verarbeitet",
 };
 
+const LIVE_STATUS_TEXT_EN: Record<Exclude<LiveStatusArt, "aus">, string> = {
+  hoert: "Live · Listening",
+  nimmt_auf: "Live · Recording",
+  spricht: "Live · Speaking",
+  pausiert: "Live · Paused",
+  verarbeitet: "Live · Processing",
+};
+
 /** Left of the field, after dictation: the live mode (design v0.6.5 `leiste/`, only a symbol). */
 export function LiveKnopf({ bereit }: { bereit: boolean }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const live = useLive();
   const diktat = useAufnahme(sprachAufnahme).phase !== "ruhe";
   const stimme = useSyncExternalStore(chat.abonniere, () => chat.zustand().stimme, () => chat.zustand().stimme);
@@ -43,7 +54,14 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
           : leisteStand.verarbeitet
             ? "verarbeitet"
             : "hoert";
-  const name = live.an ? `Live-Modus beenden (${LIVE_STATUS_TEXT[zustand === "aus" ? "hoert" : zustand]})` : `Live-Modus (${GESPRAECHSWEG_TITEL[weg]}): er hört immer zu`;
+  const statusMap = sprache === "en" ? LIVE_STATUS_TEXT_EN : LIVE_STATUS_TEXT_DE;
+  const statusText = statusMap[zustand === "aus" ? "hoert" : zustand];
+  const name = live.an
+    ? tr(`Live-Modus beenden (${statusText})`, `Stop live mode (${statusText})`)
+    : tr(
+        `Live-Modus (${gespraechswegTitel(weg, sprache)}): er hört immer zu`,
+        `Live mode (${gespraechswegTitel(weg, sprache)}): always listening`,
+      );
   const gesperrt = !live.an && (diktat || (!bereit && weg === "kette"));
   return (
     <>
@@ -65,7 +83,7 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
       <Meldung>
         {live.an && (
           <span className={`klein live-status-etikett z-${zustand}`} role="status" data-testid="live-status">
-            {LIVE_STATUS_TEXT[zustand === "aus" ? "hoert" : zustand]}
+            {statusText}
           </span>
         )}
         {live.an && <MikrofonPegel stummErlaubt={stimme === "spricht" || leisteStand.pausiert} nurBisErstenTon />}
@@ -93,10 +111,16 @@ export function LiveKnopf({ bereit }: { bereit: boolean }) {
 
 /** Right of the field, before pause: reading aloud on or off; in the live mode always on. */
 export function VorlesenKnopf() {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const live = useLive();
   const z = useSyncExternalStore(leiste.abonniere, leiste.zustand, leiste.zustand);
   const an = z.vorlesen || live.an;
-  const name = live.an ? "Vorlesen: im Live-Modus immer an" : an ? "Vorlesen aus" : "Vorlesen an";
+  const name = live.an
+    ? tr("Vorlesen: im Live-Modus immer an", "Read aloud: always on in live mode")
+    : an
+      ? tr("Vorlesen aus", "Turn read aloud off")
+      : tr("Vorlesen an", "Turn read aloud on");
   return (
     <>
       <button
@@ -116,7 +140,7 @@ export function VorlesenKnopf() {
           <span className="klein gedaempft" role="status" data-testid="ausgabe-hinweis">
             {z.hinweis}{" "}
             <button type="button" className="verweis" onMouseDown={(e) => e.preventDefault()} onClick={() => leiste.vergissHinweis()}>
-              Schließen
+              {tr("Schließen", "Close")}
             </button>
           </span>
         )}
@@ -128,11 +152,14 @@ export function VorlesenKnopf() {
 
 /** Beside "Vorlesen" in the column of a lesson, only while the voice reads: pause and go on (VP1). */
 export function VorlesenPause() {
+  const [sprache] = useAppSprache();
   const spricht = () => chat.zustand().stimme === "spricht";
   const an = useSyncExternalStore(chat.abonniere, spricht, spricht);
   const z = useSyncExternalStore(leiste.abonniere, leiste.zustand, leiste.zustand);
   if (!an) return null;
-  const name = z.pausiert ? "Weiter vorlesen" : "Vorlesen anhalten";
+  const name = z.pausiert
+    ? uebersetze(sprache, "Weiter vorlesen", "Resume reading aloud")
+    : uebersetze(sprache, "Vorlesen anhalten", "Pause reading aloud");
   return (
     <button
       type="button"

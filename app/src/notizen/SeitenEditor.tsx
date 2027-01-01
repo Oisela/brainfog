@@ -23,6 +23,7 @@ import {
 } from "@codemirror/view";
 import type { VerweisZiel } from "../api";
 import type { BildLader } from "../bild/bild";
+import { leseAppSprache, uebersetze } from "../einstellungen/appSprache";
 import { registriereAuswahlAktionen } from "../feedback/auswahl-aktionen";
 import { mitAbstand } from "../sprache/einfuegen";
 import { aussehen } from "./editor/aussehen";
@@ -204,8 +205,14 @@ export default function SeitenEditor({
           drawSelection(),
           EditorState.allowMultipleSelections.of(true),
           EditorView.lineWrapping,
-          EditorView.contentAttributes.of({ "aria-label": bereich, spellcheck: "true", lang: "de" }),
-          placeholder("Schreib los. Formeln mit $…$, Links mit [["),
+          EditorView.contentAttributes.of({ "aria-label": bereich, spellcheck: "true", lang: leseAppSprache() }),
+          placeholder(
+            uebersetze(
+              leseAppSprache(),
+              "Schreib los. Formeln mit $…$, Links mit [[",
+              "Start writing. Formulas with $…$, links with [[",
+            ),
+          ),
           markdown({ base: markdownLanguage, extensions: matheSyntax }),
           // Only brackets that belong to links and LaTeX: quotes would get in the way of German text.
           markdownLanguage.data.of({ closeBrackets: { brackets: ["(", "[", "{", "$"] } }),

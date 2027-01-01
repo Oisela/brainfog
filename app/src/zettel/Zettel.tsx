@@ -3,6 +3,7 @@ import { chat } from "../brett/chat";
 import { KACHEL_ZEIGEN } from "../brett/geometrie";
 import { kontext, planWeiter, usePlanStand } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { sendeAnTutor } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import {
@@ -12,6 +13,8 @@ import {
   fragenAntworten,
   useZettel,
   VORWISSEN_SATZ,
+  VORWISSEN_SATZ_EN,
+  vorwissenSatz,
   zettelApi,
 } from "./zettel.api";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
@@ -25,13 +28,15 @@ type ZettelFilterStatus = "alle" | "offen" | "erledigt";
 
 const VORWISSEN_FILTER_AB = 5;
 
-const FILTER_OPTIONEN: readonly [ZettelFilterStatus, string][] = [
-  ["alle", "Alle"],
-  ["offen", "Offen"],
-  ["erledigt", "Erledigt"],
-];
+function filterOptionenFuer(sprache: AppSprache): readonly [ZettelFilterStatus, string][] {
+  return [
+    ["alle", uebersetze(sprache, "Alle", "All")],
+    ["offen", uebersetze(sprache, "Offen", "Open")],
+    ["erledigt", uebersetze(sprache, "Erledigt", "Done")],
+  ];
+}
 
-function useZettelFilter(eintraege: readonly ZettelEintrag[], resetSchluessel: string) {
+function useZettelFilter(eintraege: readonly ZettelEintrag[], resetSchluessel: string, sprache: AppSprache) {
   const [status, setStatus] = useState<ZettelFilterStatus>("alle");
   const [suche, setSuche] = useState("");
   const sucheRef = useRef<HTMLInputElement>(null);
@@ -40,6 +45,7 @@ function useZettelFilter(eintraege: readonly ZettelEintrag[], resetSchluessel: s
     setSuche("");
   }, [resetSchluessel]);
 
+  const optionen = filterOptionenFuer(sprache);
   const q = normalisiere(suche.trim());
   const suchTreffer = q
     ? eintraege.filter(
@@ -63,21 +69,21 @@ function useZettelFilter(eintraege: readonly ZettelEintrag[], resetSchluessel: s
   // Props of `FilterLeiste` and `FilterLeerZustand`, the same on both slips.
   const leiste = {
     name: "zettel",
-    optionen: FILTER_OPTIONEN.map(([wert, label]) => ({ wert, label, anzahl: zaehler[wert] })),
+    optionen: optionen.map(([wert, label]) => ({ wert, label, anzahl: zaehler[wert] })),
     wahl: status,
     onWahl: setStatus,
-    wahlLabel: "Einträge filtern",
+    wahlLabel: uebersetze(sprache, "Einträge filtern", "Filter items"),
     suche,
     onSuche: setSuche,
-    sucheLabel: "Zettel durchsuchen",
-    platzhalter: "Suchen …",
+    sucheLabel: uebersetze(sprache, "Zettel durchsuchen", "Search slip"),
+    platzhalter: uebersetze(sprache, "Suchen …", "Search …"),
     sucheRef,
   };
   const leer = {
     name: "zettel",
-    was: "Einträge",
+    was: uebersetze(sprache, "Einträge", "items"),
     suche,
-    filter: status === "alle" ? undefined : FILTER_OPTIONEN.find(([w]) => w === status)?.[1],
+    filter: status === "alle" ? undefined : optionen.find(([w]) => w === status)?.[1],
     onZuruecksetzen: () => {
       setStatus("alle");
       setSuche("");
@@ -102,11 +108,19 @@ function farbe(s: ZettelStand): CSSProperties {
 }
 
 /** Circle label plus what the tutor does with it (v0.8.md, I3; entwurf „Lektion: Vorwissen“). */
-const WORT = {
-  sitzt: "sitzt · überspringe ich",
-  unsicher: "lange her oder mit Hilfe · frage ich kurz ab",
-  neu: "neu · erkläre ich von Grund auf",
-} as const;
+function wortFuer(sprache: AppSprache) {
+  return sprache === "en"
+    ? ({
+        sitzt: "solid · I'll skip this",
+        unsicher: "a while ago or with help · I'll do a quick check",
+        neu: "new · I'll explain from scratch",
+      } as const)
+    : ({
+        sitzt: "sitzt · überspringe ich",
+        unsicher: "lange her oder mit Hilfe · frage ich kurz ab",
+        neu: "neu · erkläre ich von Grund auf",
+      } as const);
+}
 
 function Zeichen({ s, e }: { s: ZettelStand; e: ZettelEintrag }) {
   if (s.zettelart === "frage")
@@ -128,17 +142,24 @@ function Zeichen({ s, e }: { s: ZettelStand; e: ZettelEintrag }) {
  * Collapsible to a slim tab at the edge so it never blocks the whiteboard (AB1).
  */
 export function ZettelRand({ brett }: Plaetze["rand"]) {
+  const [sprache] = useAppSprache();
   const s = useZettel(brett);
   const [eingeklappt, setEingeklappt] = useState(false);
   const filter = useZettelFilter(
     s?.eintraege ?? [],
     `${brett ?? ""}:${s?.zettelart ?? ""}`,
+    sprache,
   );
   useEffect(() => {
     setEingeklappt(false);
   }, [brett, s?.zettelart]);
   if (!brett || !s?.offen) return null;
-  const titel = s.zettelart === "frage" ? "Deine Fragen" : "Vorwissen";
+  const wort = wortFuer(sprache);
+  const titel =
+    s.zettelart === "frage"
+      ? uebersetze(sprache, "Deine Fragen", "Your questions")
+      : uebersetze(sprache, "Vorwissen", "Prior knowledge");
+  const zettelWort = uebersetze(sprache, "Zettel", "Slip");
   if (eingeklappt) {
     return (
       <button
@@ -146,8 +167,8 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
         className="zettel-zu"
         style={farbe(s)}
         aria-expanded={false}
-        aria-label={`Zettel ${titel} ausklappen`}
-        title={`Zettel · ${titel} ausklappen`}
+        aria-label={uebersetze(sprache, `Zettel ${titel} ausklappen`, `Expand ${titel} slip`)}
+        title={uebersetze(sprache, `Zettel · ${titel} ausklappen`, `Expand ${titel} slip`)}
         data-testid="zettel-zu"
         onClick={() => setEingeklappt(false)}
       >
@@ -167,20 +188,38 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
   const hinweis =
     s.zettelart === "frage"
       ? s.eintraege.some((e) => e.kachel)
-        ? "Antippen springt zur Antwort auf dem Whiteboard."
+        ? uebersetze(
+            sprache,
+            "Antippen springt zur Antwort auf dem Whiteboard.",
+            "Tap to jump to the answer on the whiteboard.",
+          )
         : s.eintraege.length > 0
-          ? "Weitere Fragen einfach sagen oder tippen. Sonst unten auf „Das waren alle“."
-          : "Stell deine Fragen per Mikrofon oder Chat. Wenn du fertig bist: „Das waren alle“."
-      : "Tippe an, was du schon kannst — dann starten";
+          ? uebersetze(
+              sprache,
+              "Weitere Fragen einfach sagen oder tippen. Sonst unten auf „Das waren alle“.",
+              "Just say or type more questions. Otherwise click “That's all” below.",
+            )
+          : uebersetze(
+              sprache,
+              "Stell deine Fragen per Mikrofon oder Chat. Wenn du fertig bist: „Das waren alle“.",
+              "Ask your questions via microphone or chat. When you're done: “That's all”.",
+            )
+      : uebersetze(
+          sprache,
+          "Tippe an, was du schon kannst — dann starten",
+          "Tap what you already know — then start",
+        );
   return (
     <aside
       className="zettel"
       style={farbe(s)}
-      aria-label={`Zettel: ${titel}`}
+      aria-label={`${zettelWort}: ${titel}`}
       data-testid="zettel"
     >
       <h4>
-        <span>Zettel · {titel}</span>
+        <span>
+          {zettelWort} · {titel}
+        </span>
         <span className="zettel-kopf-rechts">
           <span className="zettel-zahl">
             {abgehakt(s)} / {s.eintraege.length}
@@ -188,9 +227,9 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
           <button
             type="button"
             className="zettel-klappen"
-            aria-label="Zettel einklappen"
+            aria-label={uebersetze(sprache, "Zettel einklappen", "Collapse slip")}
             aria-expanded={true}
-            title="Zettel einklappen"
+            title={uebersetze(sprache, "Zettel einklappen", "Collapse slip")}
             onClick={() => setEingeklappt(true)}
           >
             ›
@@ -207,9 +246,13 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
             const wie =
               s.zettelart === "frage"
                 ? e.abgehakt
-                  ? "geklärt"
-                  : "abhaken"
-                : `${WORT[e.stand ?? "neu"]}, antippen zum Ändern`;
+                  ? uebersetze(sprache, "geklärt", "resolved")
+                  : uebersetze(sprache, "abhaken", "check off")
+                : uebersetze(
+                    sprache,
+                    `${wort[e.stand ?? "neu"]}, antippen zum Ändern`,
+                    `${wort[e.stand ?? "neu"]}, tap to change`,
+                  );
             return (
               <li
                 key={e.eintrag}
@@ -243,7 +286,7 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
                   >
                     {e.nummer != null && <b>{e.nummer} </b>}
                     {e.text}
-                    {dran && <small>wird gerade besprochen</small>}
+                    {dran && <small>{uebersetze(sprache, "wird gerade besprochen", "currently being discussed")}</small>}
                   </button>
                 ) : (
                   <span className="zettel-text">
@@ -252,8 +295,8 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
                     {e.stand ? (
                       <small>
                         {e.hinweis
-                          ? `${e.hinweis} · ${WORT[e.abgehakt ? "sitzt" : e.stand].split(" · ")[1]}`
-                          : WORT[e.abgehakt ? "sitzt" : e.stand]}
+                          ? `${e.hinweis} · ${wort[e.abgehakt ? "sitzt" : e.stand].split(" · ")[1]}`
+                          : wort[e.abgehakt ? "sitzt" : e.stand]}
                       </small>
                     ) : (
                       e.hinweis && <small>{e.hinweis}</small>
@@ -264,7 +307,7 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
             );
           })}
           {!filter.aktiv && s.zettelart === "frage" && !fertig(s) && (
-            <li className="zettel-naechste">nächste Frage …</li>
+            <li className="zettel-naechste">{uebersetze(sprache, "nächste Frage …", "next question …")}</li>
           )}
         </ul>
       )}
@@ -322,6 +365,7 @@ export const devZettelVorschau = {
  * Can be folded to a slim 1-line bar at any time and disappears automatically once Vorwissen finishes.
  */
 export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
+  const [sprache] = useAppSprache();
   const brett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
   const brettId = ansicht === "tutor" ? (brett?.brett ?? null) : null;
   const echtStand = useZettel(brettId);
@@ -336,6 +380,7 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
   const filter = useZettelFilter(
     s?.eintraege ?? [],
     `${brettId ?? ""}:${s?.zettelart ?? ""}:${istDemo}`,
+    sprache,
   );
 
   useEffect(() => {
@@ -344,6 +389,7 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
 
   if (ansicht !== "tutor" || !s?.offen || s.zettelart !== "vorwissen") return null;
 
+  const wort = wortFuer(sprache);
   const zeigeFilter = s.eintraege.length >= VORWISSEN_FILTER_AB;
   const sichtbar = zeigeFilter ? filter.gefiltert : s.eintraege;
 
@@ -351,7 +397,7 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
     <section
       className={`zettel-tutor${eingeklappt ? " zu" : ""}`}
       style={farbe(s)}
-      aria-label="Vorwissen im Tutor"
+      aria-label={uebersetze(sprache, "Vorwissen im Tutor", "Prior knowledge in Tutor")}
       data-testid="zettel-tutor"
     >
       <button
@@ -362,7 +408,7 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
       >
         <span className="zettel-tutor-titel">
           <span className="zettel-tutor-punkt" aria-hidden="true" />
-          Vorwissen
+          {uebersetze(sprache, "Vorwissen", "Prior knowledge")}
         </span>
         <span className="zettel-tutor-meta">
           <span className="zettel-zahl">
@@ -375,14 +421,24 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
       </button>
       {!eingeklappt && (
         <div className="zettel-tutor-koerper">
-          <p className="zettel-hinweis">Tippe an, was du schon kannst — dann starten</p>
+          <p className="zettel-hinweis">
+            {uebersetze(
+              sprache,
+              "Tippe an, was du schon kannst — dann starten",
+              "Tap what you already know — then start",
+            )}
+          </p>
           {zeigeFilter && <FilterLeiste {...filter.leiste} />}
           {zeigeFilter && filter.gefiltert.length === 0 ? (
             <FilterLeerZustand {...filter.leer} />
           ) : (
             <ul>
               {sichtbar.map((e) => {
-                const wie = `${WORT[e.stand ?? "neu"]}, antippen zum Ändern`;
+                const wie = uebersetze(
+                  sprache,
+                  `${wort[e.stand ?? "neu"]}, antippen zum Ändern`,
+                  `${wort[e.stand ?? "neu"]}, tap to change`,
+                );
                 return (
                   <li key={e.eintrag} className={e.abgehakt ? "abgehakt" : undefined}>
                     <button
@@ -401,8 +457,8 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
                       {e.stand && (
                         <small>
                           {e.hinweis
-                            ? `${e.hinweis} · ${WORT[e.abgehakt ? "sitzt" : e.stand].split(" · ")[1]}`
-                            : WORT[e.abgehakt ? "sitzt" : e.stand]}
+                            ? `${e.hinweis} · ${wort[e.abgehakt ? "sitzt" : e.stand].split(" · ")[1]}`
+                            : wort[e.abgehakt ? "sitzt" : e.stand]}
                         </small>
                       )}
                     </span>
@@ -437,6 +493,7 @@ function sagen() {
  *   („Klar, abhaken“, „Noch nicht“).
  */
 export function ZettelKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
+  const [sprache] = useAppSprache();
   const brett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
   const brettId = ansicht === "tutor" ? (brett?.brett ?? null) : null;
   const s = useZettel(brettId);
@@ -458,20 +515,19 @@ export function ZettelKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
     return () => chat.setze({ vorwissenOffen: false });
   }, [vorwissenAktiv]);
   useEffect(() => {
-    if (
-      (!vorwissenAktiv || z.frage !== null) &&
-      chat.zustand().satz === VORWISSEN_SATZ
-    ) {
+    const aktuellerSatz = chat.zustand().satz;
+    const istVorwissenSatz = aktuellerSatz === VORWISSEN_SATZ || aktuellerSatz === VORWISSEN_SATZ_EN;
+    if ((!vorwissenAktiv || z.frage !== null) && istVorwissenSatz) {
       chat.setze({ satz: null });
     } else if (
       vorwissenAktiv &&
       z.frage === null &&
       (z.stand?.verlauf.length ?? 0) === 0 &&
-      chat.zustand().satz === null
+      (aktuellerSatz === null || istVorwissenSatz)
     ) {
-      chat.setze({ satz: VORWISSEN_SATZ });
+      chat.setze({ satz: vorwissenSatz(sprache) });
     }
-  }, [vorwissenAktiv, z.frage, z.stand?.verlauf.length]);
+  }, [vorwissenAktiv, z.frage, z.stand?.verlauf.length, sprache]);
 
   if (!brettId || !s?.offen) return null;
   if (s.zettelart === "vorwissen") {
@@ -483,10 +539,13 @@ export function ZettelKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
           className="primaer"
           onClick={() => {
             chat.setze({ satz: null, vorwissenOffen: false });
-            void freiSteuerung.frage("Stimmt so.", kontext(brettId));
+            void freiSteuerung.frage(
+              uebersetze(sprache, "Stimmt so.", "Looks right."),
+              kontext(brettId),
+            );
           }}
         >
-          Stimmt so · Loslegen
+          {uebersetze(sprache, "Stimmt so · Loslegen", "Looks right · Start")}
         </button>
         <button
           type="button"
@@ -499,7 +558,7 @@ export function ZettelKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
               .catch(() => {});
           }}
         >
-          Überspringen
+          {uebersetze(sprache, "Überspringen", "Skip")}
         </button>
       </>
     );
@@ -523,23 +582,35 @@ export function ZettelKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
               aktion: "weiter",
               text:
                 nochOffen > 0
-                  ? `Frage ${nr} ist klar, abgehakt. Weiter mit der nächsten Frage.`
-                  : `Frage ${nr} ist klar, alle Fragen abgehakt.`,
+                  ? uebersetze(
+                      sprache,
+                      `Frage ${nr} ist klar, abgehakt. Weiter mit der nächsten Frage.`,
+                      `Question ${nr} is clear, checked off. On to the next question.`,
+                    )
+                  : uebersetze(
+                      sprache,
+                      `Frage ${nr} ist klar, alle Fragen abgehakt.`,
+                      `Question ${nr} is clear, all questions checked off.`,
+                    ),
             });
           }}
         >
-          Klar, abhaken
+          {uebersetze(sprache, "Klar, abhaken", "Got it, check off")}
         </button>
         <button
           type="button"
           onClick={() =>
             sendeAnTutor({
               aktion: "weiter",
-              text: `Frage ${nr} ist mir noch nicht klar.`,
+              text: uebersetze(
+                sprache,
+                `Frage ${nr} ist mir noch nicht klar.`,
+                `Question ${nr} is still not clear to me.`,
+              ),
             })
           }
         >
-          Noch nicht
+          {uebersetze(sprache, "Noch nicht", "Not yet")}
         </button>
       </>
     );
@@ -549,32 +620,48 @@ export function ZettelKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
       <button
         type="button"
         className="primaer"
-        title="Frage einsprechen oder unten im Feld eintippen"
+        title={uebersetze(
+          sprache,
+          "Frage einsprechen oder unten im Feld eintippen",
+          "Speak your question or type it in the field below",
+        )}
         onClick={sagen}
       >
-        Frage sagen
+        {uebersetze(sprache, "Frage sagen", "Ask question")}
       </button>
       {s.eintraege.length > 0 && (
         <button
           type="button"
-          title="Alle gesammelten Fragen jetzt nacheinander besprechen"
+          title={uebersetze(
+            sprache,
+            "Alle gesammelten Fragen jetzt nacheinander besprechen",
+            "Go through all collected questions one by one now",
+          )}
           onClick={() =>
             sendeAnTutor({
               aktion: "weiter",
-              text: "Das waren alle Fragen. Lass sie uns nacheinander durchgehen.",
+              text: uebersetze(
+                sprache,
+                "Das waren alle Fragen. Lass sie uns nacheinander durchgehen.",
+                "Those were all my questions. Let's go through them one by one.",
+              ),
             })
           }
         >
-          Das waren alle
+          {uebersetze(sprache, "Das waren alle", "That's all")}
         </button>
       )}
       <button
         type="button"
         className="hans-knopf-leise"
-        title="Fragen-Zettel schließen und direkt weiterlernen"
+        title={uebersetze(
+          sprache,
+          "Fragen-Zettel schließen und direkt weiterlernen",
+          "Close question slip and keep learning",
+        )}
         onClick={() => void zettelApi.schliessen(brettId).catch(() => {})}
       >
-        Doch klar ›
+        {uebersetze(sprache, "Doch klar ›", "All clear ›")}
       </button>
     </>
   );
@@ -585,6 +672,7 @@ export function ZettelKnoepfe({ ansicht }: Plaetze["knoepfe"]) {
  * entwurf/v0.8 „Fragen-Zettel“). Stays on the whiteboard after the slip closes.
  */
 export function ZettelAntworten({ stand, kisten }: Plaetze["ebene"]) {
+  const [sprache] = useAppSprache();
   const antworten = fragenAntworten(stand.id);
   if (!antworten.length) return null;
   return (
@@ -597,9 +685,12 @@ export function ZettelAntworten({ stand, kisten }: Plaetze["ebene"]) {
             key={a.kachel}
             className="zettel-antwort"
             style={{ left: k.x, top: k.y, height: k.h }}
-            title={`Frage ${a.nummer}: ${a.text}`}
+            title={uebersetze(sprache, `Frage ${a.nummer}: ${a.text}`, `Question ${a.nummer}: ${a.text}`)}
           >
-            <span className="zettel-antwort-nr" aria-label={`Antwort zu Frage ${a.nummer}`}>
+            <span
+              className="zettel-antwort-nr"
+              aria-label={uebersetze(sprache, `Antwort zu Frage ${a.nummer}`, `Answer to question ${a.nummer}`)}
+            >
               {a.nummer}
             </span>
           </div>
@@ -610,12 +701,20 @@ export function ZettelAntworten({ stand, kisten }: Plaetze["ebene"]) {
 }
 /** The count in the top bar: „Vorwissen 1 von 3“, „Fragen 2 von 2 ✓“. */
 export function ZettelMarke({ brett }: Plaetze["marke"]) {
+  const [sprache] = useAppSprache();
   const s = useZettel(brett);
   if (!s || !s.eintraege.length || !(s.offen || fertig(s))) return null;
-  const wort = s.zettelart === "frage" ? "Fragen" : "Vorwissen";
+  const wort =
+    s.zettelart === "frage"
+      ? uebersetze(sprache, "Fragen", "Questions")
+      : uebersetze(sprache, "Vorwissen", "Prior knowledge");
   return (
     <span className="plan-marke" style={farbe(s)} data-testid="zettel-marke">
-      {wort} {abgehakt(s)} von {s.eintraege.length}
+      {uebersetze(
+        sprache,
+        `${wort} ${abgehakt(s)} von ${s.eintraege.length}`,
+        `${wort} ${abgehakt(s)} of ${s.eintraege.length}`,
+      )}
       {fertig(s) && " ✓"}
     </span>
   );

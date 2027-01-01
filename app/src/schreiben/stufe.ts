@@ -1,3 +1,4 @@
+import { leseAppSprache, pl, uebersetze, type AppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 
 /**
@@ -16,8 +17,23 @@ export const STUFEN: readonly { id: Stufe; titel: string }[] = [
   { id: "saetze", titel: "Sätze" },
 ];
 
+const STUFEN_EN: readonly { id: Stufe; titel: string }[] = [
+  { id: "aus", titel: "Off" },
+  { id: "woerter", titel: "Words" },
+  { id: "saetze", titel: "Sentences" },
+];
+
 /** The stages of the coach line. */
 export const COACH_STUFEN: readonly { id: Stufe; titel: string }[] = [...STUFEN, { id: "schnell", titel: "Schnell" }];
+const COACH_STUFEN_EN: readonly { id: Stufe; titel: string }[] = [...STUFEN_EN, { id: "schnell", titel: "Quick" }];
+
+export function stufenFuer(sprache: AppSprache = leseAppSprache()): readonly { id: Stufe; titel: string }[] {
+  return sprache === "en" ? STUFEN_EN : STUFEN;
+}
+
+export function coachStufenFuer(sprache: AppSprache = leseAppSprache()): readonly { id: Stufe; titel: string }[] {
+  return sprache === "en" ? COACH_STUFEN_EN : COACH_STUFEN;
+}
 
 /** The thoroughness options for the coach's AI calls (backward-compatible default: "sanft"). */
 export const COACH_QUALITAETEN: readonly { id: CoachQualitaet; titel: string; hilfe: string }[] = [
@@ -25,6 +41,18 @@ export const COACH_QUALITAETEN: readonly { id: CoachQualitaet; titel: string; hi
   { id: "ausgewogen", titel: "Ausgewogen", hilfe: "Normales Modell, mittlerer Aufwand." },
   { id: "gruendlich", titel: "Gründlich", hilfe: "Normales Modell, hoher Aufwand." },
 ];
+
+const COACH_QUALITAETEN_EN: readonly { id: CoachQualitaet; titel: string; hilfe: string }[] = [
+  { id: "sanft", titel: "Gentle", hilfe: "Fast model, low effort." },
+  { id: "ausgewogen", titel: "Balanced", hilfe: "Standard model, medium effort." },
+  { id: "gruendlich", titel: "Thorough", hilfe: "Standard model, high effort." },
+];
+
+export function coachQualitaetenFuer(
+  sprache: AppSprache = leseAppSprache(),
+): readonly { id: CoachQualitaet; titel: string; hilfe: string }[] {
+  return sprache === "en" ? COACH_QUALITAETEN_EN : COACH_QUALITAETEN;
+}
 
 /** Whether the coach checks sentences: in "Sätze" and in "Schnell". */
 export const mitSaetzen = (s: Stufe) => s === "saetze" || s === "schnell";
@@ -75,15 +103,18 @@ export function merkeCoachQualitaet(q: CoachQualitaet): void {
 }
 
 /** The words in the coach line; with a references section also the count without it (feature 6). */
-export function woerterText(z: { words: number; without_references: number } | null): string {
+export function woerterText(
+  z: { words: number; without_references: number } | null,
+  sprache: AppSprache = leseAppSprache(),
+): string {
   if (!z) return "";
-  const wort = (n: number) => `${n} ${n === 1 ? "Wort" : "Wörter"}`;
+  const wort = (n: number) => `${n} ${pl(sprache, n, "Wort", "Wörter", "word", "words")}`;
   return z.without_references === z.words
     ? wort(z.words)
-    : `${wort(z.words)}, ${z.without_references} ohne Literaturverzeichnis`;
+    : `${wort(z.words)}, ${z.without_references} ${uebersetze(sprache, "ohne Literaturverzeichnis", "without references")}`;
 }
 
 /** The marks in the coach line; none: nothing to say. */
-export function markenText(n: number): string {
-  return n === 0 ? "" : `${n} ${n === 1 ? "Marke" : "Marken"}`;
+export function markenText(n: number, sprache: AppSprache = leseAppSprache()): string {
+  return n === 0 ? "" : `${n} ${pl(sprache, n, "Marke", "Marken", "mark", "marks")}`;
 }

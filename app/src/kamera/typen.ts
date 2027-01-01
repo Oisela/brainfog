@@ -1,3 +1,5 @@
+import { leseAppSprache, uebersetze, type AppSprache } from "../einstellungen/appSprache";
+
 export type KameraStatus = "aus" | "bereit" | "bewegung" | "neu" | "gesendet";
 
 export type KameraModus = "manuell" | "auto" | "live";
@@ -81,6 +83,19 @@ export const ECKEN_NAMEN: readonly [string, string, string, string] = [
   "Unten links",
 ];
 
+const ECKEN_NAMEN_EN: readonly [string, string, string, string] = [
+  "Top left",
+  "Top right",
+  "Bottom right",
+  "Bottom left",
+];
+
+export function eckenNamenFuer(
+  sprache: AppSprache = leseAppSprache(),
+): readonly [string, string, string, string] {
+  return sprache === "en" ? ECKEN_NAMEN_EN : ECKEN_NAMEN;
+}
+
 /** Clamps a finite coordinate to `0..1` and rounds to 4 decimal places. */
 export function normiereWert(wert: number): number {
   if (!Number.isFinite(wert)) return 0;
@@ -124,28 +139,42 @@ export function naechsteDrehung(grad: DrehungGrad): DrehungGrad {
 export function statusAnzeige(
   status: KameraStatus,
   gesendetVorS?: number | null,
+  sprache: AppSprache = leseAppSprache(),
 ): { text: string; klasse: string } {
   switch (status) {
     case "aus":
-      return { text: "Aus", klasse: "status status-offen" };
+      return { text: uebersetze(sprache, "Aus", "Off"), klasse: "status status-offen" };
     case "bereit":
-      return { text: "Bereit", klasse: "status status-geloest" };
+      return { text: uebersetze(sprache, "Bereit", "Ready"), klasse: "status status-geloest" };
     case "bewegung":
-      return { text: "Bewegung – warte …", klasse: "status status-hilfe" };
+      return {
+        text: uebersetze(sprache, "Bewegung – warte …", "Motion – waiting …"),
+        klasse: "status status-hilfe",
+      };
     case "neu":
-      return { text: "Neues erkannt", klasse: "status status-laeuft" };
+      return {
+        text: uebersetze(sprache, "Neues erkannt", "Change detected"),
+        klasse: "status status-laeuft",
+      };
     case "gesendet":
       return {
         text:
           typeof gesendetVorS === "number" && gesendetVorS >= 0
-            ? `Gesendet vor ${Math.round(gesendetVorS)} s`
-            : "Gesendet",
+            ? uebersetze(
+                sprache,
+                `Gesendet vor ${Math.round(gesendetVorS)} s`,
+                `Sent ${Math.round(gesendetVorS)} s ago`,
+              )
+            : uebersetze(sprache, "Gesendet", "Sent"),
         klasse: "status status-geloest",
       };
   }
 }
 
-export function kameraFehlerAusAusnahme(fehler: unknown): KameraFehlerHinweis {
+export function kameraFehlerAusAusnahme(
+  fehler: unknown,
+  sprache: AppSprache = leseAppSprache(),
+): KameraFehlerHinweis {
   const code =
     typeof fehler === "string"
       ? fehler
@@ -157,40 +186,75 @@ export function kameraFehlerAusAusnahme(fehler: unknown): KameraFehlerHinweis {
     case "PermissionDeniedError":
     case "SecurityError":
       return {
-        meldung: "Kamera-Zugriff wurde verweigert oder ist vom System gesperrt.",
-        hinweis:
+        meldung: uebersetze(
+          sprache,
+          "Kamera-Zugriff wurde verweigert oder ist vom System gesperrt.",
+          "Camera access was denied or is blocked by the system.",
+        ),
+        hinweis: uebersetze(
+          sprache,
           "Erlaube den Kamera-Zugriff in den System-Berechtigungen (unter Linux: Desktop-Portal / Kamera-Freigabe) und klicke auf „Erneut prüfen“.",
+          "Allow camera access in your system permissions (on Linux: desktop portal / camera permission) and click “Check again”.",
+        ),
       };
     case "NotFoundError":
     case "DevicesNotFoundError":
       return {
-        meldung: "Keine Kamera gefunden.",
-        hinweis:
+        meldung: uebersetze(sprache, "Keine Kamera gefunden.", "No camera found."),
+        hinweis: uebersetze(
+          sprache,
           "Schließe eine Webcam oder virtuelle Handy-Kamera (z. B. DroidCam/OBS) an und klicke auf „Erneut prüfen“.",
+          "Connect a webcam or virtual phone camera (e.g. DroidCam/OBS) and click “Check again”.",
+        ),
       };
     case "NotReadableError":
     case "TrackStartError":
       return {
-        meldung: "Die Kamera wird bereits von einer anderen App verwendet oder antwortet nicht.",
-        hinweis:
+        meldung: uebersetze(
+          sprache,
+          "Die Kamera wird bereits von einer anderen App verwendet oder antwortet nicht.",
+          "The camera is already in use by another app or not responding.",
+        ),
+        hinweis: uebersetze(
+          sprache,
           "Schließe andere Video-Apps, stecke die Kamera bei Bedarf neu an und klicke auf „Erneut prüfen“.",
+          "Close other video apps, reconnect the camera if needed, and click “Check again”.",
+        ),
       };
     case "OverconstrainedError":
       return {
-        meldung: "Die gewählte Kamera unterstützt die angeforderte Auflösung nicht.",
-        hinweis: "Wähle eine andere Kamera aus oder klicke auf „Erneut prüfen“.",
+        meldung: uebersetze(
+          sprache,
+          "Die gewählte Kamera unterstützt die angeforderte Auflösung nicht.",
+          "The selected camera does not support the requested resolution.",
+        ),
+        hinweis: uebersetze(
+          sprache,
+          "Wähle eine andere Kamera aus oder klicke auf „Erneut prüfen“.",
+          "Choose another camera or click “Check again”.",
+        ),
       };
     case "NichtUnterstuetzt":
       return {
-        meldung: "Diese Umgebung unterstützt keinen direkten Kamera-Zugriff im WebView.",
-        hinweis:
+        meldung: uebersetze(
+          sprache,
+          "Diese Umgebung unterstützt keinen direkten Kamera-Zugriff im WebView.",
+          "This environment does not support direct camera access in the WebView.",
+        ),
+        hinweis: uebersetze(
+          sprache,
           "Prüfe die System-Unterstützung für MediaStream (unter Linux: PipeWire und xdg-desktop-portal) und klicke auf „Erneut prüfen“.",
+          "Check system MediaStream support (on Linux: PipeWire and xdg-desktop-portal) and click “Check again”.",
+        ),
       };
     default:
       return {
-        meldung: "Kamera konnte nicht gestartet werden.",
-        hinweis:
+        meldung: uebersetze(sprache, "Kamera konnte nicht gestartet werden.", "Could not start camera."),
+        hinweis: uebersetze(
+          sprache,
           "Prüfe Anschluss und System-Berechtigung der Kamera und klicke auf „Erneut prüfen“.",
+          "Check the camera connection and system permissions and click “Check again”.",
+        ),
       };
   }
 }

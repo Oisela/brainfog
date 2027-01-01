@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { istGedankeTaste } from "../layout/tastatur";
 import { sprachAufnahme, type Aufnahme } from "./aufnahme";
 import { AufnahmeStatus, SpracheFehler, useAufnahme } from "./DiktatKnopf";
@@ -22,6 +23,8 @@ interface Props {
  * bar instead of a dialog, because nothing is to decide and the view underneath keeps working.
  */
 export function GedankeLeiste({ onOeffne, gedanken = standardGedanken, aufnahme = sprachAufnahme }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const a = useAufnahme(aufnahme);
   const g = useSyncExternalStore(gedanken.abonniere, gedanken.zustand, gedanken.zustand);
   const meins = a.besitzer === GEDANKE;
@@ -71,7 +74,7 @@ export function GedankeLeiste({ onOeffne, gedanken = standardGedanken, aufnahme 
         gedanken.vergissMeldung();
       }}
     >
-      Schließen
+      {tr("Schließen", "Close")}
     </button>
   );
   return (
@@ -79,7 +82,7 @@ export function GedankeLeiste({ onOeffne, gedanken = standardGedanken, aufnahme 
       {hoert && <span className="gedanke-punkt" aria-hidden="true" />}
       {(hoert || schreibt) && (
         <AufnahmeStatus z={a}>
-          <kbd>Alt+G</kbd> beendet, <kbd>Esc</kbd> verwirft.
+          <kbd>Alt+G</kbd> {tr("beendet,", "stops,")} <kbd>Esc</kbd> {tr("verwirft.", "cancels.")}
         </AufnahmeStatus>
       )}
       {hinweis && (
@@ -97,7 +100,7 @@ export function GedankeLeiste({ onOeffne, gedanken = standardGedanken, aufnahme 
       {hinweis && !hoert && !schreibt && !fehler && !speicherFehler && schliessen}
       {g.meldung?.art === "gesammelt" && (
         <span role="status">
-          Gesammelt: {g.meldung.titel}{" "}
+          {tr("Gesammelt:", "Saved:")} {g.meldung.titel}{" "}
           <button
             className="verweis"
             data-testid="gedanke-oeffnen"
@@ -107,7 +110,7 @@ export function GedankeLeiste({ onOeffne, gedanken = standardGedanken, aufnahme 
               if (id) onOeffne(id);
             }}
           >
-            Ansehen
+            {tr("Ansehen", "View")}
           </button>
         </span>
       )}

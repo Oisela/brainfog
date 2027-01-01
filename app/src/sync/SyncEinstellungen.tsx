@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { zeitpunktText } from "../einstellungen/meldungen";
 import {
   standardKonfig,
@@ -23,6 +24,8 @@ type LadeStand =
   | { art: "da"; antwort: SyncV2KonfigAntwort };
 
 export function SyncEinstellungen() {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const zustand = useSyncExternalStore(syncV2Store.abonniere, syncV2Store.zustand);
   const [laden, setLaden] = useState<LadeStand>({ art: "laedt" });
   const zeigeLaden = useNachVerzoegerung(laden.art === "laedt", 200);
@@ -100,14 +103,17 @@ export function SyncEinstellungen() {
       <h2 id="h-sync-v2">
         <Hilfe
           name="Sync v2 (S3 / R2 & WebDAV)"
-          text="Abgleich über eigenen Objektspeicher (S3, Cloudflare R2, Backblaze B2) oder WebDAV mit 3-Wege-Merge und optionaler Ende-zu-Ende-Verschlüsselung. Zugangsdaten liegen im System-Schlüsselbund."
+          text={tr(
+            "Abgleich über eigenen Objektspeicher (S3, Cloudflare R2, Backblaze B2) oder WebDAV mit 3-Wege-Merge und optionaler Ende-zu-Ende-Verschlüsselung. Zugangsdaten liegen im System-Schlüsselbund.",
+            "Sync via your own object storage (S3, Cloudflare R2, Backblaze B2) or WebDAV with 3-way merge and optional end-to-end encryption. Credentials are stored in your system keychain.",
+          )}
         >
           Sync v2 (S3/R2 &amp; WebDAV)
         </Hilfe>
       </h2>
 
       {laden.art === "laedt" && zeigeLaden && (
-        <p className="gedaempft">Sync-Einstellungen werden gelesen …</p>
+        <p className="gedaempft">{tr("Sync-Einstellungen werden gelesen …", "Loading sync settings …")}</p>
       )}
 
       {laden.art === "fehler" && (
@@ -117,7 +123,7 @@ export function SyncEinstellungen() {
           </p>
           <div className="sync-aktionen">
             <button type="button" onClick={() => void ladeKonfig()}>
-              Erneut versuchen
+              {tr("Erneut versuchen", "Try again")}
             </button>
           </div>
         </div>
@@ -126,12 +132,14 @@ export function SyncEinstellungen() {
       {laden.art === "da" && !eingerichtet && (
         <div className="stapel">
           <p className="klein gedaempft">
-            Noch nicht eingerichtet. Verbinde S3/Cloudflare R2 oder WebDAV für automatischen,
-            optional verschlüsselten Geräte-Abgleich.
+            {tr(
+              "Noch nicht eingerichtet. Verbinde S3/Cloudflare R2 oder WebDAV für automatischen, optional verschlüsselten Geräte-Abgleich.",
+              "Not set up yet. Connect S3/Cloudflare R2 or WebDAV for automatic, optionally encrypted device sync.",
+            )}
           </p>
           <div className="sync-aktionen">
             <button type="button" className="primaer" onClick={() => setAssistentOffen(true)}>
-              Sync einrichten
+              {tr("Sync einrichten", "Set up sync")}
             </button>
           </div>
         </div>
@@ -143,27 +151,27 @@ export function SyncEinstellungen() {
             <dt>Status</dt>
             <dd>
               {zustand.pausiert ? (
-                <span className="status status-offen">Pausiert</span>
+                <span className="status status-offen">{tr("Pausiert", "Paused")}</span>
               ) : zustand.stand === "synchron" ? (
                 <span className="status status-geloest">
-                  Synchron
+                  {tr("Synchron", "Synced")}
                   {zustand.zuletzt ? ` · ${zeitpunktText(zustand.zuletzt, new Date())}` : ""}
                 </span>
               ) : zustand.stand === "laeuft" ? (
-                <span className="status status-laeuft">Gleicht ab …</span>
+                <span className="status status-laeuft">{tr("Gleicht ab …", "Syncing …")}</span>
               ) : zustand.stand === "offline" ? (
-                <span className="status status-offen">Offline · gleicht später ab</span>
+                <span className="status status-offen">{tr("Offline · gleicht später ab", "Offline · will sync later")}</span>
               ) : zustand.stand === "konflikt" ? (
                 <span className="status status-hilfe">
-                  Konflikt ({zustand.konflikte.length})
+                  {tr("Konflikt", "Conflict")} ({zustand.konflikte.length})
                 </span>
               ) : (
-                <span className="status status-fehler">Sync-Fehler</span>
+                <span className="status status-fehler">{tr("Sync-Fehler", "Sync error")}</span>
               )}
             </dd>
-            <dt>Ziel</dt>
+            <dt>{tr("Ziel", "Target")}</dt>
             <dd>{zielName(konfig.ziel)}</dd>
-            <dt>Adresse</dt>
+            <dt>{tr("Adresse", "Address")}</dt>
             <dd className="mono">{konfig.endpoint}</dd>
             {konfig.ziel === "s3" && (
               <>
@@ -174,15 +182,19 @@ export function SyncEinstellungen() {
                 </dd>
               </>
             )}
-            <dt>Schlüsselbund</dt>
-            <dd>{aktuelleAntwort?.hat_geheimnis ? "Zugangsdaten gespeichert" : "Geheimnis fehlt"}</dd>
-            <dt>E2E-Verschlüsselung</dt>
+            <dt>{tr("Schlüsselbund", "Keychain")}</dt>
+            <dd>
+              {aktuelleAntwort?.hat_geheimnis
+                ? tr("Zugangsdaten gespeichert", "Credentials saved")
+                : tr("Geheimnis fehlt", "Secret missing")}
+            </dd>
+            <dt>{tr("E2E-Verschlüsselung", "E2E encryption")}</dt>
             <dd>
               {konfig.e2e_aktiv
                 ? aktuelleAntwort?.hat_e2e_schluessel
-                  ? "Aktiv (Schlüssel im Schlüsselbund)"
-                  : "Aktiv (Schlüssel fehlt)"
-                : "Aus"}
+                  ? tr("Aktiv (Schlüssel im Schlüsselbund)", "Active (key in keychain)")
+                  : tr("Aktiv (Schlüssel fehlt)", "Active (key missing)")
+                : tr("Aus", "Off")}
             </dd>
           </dl>
 
@@ -199,18 +211,18 @@ export function SyncEinstellungen() {
               disabled={zustand.stand === "laeuft" || zustand.pausiert}
               onClick={() => void syncV2Store.jetztAbgleichen()}
             >
-              {zustand.stand === "laeuft" ? "Gleicht ab …" : "Jetzt abgleichen"}
+              {zustand.stand === "laeuft" ? tr("Gleicht ab …", "Syncing …") : tr("Jetzt abgleichen", "Sync now")}
             </button>
             <button type="button" onClick={() => syncV2Store.togglePause()}>
-              {zustand.pausiert ? "Fortsetzen" : "Pause"}
+              {zustand.pausiert ? tr("Fortsetzen", "Resume") : tr("Pause", "Pause")}
             </button>
             {zustand.konflikte.length > 0 && (
               <button type="button" onClick={() => setKonflikteOffen(true)}>
-                Konflikte lösen ({zustand.konflikte.length})
+                {tr("Konflikte lösen", "Resolve conflicts")} ({zustand.konflikte.length})
               </button>
             )}
             <button type="button" onClick={() => setAssistentOffen(true)}>
-              Neu einrichten
+              {tr("Neu einrichten", "Reconfigure")}
             </button>
             <button
               type="button"
@@ -218,16 +230,17 @@ export function SyncEinstellungen() {
               disabled={speichert}
               onClick={() => setTrennenSicher(true)}
             >
-              Trennen
+              {tr("Trennen", "Disconnect")}
             </button>
           </div>
 
           {trennenSicher && (
             <div className="sync-trennen-box" role="alert">
               <p className="klein">
-                Sync-Ziel wirklich trennen? Lokale Dateien bleiben erhalten; die Zugangsdaten werden
-                aus dem System-Schlüsselbund entfernt. Der E2E-Schlüssel bleibt sicherheitshalber
-                gespeichert.
+                {tr(
+                  "Sync-Ziel wirklich trennen? Lokale Dateien bleiben erhalten; die Zugangsdaten werden aus dem System-Schlüsselbund entfernt. Der E2E-Schlüssel bleibt sicherheitshalber gespeichert.",
+                  "Disconnect sync target? Local files remain intact; credentials are removed from the system keychain. The E2E key stays saved for safety.",
+                )}
               </p>
               <div className="sync-aktionen">
                 <button
@@ -236,24 +249,27 @@ export function SyncEinstellungen() {
                   disabled={speichert}
                   onClick={() => void trennen()}
                 >
-                  Wirklich trennen
+                  {tr("Wirklich trennen", "Disconnect")}
                 </button>
                 <button type="button" disabled={speichert} onClick={() => setTrennenSicher(false)}>
-                  Abbrechen
+                  {tr("Abbrechen", "Cancel")}
                 </button>
               </div>
             </div>
           )}
 
           <div className="sync-selektiv">
-            <h3>Selektiver Sync</h3>
+            <h3>{tr("Selektiver Sync", "Selective sync")}</h3>
             <div className="einstellung">
               <div className="einstellung-text">
                 <Hilfe
-                  name="Lernprotokolle"
-                  text="Protokolle (*.jsonl / logs/*) werden immer synchronisiert, damit Kartenstand und Fortschritt konsistent bleiben."
+                  name={tr("Lernprotokolle", "Learning logs")}
+                  text={tr(
+                    "Protokolle (*.jsonl / logs/*) werden immer synchronisiert, damit Kartenstand und Fortschritt konsistent bleiben.",
+                    "Logs (*.jsonl / logs/*) are always synced so card state and progress stay consistent.",
+                  )}
                 >
-                  <span className="einstellung-name">Lernprotokolle (immer aktiv)</span>
+                  <span className="einstellung-name">{tr("Lernprotokolle (immer aktiv)", "Learning logs (always on)")}</span>
                 </Hilfe>
               </div>
               <div className="einstellung-wert">
@@ -263,13 +279,13 @@ export function SyncEinstellungen() {
               </div>
             </div>
             <div className="einstellung">
-              <span className="einstellung-name">Notizen &amp; LaTeX</span>
+              <span className="einstellung-name">{tr("Notizen & LaTeX", "Notes & LaTeX")}</span>
               <Schalter
                 an={konfig.selektiv.notizen_latex}
                 disabled={speichert}
                 onWechsel={(w) => void aktualisiereSelektiv({ notizen_latex: w })}
               >
-                Notizen &amp; LaTeX
+                {tr("Notizen & LaTeX", "Notes & LaTeX")}
               </Schalter>
             </div>
             <div className="einstellung">
@@ -293,13 +309,13 @@ export function SyncEinstellungen() {
               </Schalter>
             </div>
             <div className="einstellung">
-              <span className="einstellung-name">Bilder</span>
+              <span className="einstellung-name">{tr("Bilder", "Images")}</span>
               <Schalter
                 an={konfig.selektiv.bilder}
                 disabled={speichert}
                 onWechsel={(w) => void aktualisiereSelektiv({ bilder: w })}
               >
-                Bilder
+                {tr("Bilder", "Images")}
               </Schalter>
             </div>
           </div>

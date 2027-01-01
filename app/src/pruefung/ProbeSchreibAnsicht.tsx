@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import type { Teilaufgabe } from "../api";
 import { fotoAlsBase64 } from "../ansichten/foto";
+import { leseAppSprache, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { Markdown } from "../markdown/Markdown";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import type { Aufnahme } from "../sprache/aufnahme";
@@ -47,6 +48,8 @@ export function ProbeSchreibAnsicht({
   /** Replaceable for deterministic dictation tests. */
   aufnahme?: Aufnahme;
 }) {
+  const [sprache] = useAppSprache();
+  const tx = (de: string, en: string) => uebersetze(sprache, de, en);
   const antwortId = useId();
   const antwortFeldRef = useRef<HTMLTextAreaElement>(null);
   const [aktivNr, setAktivNr] = useState<string>(teile[0]?.nr ?? "");
@@ -85,7 +88,9 @@ export function ProbeSchreibAnsicht({
       })
         .then(() => {
           if (zielVersion > savedVersionRef.current) savedVersionRef.current = zielVersion;
-          if (lebtRef.current) setGespeichertHinweis("Zwischengespeichert");
+          if (lebtRef.current) {
+            setGespeichertHinweis(uebersetze(leseAppSprache(), "Zwischengespeichert", "Draft saved"));
+          }
         })
         .finally(() => {
           if (speicherLaufRef.current === lauf) speicherLaufRef.current = null;
@@ -144,14 +149,20 @@ export function ProbeSchreibAnsicht({
           setAntworten(entwurf.antworten);
           setFlaggen(entwurf.flaggen);
           setFertig(entwurf.fertig);
-          setGespeichertHinweis("Entwurf wiederhergestellt");
+          setGespeichertHinweis(uebersetze(leseAppSprache(), "Entwurf wiederhergestellt", "Draft restored"));
         }
         geladen.current = true;
         setLaedt(false);
       })
       .catch((e) => {
         if (!lebt) return;
-        setFehler(`Entwurf konnte nicht geladen werden: ${String(e)}`);
+        setFehler(
+          uebersetze(
+            leseAppSprache(),
+            `Entwurf konnte nicht geladen werden: ${String(e)}`,
+            `Could not load draft: ${String(e)}`,
+          ),
+        );
         geladen.current = true;
         setLaedt(false);
       });
@@ -168,7 +179,15 @@ export function ProbeSchreibAnsicht({
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null;
       void schreibeStand().catch((e) => {
-        if (lebtRef.current) setFehler(`Entwurf konnte nicht gespeichert werden: ${String(e)}`);
+        if (lebtRef.current) {
+          setFehler(
+            uebersetze(
+              leseAppSprache(),
+              `Entwurf konnte nicht gespeichert werden: ${String(e)}`,
+              `Could not save draft: ${String(e)}`,
+            ),
+          );
+        }
       });
     }, 500);
     return () => {
@@ -189,10 +208,13 @@ export function ProbeSchreibAnsicht({
 
   if (teile.length === 0) {
     return (
-      <section className="schreib-seite" aria-label="In der App schreiben">
-        <strong>Noch keine Teilaufgaben</strong>
+      <section className="schreib-seite" aria-label={tx("In der App schreiben", "Write in the app")}>
+        <strong>{tx("Noch keine Teilaufgaben", "No sub-tasks yet")}</strong>
         <p className="gedaempft klein">
-          Für diese Probeprüfung sind noch keine Aufgaben hinterlegt. Nutze das PDF oder schließe die Ansicht.
+          {tx(
+            "Für diese Probeprüfung sind noch keine Aufgaben hinterlegt. Nutze das PDF oder schließe die Ansicht.",
+            "No tasks are stored for this mock exam yet. Use the PDF or close this view.",
+          )}
         </p>
       </section>
     );
@@ -229,18 +251,18 @@ export function ProbeSchreibAnsicht({
       const daten = await fotoAlsBase64(datei);
       setFotos((bisher) => ({ ...bisher, [aktivesTeil.nr]: { name: datei.name, daten } }));
     } catch {
-      setFehler("Das Foto ließ sich nicht lesen.");
+      setFehler(tx("Das Foto ließ sich nicht lesen.", "Could not read the photo."));
     }
   }
 
   return (
-    <section className="stapel" aria-label="Probeprüfung in der App schreiben">
+    <section className="stapel" aria-label={tx("Probeprüfung in der App schreiben", "Write mock exam in the app")}>
       <div className="pruefung-zeile-abstand">
-        <div className="schreib-reiter" role="group" aria-label="Aufgabenwahl">
+        <div className="schreib-reiter" role="group" aria-label={tx("Aufgabenwahl", "Task selection")}>
           {teile.map((t) => {
             const markiert = flaggen.includes(t.nr);
             const erledigt = fertig.includes(t.nr);
-            const beschriftung = `Aufgabe ${t.nr}${markiert ? " (Flagge)" : ""}${erledigt ? " (fertig)" : ""}`;
+            const beschriftung = `${tx("Aufgabe", "Task")} ${t.nr}${markiert ? tx(" (Flagge)", " (flagged)") : ""}${erledigt ? tx(" (fertig)", " (done)") : ""}`;
             return (
               <button
                 key={t.nr}
@@ -252,8 +274,8 @@ export function ProbeSchreibAnsicht({
                 onClick={() => setAktivNr(t.nr)}
               >
                 {t.nr}
-                {markiert ? " (Flagge)" : ""}
-                {erledigt ? " (fertig)" : ""}
+                {markiert ? tx(" (Flagge)", " (flagged)") : ""}
+                {erledigt ? tx(" (fertig)", " (done)") : ""}
               </button>
             );
           })}
@@ -264,7 +286,7 @@ export function ProbeSchreibAnsicht({
         </span>
       </div>
 
-      {zeigeLaden && <p className="gedaempft klein">Entwurf wird geladen …</p>}
+      {zeigeLaden && <p className="gedaempft klein">{tx("Entwurf wird geladen …", "Loading draft …")}</p>}
 
       {fehler && (
         <div className="pruefung-fehler-box" role="alert">
@@ -273,15 +295,15 @@ export function ProbeSchreibAnsicht({
       )}
 
       <div className="schreib-split">
-        <div className="schreib-seite" aria-label="Aufgabenstellung">
+        <div className="schreib-seite" aria-label={tx("Aufgabenstellung", "Task statement")}>
           {linksInhalt ?? (
             <>
               <div className="pruefung-zeile-abstand">
                 <strong>
-                  Aufgabe {aktivesTeil.nr}
+                  {tx(`Aufgabe ${aktivesTeil.nr}`, `Task ${aktivesTeil.nr}`)}
                   {aktivesTeil.titel ? `: ${aktivesTeil.titel}` : ""}
                 </strong>
-                <span className="klein gedaempft">{aktivesTeil.punkte} P.</span>
+                <span className="klein gedaempft">{aktivesTeil.punkte} {tx("P.", "pts")}</span>
               </div>
               {aktivesTeil.altaufgaben && aktivesTeil.altaufgaben.length > 0 ? (
                 aktivesTeil.altaufgaben.map((a) => (
@@ -292,46 +314,54 @@ export function ProbeSchreibAnsicht({
               ) : (
                 <p className="gedaempft klein">
                   {aktivesTeil.link
-                    ? `Aufgabenblatt: ${aktivesTeil.link}`
-                    : "Kein Aufgabentext hinterlegt."}
+                    ? tx(`Aufgabenblatt: ${aktivesTeil.link}`, `Problem sheet: ${aktivesTeil.link}`)
+                    : tx("Kein Aufgabentext hinterlegt.", "No task text stored.")}
                 </p>
               )}
             </>
           )}
         </div>
 
-        <div className="schreib-seite" aria-label="Antwortfeld">
+        <div className="schreib-seite" aria-label={tx("Antwortfeld", "Answer field")}>
           <div className="pruefung-zeile-abstand">
-            <strong>Antwort zu {aktivesTeil.nr}</strong>
+            <strong>{tx(`Antwort zu ${aktivesTeil.nr}`, `Answer for ${aktivesTeil.nr}`)}</strong>
             <div className="pruefung-zeile">
               <button
                 type="button"
                 data-testid="schreib-flagge"
                 aria-pressed={hatFlagge}
-                aria-label={hatFlagge ? `Flagge für Aufgabe ${aktivesTeil.nr} entfernen` : `Flagge für Aufgabe ${aktivesTeil.nr} setzen`}
-                title={hatFlagge ? "Flagge entfernen" : "Aufgabe für später markieren"}
+                aria-label={
+                  hatFlagge
+                    ? tx(`Flagge für Aufgabe ${aktivesTeil.nr} entfernen`, `Remove flag for task ${aktivesTeil.nr}`)
+                    : tx(`Flagge für Aufgabe ${aktivesTeil.nr} setzen`, `Flag task ${aktivesTeil.nr}`)
+                }
+                title={hatFlagge ? tx("Flagge entfernen", "Remove flag") : tx("Aufgabe für später markieren", "Flag task for later")}
                 disabled={gesperrt}
                 onClick={() => schalteFlagge(aktivesTeil.nr)}
               >
-                {hatFlagge ? "Flagge entfernen" : "Flagge setzen"}
+                {hatFlagge ? tx("Flagge entfernen", "Remove flag") : tx("Flagge setzen", "Flag")}
               </button>
               <button
                 type="button"
                 data-testid="schreib-fertig"
                 aria-pressed={istFertig}
-                aria-label={istFertig ? `Aufgabe ${aktivesTeil.nr} wieder als offen markieren` : `Aufgabe ${aktivesTeil.nr} als fertig markieren`}
-                title={istFertig ? "Wieder als offen markieren" : "Aufgabe als fertig markieren"}
+                aria-label={
+                  istFertig
+                    ? tx(`Aufgabe ${aktivesTeil.nr} wieder als offen markieren`, `Mark task ${aktivesTeil.nr} as open again`)
+                    : tx(`Aufgabe ${aktivesTeil.nr} als fertig markieren`, `Mark task ${aktivesTeil.nr} as done`)
+                }
+                title={istFertig ? tx("Wieder als offen markieren", "Mark as open again") : tx("Aufgabe als fertig markieren", "Mark task as done")}
                 disabled={gesperrt}
                 onClick={() => schalteFertig(aktivesTeil.nr)}
               >
-                {istFertig ? "Offen markieren" : "Als fertig markieren"}
+                {istFertig ? tx("Offen markieren", "Mark open") : tx("Als fertig markieren", "Mark done")}
               </button>
             </div>
           </div>
 
           <div className="pruefung-feld">
             <div className="pruefung-zeile-abstand">
-              <label htmlFor={antwortId}>Deine Lösung</label>
+              <label htmlFor={antwortId}>{tx("Deine Lösung", "Your solution")}</label>
               <FeldDiktat
                 feld={antwortFeldRef}
                 wert={aktuelleAntwort}
@@ -345,7 +375,10 @@ export function ProbeSchreibAnsicht({
               ref={antwortFeldRef}
               data-testid="schreib-antwort"
               className="schreib-textarea"
-              placeholder="Schreibe oder diktiere deinen Rechenweg oder deine Erklärung …"
+              placeholder={tx(
+                "Schreibe oder diktiere deinen Rechenweg oder deine Erklärung …",
+                "Write or dictate your steps or explanation …",
+              )}
               value={aktuelleAntwort}
               disabled={gesperrt}
               onChange={(e) => setzeAntwort(aktivesTeil.nr, e.target.value)}
@@ -354,20 +387,22 @@ export function ProbeSchreibAnsicht({
 
           <label className="pruefung-zeile klein">
             <span className="gedaempft">
-              {aktuellesFoto ? `Foto angehängt: ${aktuellesFoto.name}` : "Optionales Foto anhängen"}
+              {aktuellesFoto
+                ? tx(`Foto angehängt: ${aktuellesFoto.name}`, `Photo attached: ${aktuellesFoto.name}`)
+                : tx("Optionales Foto anhängen", "Attach optional photo")}
             </span>
             <input
               type="file"
               accept="image/*"
-              aria-label={`Foto zu Aufgabe ${aktivesTeil.nr}`}
+              aria-label={tx(`Foto zu Aufgabe ${aktivesTeil.nr}`, `Photo for task ${aktivesTeil.nr}`)}
               disabled={gesperrt}
               onChange={(e) => void waehleFoto(e.target.files?.[0])}
             />
             {aktuellesFoto && (
               <button
                 type="button"
-                title={`Angehängtes Foto zu Aufgabe ${aktivesTeil.nr} entfernen`}
-                aria-label={`Foto zu Aufgabe ${aktivesTeil.nr} entfernen`}
+                title={tx(`Angehängtes Foto zu Aufgabe ${aktivesTeil.nr} entfernen`, `Remove attached photo for task ${aktivesTeil.nr}`)}
+                aria-label={tx(`Foto zu Aufgabe ${aktivesTeil.nr} entfernen`, `Remove photo for task ${aktivesTeil.nr}`)}
                 disabled={gesperrt}
                 onClick={() =>
                   setFotos((bisher) => {
@@ -377,13 +412,16 @@ export function ProbeSchreibAnsicht({
                   })
                 }
               >
-                Foto entfernen
+                {tx("Foto entfernen", "Remove photo")}
               </button>
             )}
           </label>
 
           <p className="gedaempft klein">
-            Abgabe und KI-gestützte Korrektur laufen nach Ende der Prüfung über „Abgeben“ oben.
+            {tx(
+              "Abgabe und KI-gestützte Korrektur laufen nach Ende der Prüfung über „Abgeben“ oben.",
+              "Hand-in and AI-assisted grading run after the exam via “Hand in” above.",
+            )}
           </p>
         </div>
       </div>

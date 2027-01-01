@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { obersterDialog } from "../design/Dialog";
 import { notizSeiteAnlegen, notizWiederherstellen } from "../api";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { useNavigation } from "../layout/navigation";
 import { istAltGr, istImeKomposition } from "../layout/tastatur";
@@ -32,6 +33,8 @@ export function buchstabe(e: KeyboardEvent): string | null {
  * and the outline (L) from the right only on request, so little stands on screen at once.
  */
 export function Notizen() {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const { leistenKlick, oeffneFach } = useNavigation();
   const { liste, faecher, fehler } = useNotizBestand();
   const { tabs, aktiv } = useNotizTabs();
@@ -88,7 +91,7 @@ export function Notizen() {
 
   function titelVon(id: string): string {
     const n = liste?.notizen.find((x) => x.id === id);
-    return n ? n.titel || "Ohne Titel" : "…";
+    return n ? n.titel || tr("Ohne Titel", "Untitled") : "…";
   }
 
   function waehleSicht(s: Sicht) {
@@ -130,7 +133,7 @@ export function Notizen() {
             data-testid="notizen-ordner-knopf"
             onClick={() => zeigeOrdner(!ordner)}
           >
-            Ordner <kbd>U</kbd>
+            {tr("Ordner", "Folders")} <kbd>U</kbd>
           </button>
         }
         aktionen={rechts}
@@ -171,9 +174,9 @@ export function Notizen() {
     >
       {weg && (
         <p className="notiz-rueckgaengig klein" role="status" data-testid="notiz-rueckgaengig">
-          <span>„{weg.titel}“ liegt im Papierkorb.</span>
+          <span>{tr(`„${weg.titel}“ liegt im Papierkorb.`, `"${weg.titel}" moved to Trash.`)}</span>
           <button className="verweis" onClick={() => void wiederherstellen(weg.id)}>
-            Rückgängig
+            {tr("Rückgängig", "Undo")}
           </button>
         </p>
       )}
@@ -188,9 +191,9 @@ export function Notizen() {
   return (
     <div className="notizen-flaeche" data-seite={aktiv ? "offen" : undefined} data-ordner={ordner ? "" : undefined}>
       {ordner && (
-        <aside className="notizen-baum-spalte" aria-label="Ordner" data-testid="notizen-ordner">
+        <aside className="notizen-baum-spalte" aria-label={tr("Ordner", "Folders")} data-testid="notizen-ordner">
           <button type="button" className="notizen-zu klein" onClick={() => zeigeOrdner(false)}>
-            Zurück zur Seite <kbd>U</kbd>
+            {tr("Zurück zur Seite", "Back to page")} <kbd>U</kbd>
           </button>
           <NotizLeiste
             // Narrow, the folders lie over the page: an opened note should be seen.

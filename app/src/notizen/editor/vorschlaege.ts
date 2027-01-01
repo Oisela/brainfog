@@ -7,6 +7,7 @@
 // writes it with its state check.
 
 import { ChangeSet, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { leseAppSprache, uebersetze } from "../../einstellungen/appSprache";
 import {
   Decoration,
   EditorView,
@@ -314,9 +315,15 @@ export function vorschlagSteuerung(): VorschlagSteuerung {
     };
     if (aktionen) {
       const a = aktionen;
-      if (m.art === "vorschlag") knopf("Annehmen", a.annehmen);
-      knopf(m.art === "vorschlag" ? "Ablehnen" : "Erledigt", a.ablehnen);
-      knopf("Antworten", a.antworten);
+      const sprache = leseAppSprache();
+      if (m.art === "vorschlag") knopf(uebersetze(sprache, "Annehmen", "Accept"), a.annehmen);
+      knopf(
+        m.art === "vorschlag"
+          ? uebersetze(sprache, "Ablehnen", "Decline")
+          : uebersetze(sprache, "Erledigt", "Resolve"),
+        a.ablehnen,
+      );
+      knopf(uebersetze(sprache, "Antworten", "Reply"), a.antworten);
     }
     dom.append(kopf, text, knoepfe);
     return dom;

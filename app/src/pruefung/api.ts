@@ -2,6 +2,7 @@ import * as tauriCore from "@tauri-apps/api/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { nachuebungApi } from "../ansichten/Nachuebung";
 import { lektionFenster } from "../brett/lektion";
+import { leseAppSprache, uebersetze } from "../einstellungen/appSprache";
 import { oeffneTutorLeiste } from "../tutor/anfrage";
 import type { FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -190,7 +191,13 @@ export function muendlichProtokolle(fach?: string | null): Promise<MuendlichProt
 function nurInDerApp<T>(befehl: string, args: Record<string, unknown>): Promise<T> {
   return istTauri()
     ? invoke<T>(befehl, args)
-    : Promise.reject("Die mündliche Prüfung ist nur in der App verfügbar.");
+    : Promise.reject(
+        uebersetze(
+          leseAppSprache(),
+          "Die mündliche Prüfung ist nur in der App verfügbar.",
+          "The oral exam is only available in the app.",
+        ),
+      );
 }
 
 /** Topic states of one subject, already in the order in which to examine them. */
@@ -347,7 +354,11 @@ export async function starteGezielteNachuebung(ziel: NachuebungZiel): Promise<vo
         stift: null,
       };
       const ok = await freiSteuerung.frage(
-        `Gezielte Nachübung zu ${thema} (Aufgabe ${ziel.aufgabe}).`,
+        uebersetze(
+          leseAppSprache(),
+          `Gezielte Nachübung zu ${thema} (Aufgabe ${ziel.aufgabe}).`,
+          `Targeted follow-up practice on ${thema} (task ${ziel.aufgabe}).`,
+        ),
         kontext,
         (_f, k, stueck) => nachuebungApi.frage(ziel.probeId!, ziel.aufgabe!, k, stueck),
       );

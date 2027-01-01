@@ -15,19 +15,31 @@ import { StartWahl } from "./StartWahl";
 import { Steuerung } from "./steuerung";
 import type { Voraussetzung } from "../../../typen/Voraussetzung";
 import type { LektionKurz, Stufe, Tiefe, TiefeVorschlag } from "./typen";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "./lernen.css";
 
 export { ladeApplet };
 
 /** "E4, Thema 1.2 in Kristallstruktur": where a lesson sits, for the choice before the start. */
-export function ortVon(l: LektionKurz, faecher: readonly FachZeile[] | null): string | null {
+export function ortVon(
+  l: LektionKurz,
+  faecher: readonly FachZeile[] | null,
+  sprache: AppSprache = leseAppSprache(),
+): string | null {
   for (const f of faecher ?? []) {
     const t = f.themen.find((t) => t.id === l.thema);
     if (!t) continue;
     const nr = themaNummer(t);
-    const kapitel = t.kapitel_titel ?? (t.kapitel !== null ? `Kapitel ${t.kapitel}` : null);
+    const kapitel =
+      t.kapitel_titel ??
+      (t.kapitel !== null ? uebersetze(sprache, `Kapitel ${t.kapitel}`, `Chapter ${t.kapitel}`) : null);
     const thema = t.titel.trim() !== l.titel.trim() ? `${nr} ${t.titel}`.trim() : nr;
-    const wo = [thema ? `Thema ${thema}` : null, kapitel ? `in ${kapitel}` : null].filter(Boolean).join(" ");
+    const wo = [
+      thema ? uebersetze(sprache, `Thema ${thema}`, `Topic ${thema}`) : null,
+      kapitel ? `in ${kapitel}` : null,
+    ]
+      .filter(Boolean)
+      .join(" ");
     return [f.kurz ?? f.titel, wo].filter(Boolean).join(", ");
   }
   return null;
@@ -48,6 +60,8 @@ function passtZuGemischt(aktuell: SteuerZiel, lektionId: string, liste: readonly
  * survives switching views.
  */
 export function Lernen({ api = tauriLernApi }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const steuerung = useMemo(() => new Steuerung(mitFeedbackKontext(api)), [api]);
   const z = useSyncExternalStore(steuerung.abonniere, steuerung.zustand, steuerung.zustand);
   const gemischt = useSyncExternalStore(gemischtQueue.abonniere, gemischtQueue.zustand, gemischtQueue.zustand);
@@ -287,7 +301,7 @@ export function Lernen({ api = tauriLernApi }: Props) {
     return (
       <StartWahl
         lektion={wahl}
-        ort={ortVon(wahl, faecher)}
+        ort={ortVon(wahl, faecher, sprache)}
         laufend={laufend}
         zeile={z.zeile}
         voraussetzungen={voraus}
@@ -309,8 +323,10 @@ export function Lernen({ api = tauriLernApi }: Props) {
   if (lernZiel && zielErledigt !== lernZiel && !fehler) {
     return (
       <section className="ansicht">
-        <h1>Lernen</h1>
-        <p className="gedaempft">Lernpfad zu „{lernZiel.titel}“ wird geöffnet …</p>
+        <h1>{tr("Lernen", "Learn")}</h1>
+        <p className="gedaempft">
+          {tr(`Lernpfad zu „${lernZiel.titel}“ wird geöffnet …`, `Opening learning path for “${lernZiel.titel}” …`)}
+        </p>
       </section>
     );
   }
@@ -335,11 +351,11 @@ export function Lernen({ api = tauriLernApi }: Props) {
   return (
     <section className="ansicht lernen-ansicht">
       <header className="ansicht-kopf">
-        <h1>Lernen</h1>
+        <h1>{tr("Lernen", "Learn")}</h1>
       </header>
       {lernZiel && (
         <p className="lernpfad-filter klein">
-          <span>Lektionen zu „{lernZiel.titel}“</span>
+          <span>{tr(`Lektionen zu „${lernZiel.titel}“`, `Lessons for “${lernZiel.titel}”`)}</span>
           <button
             className="verweis"
             onClick={() => {
@@ -348,14 +364,14 @@ export function Lernen({ api = tauriLernApi }: Props) {
               alleLektionen();
             }}
           >
-            Alle Lektionen
+            {tr("Alle Lektionen", "All lessons")}
           </button>
         </p>
       )}
       {fehler && <p className="fehler">{fehler}</p>}
       {z.zeile && <p className="gedaempft">{z.zeile}</p>}
       {lernZiel && gezeigt?.length === 0 ? (
-        <p className="gedaempft">Zu diesem Thema gibt es noch keine Lektion.</p>
+        <p className="gedaempft">{tr("Zu diesem Thema gibt es noch keine Lektion.", "There is no lesson for this topic yet.")}</p>
       ) : (
         !fehler && (
           <Lektionsliste

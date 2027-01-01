@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../design/Dialog";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
-import { MARKER_WORT, uhr, vorlesungAufnahme, type MarkerWas, type PcTonStand } from "./aufnahme";
+import { markerWort, uhr, vorlesungAufnahme, type MarkerWas, type PcTonStand } from "./aufnahme";
 import "./vorlesung.css";
 
 /** Set once he has read the notice about the lecturer's consent; it never comes again (VL5). */
@@ -25,6 +26,7 @@ export function VorlesungAufnehmen({
   fachTitel: string;
   onDatei?: () => void;
 }) {
+  const [sprache] = useAppSprache();
   const laeuft = useSyncExternalStore(vorlesungAufnahme.abonniere, () => !!vorlesungAufnahme.zustand().stand);
   const [offen, setOffen] = useState(false);
   const [gelesen, setGelesen] = useState(() => lies(EINVERSTAENDNIS_KEY) === "ja");
@@ -60,10 +62,10 @@ export function VorlesungAufnehmen({
   const pcVerfuegbar = pcTon?.verfuegbar === true;
   const pcHinweis =
     pcTon === null
-      ? "Wird geprüft …"
+      ? uebersetze(sprache, "Wird geprüft …", "Checking …")
       : pcTon.verfuegbar
-        ? "Moodle, Browser"
-        : pcTon.grund || "PC-Ton ist auf diesem System nicht verfügbar.";
+        ? uebersetze(sprache, "Moodle, Browser", "Moodle, browser")
+        : pcTon.grund || uebersetze(sprache, "PC-Ton ist auf diesem System nicht verfügbar.", "System audio is not available on this system.");
 
   async function starte() {
     if (quelle === "datei" && onDatei) {
@@ -83,15 +85,28 @@ export function VorlesungAufnehmen({
     <>
       <button type="button" className="vl-knopf" data-testid="vorlesung-aufnehmen" onClick={() => (laeuft ? vorlesungAufnahme.zeige(true) : setOffen(true))}>
         <span className="vl-punkt" aria-hidden="true" />
-        {laeuft ? "Zur Aufnahme" : "Vorlesung aufnehmen"}
+        {laeuft
+          ? uebersetze(sprache, "Zur Aufnahme", "Open recording")
+          : uebersetze(sprache, "Vorlesung aufnehmen", "Record lecture")}
       </button>
       {offen && !gelesen && (
-        <Dialog className="vl-fenster" label="Einverständnis der Lehrperson" onSchliessen={() => setOffen(false)} portal>
-          <h2 className="vl-titel">Bevor du aufnimmst</h2>
-          <p data-testid="vorlesung-einverstaendnis">Für Aufnahmen brauchst du das Einverständnis der Lehrperson (Hausordnung der Hochschule beachten).</p>
+        <Dialog
+          className="vl-fenster"
+          label={uebersetze(sprache, "Einverständnis der Lehrperson", "Lecturer's consent")}
+          onSchliessen={() => setOffen(false)}
+          portal
+        >
+          <h2 className="vl-titel">{uebersetze(sprache, "Bevor du aufnimmst", "Before you record")}</h2>
+          <p data-testid="vorlesung-einverstaendnis">
+            {uebersetze(
+              sprache,
+              "Für Aufnahmen brauchst du das Einverständnis der Lehrperson (Hausordnung der Hochschule beachten).",
+              "You need the lecturer's consent to record (check your university's rules).",
+            )}
+          </p>
           <div className="vl-fuss">
             <button type="button" onClick={() => setOffen(false)}>
-              Abbrechen
+              {uebersetze(sprache, "Abbrechen", "Cancel")}
             </button>
             <button
               type="button"
@@ -101,25 +116,30 @@ export function VorlesungAufnehmen({
                 setGelesen(true);
               }}
             >
-              Verstanden
+              {uebersetze(sprache, "Verstanden", "Understood")}
             </button>
           </div>
         </Dialog>
       )}
       {offen && gelesen && (
-        <Dialog className="vl-fenster" label="Vorlesung aufnehmen" onSchliessen={() => setOffen(false)} portal>
-          <h2 className="vl-titel">Vorlesung aufnehmen</h2>
+        <Dialog
+          className="vl-fenster"
+          label={uebersetze(sprache, "Vorlesung aufnehmen", "Record lecture")}
+          onSchliessen={() => setOffen(false)}
+          portal
+        >
+          <h2 className="vl-titel">{uebersetze(sprache, "Vorlesung aufnehmen", "Record lecture")}</h2>
           <p className="gedaempft klein">
             {fachTitel}
             {titel ? ` · ${titel}` : ""}
           </p>
           <fieldset className="vl-quellen">
-            <legend className="etikett">Quelle</legend>
+            <legend className="etikett">{uebersetze(sprache, "Quelle", "Source")}</legend>
             <label className="vl-quelle">
               <input type="radio" name="vl-quelle" checked={quelle === "mikro"} onChange={() => setQuelle("mikro")} />
               <span>
-                <b>Mikro</b>
-                <span className="gedaempft klein">im Hörsaal</span>
+                <b>{uebersetze(sprache, "Mikro", "Microphone")}</b>
+                <span className="gedaempft klein">{uebersetze(sprache, "im Hörsaal", "in the lecture hall")}</span>
               </span>
             </label>
             <label className="vl-quelle" aria-disabled={!pcVerfuegbar || undefined}>
@@ -131,7 +151,7 @@ export function VorlesungAufnehmen({
                 onChange={() => pcVerfuegbar && setQuelle("pc")}
               />
               <span>
-                <b>PC-Ton</b>
+                <b>{uebersetze(sprache, "PC-Ton", "System audio")}</b>
                 <span className="gedaempft klein">{pcHinweis}</span>
               </span>
             </label>
@@ -144,22 +164,32 @@ export function VorlesungAufnehmen({
                 onChange={() => onDatei && setQuelle("datei")}
               />
               <span>
-                <b>Datei</b>
-                <span className="gedaempft klein">{onDatei ? "mp3, mp4, wav …" : "mp3, mp4 · kommt noch"}</span>
+                <b>{uebersetze(sprache, "Datei", "File")}</b>
+                <span className="gedaempft klein">
+                  {onDatei
+                    ? "mp3, mp4, wav …"
+                    : uebersetze(sprache, "mp3, mp4 · kommt noch", "mp3, mp4 · coming soon")}
+                </span>
               </span>
             </label>
           </fieldset>
           {quelle === "pc" && (
             <p className="gedaempft klein vl-hinweis" role="note" data-testid="vl-pc-hinweis">
-              Hinweis: Bei PC-Ton läuft alles mit, was der PC abspielt.
+              {uebersetze(
+                sprache,
+                "Hinweis: Bei PC-Ton läuft alles mit, was der PC abspielt.",
+                "Note: System audio records everything playing on your computer.",
+              )}
             </p>
           )}
           <div className="vl-fuss">
             <button type="button" onClick={() => setOffen(false)}>
-              Abbrechen
+              {uebersetze(sprache, "Abbrechen", "Cancel")}
             </button>
             <button type="button" className="primaer" data-testid="vorlesung-starten" disabled={startet} onClick={() => void starte()}>
-              {quelle === "datei" ? "Datei wählen" : "Aufnahme starten"}
+              {quelle === "datei"
+                ? uebersetze(sprache, "Datei wählen", "Choose file")
+                : uebersetze(sprache, "Aufnahme starten", "Start recording")}
             </button>
           </div>
         </Dialog>
@@ -174,6 +204,7 @@ export function VorlesungAufnehmen({
  * the recording running; the status bar and the subject's button lead back.
  */
 export function AufnahmeFenster() {
+  const [sprache] = useAppSprache();
   const z = useSyncExternalStore(vorlesungAufnahme.abonniere, vorlesungAufnahme.zustand);
   const [art, setArt] = useState<MarkerWas>("notiz");
   const [text, setText] = useState("");
@@ -189,7 +220,13 @@ export function AufnahmeFenster() {
   }
 
   return (
-    <Dialog className="vl-fenster vl-aufnahme" label="Vorlesungsaufnahme" onSchliessen={() => vorlesungAufnahme.zeige(false)} portal fangTasten>
+    <Dialog
+      className="vl-fenster vl-aufnahme"
+      label={uebersetze(sprache, "Vorlesungsaufnahme", "Lecture recording")}
+      onSchliessen={() => vorlesungAufnahme.zeige(false)}
+      portal
+      fangTasten
+    >
       <header className="vl-kopf">
         <span className="vl-kopf-titel">
           {!s.pausiert && <span className="vl-punkt" aria-hidden="true" />}
@@ -197,25 +234,35 @@ export function AufnahmeFenster() {
         </span>
         <span className="vl-kopf-knoepfe">
           <button type="button" className="klein" onClick={() => void vorlesungAufnahme.pause(!s.pausiert)}>
-            {s.pausiert ? "Weiter" : "Pause"}
+            {s.pausiert ? uebersetze(sprache, "Weiter", "Resume") : uebersetze(sprache, "Pause", "Pause")}
           </button>
           <button type="button" className="klein" onClick={() => void vorlesungAufnahme.stopp()}>
-            Stopp
+            {uebersetze(sprache, "Stopp", "Stop")}
           </button>
-          <button type="button" className="klein" title="Die Aufnahme läuft weiter" onClick={() => vorlesungAufnahme.zeige(false)}>
-            Schließen
+          <button
+            type="button"
+            className="klein"
+            title={uebersetze(sprache, "Die Aufnahme läuft weiter", "The recording keeps running")}
+            onClick={() => vorlesungAufnahme.zeige(false)}
+          >
+            {uebersetze(sprache, "Schließen", "Close")}
           </button>
         </span>
       </header>
-      <p className="vl-uhr" role="timer" aria-label="Dauer der Aufnahme" data-testid="vorlesung-uhr">
+      <p
+        className="vl-uhr"
+        role="timer"
+        aria-label={uebersetze(sprache, "Dauer der Aufnahme", "Recording duration")}
+        data-testid="vorlesung-uhr"
+      >
         {uhr(s.sekunden)}
-        {s.pausiert && <span className="vl-pause"> Pause</span>}
+        {s.pausiert && <span className="vl-pause"> {uebersetze(sprache, "Pause", "Paused")}</span>}
       </p>
       <p className="vl-pegel">{!s.pausiert && <MikrofonPegel />}</p>
-      <div className="vl-vier" role="group" aria-label="Marker setzen">
+      <div className="vl-vier" role="group" aria-label={uebersetze(sprache, "Marker setzen", "Add marker")}>
         {VIER.map((was) => (
           <button key={was} type="button" className="vl-marker-knopf" data-was={was} onClick={() => void vorlesungAufnahme.marker(was)}>
-            {MARKER_WORT[was]}
+            {markerWort(was, sprache)}
           </button>
         ))}
       </div>
@@ -226,16 +273,21 @@ export function AufnahmeFenster() {
           sende();
         }}
       >
-        <select aria-label="Art der Zeile" value={art} onChange={(e) => setArt(e.target.value as MarkerWas)}>
+        <select aria-label={uebersetze(sprache, "Art der Zeile", "Marker type")} value={art} onChange={(e) => setArt(e.target.value as MarkerWas)}>
           {ZEILE.map((was) => (
             <option key={was} value={was}>
-              {MARKER_WORT[was]}
+              {markerWort(was, sprache)}
             </option>
           ))}
         </select>
-        <input aria-label="Notiz, Todo oder Idee" placeholder="Notiz, Todo oder Idee tippen …" value={text} onChange={(e) => setText(e.target.value)} />
+        <input
+          aria-label={uebersetze(sprache, "Notiz, Todo oder Idee", "Note, todo or idea")}
+          placeholder={uebersetze(sprache, "Notiz, Todo oder Idee tippen …", "Type note, todo or idea …")}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
         <button type="submit" disabled={!text.trim()}>
-          Setzen
+          {uebersetze(sprache, "Setzen", "Add")}
         </button>
       </form>
       {z.meldung && (
@@ -244,14 +296,20 @@ export function AufnahmeFenster() {
         </p>
       )}
       {sortierteMarker.length === 0 ? (
-        <p className="gedaempft klein">Noch kein Marker. Ein Tipp auf einen Knopf merkt sich die Minute.</p>
+        <p className="gedaempft klein">
+          {uebersetze(
+            sprache,
+            "Noch kein Marker. Ein Tipp auf einen Knopf merkt sich die Minute.",
+            "No markers yet. Tapping a button saves the current timestamp.",
+          )}
+        </p>
       ) : (
-        <ol className="vl-liste" aria-label="Gesetzte Marker" data-testid="vorlesung-marker">
+        <ol className="vl-liste" aria-label={uebersetze(sprache, "Gesetzte Marker", "Added markers")} data-testid="vorlesung-marker">
           {/* The youngest on top: that is the one he just set. */}
           {sortierteMarker.map((m) => (
             <li key={m.id} data-was={m.was}>
               <span className="vl-minute">{uhr(m.sekunde)}</span>
-              <span className="vl-was">{MARKER_WORT[m.was]}</span>
+              <span className="vl-was">{markerWort(m.was, sprache)}</span>
               {m.text && <span className="vl-text">{m.text}</span>}
             </li>
           ))}

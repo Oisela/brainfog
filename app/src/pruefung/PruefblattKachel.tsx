@@ -1,5 +1,6 @@
 import { useState, type CSSProperties, type MutableRefObject } from "react";
 import type { Teilaufgabe } from "../api";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { ProbeSchreibAnsicht } from "./ProbeSchreibAnsicht";
 import type { SchreibModus } from "./PruefKopfLeiste";
 
@@ -50,16 +51,20 @@ export function PruefblattKachel({
   speicherRef,
   onAntwortenStand,
 }: PruefblattKachelProps) {
+  const [sprache] = useAppSprache();
+  const tx = (de: string, en: string) => uebersetze(sprache, de, en);
   const aktiveProbeId = probeId ?? el?.probe_id ?? "entwurf";
-  const aktiverTitel = titel ?? el?.titel ?? "Lösungsblatt";
+  const aktiverTitel = titel ?? el?.titel ?? tx("Lösungsblatt", "Answer sheet");
   const modus: SchreibModus =
     schreibModus ?? (el?.schreib_modus === "papier" ? "papier" : "app");
   const mitZwischen = zwischenKorrektur ?? el?.zwischen_korrektur ?? false;
 
   const [papierFertig, setPapierFertig] = useState<Record<string, boolean>>({});
   // shortcut: Zwischen-Korrektur has no pre-hand-in backend check yet; remove disabled state once core supports it.
-  const zwischenHinweisText =
-    "Zwischen-Korrektur ist noch nicht angebunden — die Auswertung erfolgt nach der Abgabe.";
+  const zwischenHinweisText = tx(
+    "Zwischen-Korrektur ist noch nicht angebunden — die Auswertung erfolgt nach der Abgabe.",
+    "Intermediate check is not wired up yet — grading happens after hand-in.",
+  );
 
   function togglePapier(nr: string) {
     if (abgegeben) return;
@@ -85,17 +90,24 @@ export function PruefblattKachel({
       <header className="pruef-kachel-kopf">
         <h2 className="pruef-kachel-titel">{aktiverTitel}</h2>
         <span className="gedaempft klein">
-          {abgegeben ? "Schreibgeschützt (abgegeben)" : modus === "app" ? "In der App · Auto-Save" : "Auf Papier / Extern"}
+          {abgegeben
+            ? tx("Schreibgeschützt (abgegeben)", "Read-only (handed in)")
+            : modus === "app"
+              ? tx("In der App · Auto-Save", "In the app · Auto-save")
+              : tx("Auf Papier / Extern", "On paper / External")}
         </span>
       </header>
 
       {modus === "papier" ? (
         <div className="pruefblatt-papier" data-testid="pruefblatt-papier">
           <p className="gedaempft klein">
-            Du rechnest auf Papier oder extern. Hake fertige Aufgaben ab — die Auswertung startet erst nach der Abgabe.
+            {tx(
+              "Du rechnest auf Papier oder extern. Hake fertige Aufgaben ab — die Auswertung startet erst nach der Abgabe.",
+              "You are working on paper or externally. Check off finished tasks — grading starts only after hand-in.",
+            )}
           </p>
           {teile.length === 0 ? (
-            <p className="gedaempft klein">Keine Teilaufgaben hinterlegt.</p>
+            <p className="gedaempft klein">{tx("Keine Teilaufgaben hinterlegt.", "No sub-tasks stored.")}</p>
           ) : (
             <ul className="pruefblatt-papier-liste">
               {teile.map((t) => {
@@ -103,9 +115,9 @@ export function PruefblattKachel({
                 return (
                   <li key={t.nr} className="pruefblatt-papier-zeile">
                     <div className="pruefblatt-papier-kopf">
-                      <span className="mono">Aufgabe {t.nr}</span>
+                      <span className="mono">{tx(`Aufgabe ${t.nr}`, `Task ${t.nr}`)}</span>
                       {t.titel && <span>{t.titel}</span>}
-                      <span className="gedaempft klein">{t.punkte} P</span>
+                      <span className="gedaempft klein">{t.punkte} {tx("P", "pts")}</span>
                     </div>
                     <div className="pruefblatt-papier-aktionen">
                       <button
@@ -113,11 +125,19 @@ export function PruefblattKachel({
                         className="pruef-kopf-knopf"
                         disabled={abgegeben}
                         aria-pressed={fertig}
-                        title={fertig ? `Aufgabe ${t.nr} wieder als offen markieren` : `Aufgabe ${t.nr} als fertig markieren`}
-                        aria-label={fertig ? `Aufgabe ${t.nr} als offen markieren` : `Aufgabe ${t.nr} als fertig markieren`}
+                        title={
+                          fertig
+                            ? tx(`Aufgabe ${t.nr} wieder als offen markieren`, `Mark task ${t.nr} as open again`)
+                            : tx(`Aufgabe ${t.nr} als fertig markieren`, `Mark task ${t.nr} as done`)
+                        }
+                        aria-label={
+                          fertig
+                            ? tx(`Aufgabe ${t.nr} als offen markieren`, `Mark task ${t.nr} as open`)
+                            : tx(`Aufgabe ${t.nr} als fertig markieren`, `Mark task ${t.nr} as done`)
+                        }
                         onClick={() => togglePapier(t.nr)}
                       >
-                        {fertig ? "Fertig ✓" : "Als fertig markieren"}
+                        {fertig ? tx("Fertig ✓", "Done ✓") : tx("Als fertig markieren", "Mark done")}
                       </button>
                       {mitZwischen && !abgegeben && (
                         <button
@@ -125,9 +145,12 @@ export function PruefblattKachel({
                           className="pruef-kopf-knopf"
                           disabled
                           title={zwischenHinweisText}
-                          aria-label={`Zwischen-Korrektur für Aufgabe ${t.nr} (noch nicht verfügbar)`}
+                          aria-label={tx(
+                            `Zwischen-Korrektur für Aufgabe ${t.nr} (noch nicht verfügbar)`,
+                            `Intermediate check for task ${t.nr} (not available yet)`,
+                          )}
                         >
-                          Zwischen-Korrektur
+                          {tx("Zwischen-Korrektur", "Intermediate check")}
                         </button>
                       )}
                     </div>
@@ -162,9 +185,12 @@ export function PruefblattKachel({
                     className="pruef-kopf-knopf"
                     disabled
                     title={zwischenHinweisText}
-                    aria-label={`Zwischen-Korrektur für Aufgabe ${t.nr} (noch nicht verfügbar)`}
+                    aria-label={tx(
+                      `Zwischen-Korrektur für Aufgabe ${t.nr} (noch nicht verfügbar)`,
+                      `Intermediate check for task ${t.nr} (not available yet)`,
+                    )}
                   >
-                    Zwischen-Korrektur A{t.nr}
+                    {tx(`Zwischen-Korrektur A${t.nr}`, `Intermediate check T${t.nr}`)}
                   </button>
                 ))}
               </div>
@@ -175,7 +201,9 @@ export function PruefblattKachel({
           )}
         </div>
       ) : (
-        <p className="gedaempft klein">Lösungsblatt bereit (Probe-ID: {aktiveProbeId}).</p>
+        <p className="gedaempft klein">
+          {tx(`Lösungsblatt bereit (Probe-ID: ${aktiveProbeId}).`, `Answer sheet ready (mock ID: ${aktiveProbeId}).`)}
+        </p>
       )}
     </section>
   );

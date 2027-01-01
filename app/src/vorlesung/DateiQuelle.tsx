@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { hoereBildAbwurf } from "../api";
+import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { gemerkterTextWeg, vorlesungText } from "./text";
 
 /**
@@ -13,6 +14,14 @@ import { gemerkterTextWeg, vorlesungText } from "./text";
 export const ENDUNGEN = ["mp3", "m4a", "mp4", "wav", "ogg", "flac"] as const;
 
 export const keineTonDatei = `Das ist keine Ton- oder Videodatei (${ENDUNGEN.join(", ")}).`;
+
+export function keineTonDateiText(sprache: AppSprache = leseAppSprache()): string {
+  return uebersetze(
+    sprache,
+    keineTonDatei,
+    `This is not an audio or video file (${ENDUNGEN.join(", ")}).`,
+  );
+}
 
 export const istTonDatei = (pfad: string) =>
   ENDUNGEN.some((e) => pfad.toLowerCase().endsWith(`.${e}`));
@@ -33,10 +42,20 @@ export interface DateiApi {
 
 export const tauriDateiApi: DateiApi = {
   waehlen: async () => {
+    const sprache = leseAppSprache();
     const p = await open({
       multiple: false,
-      title: "Ton- oder Videodatei der Vorlesung wählen",
-      filters: [{ name: "Ton oder Video", extensions: [...ENDUNGEN] }],
+      title: uebersetze(
+        sprache,
+        "Ton- oder Videodatei der Vorlesung wählen",
+        "Choose lecture audio or video file",
+      ),
+      filters: [
+        {
+          name: uebersetze(sprache, "Ton oder Video", "Audio or video"),
+          extensions: [...ENDUNGEN],
+        },
+      ],
     });
     return typeof p === "string" ? p : null;
   },
@@ -82,7 +101,7 @@ export function useVorlesungAusDatei(
   async function uebernehme(pfad: string) {
     if (beschaeftigt.current) return;
     if (!istTonDatei(pfad)) {
-      setMeldung({ text: keineTonDatei, fehler: true });
+      setMeldung({ text: keineTonDateiText(), fehler: true });
       return;
     }
     const nr = fachNrRef.current;
@@ -92,8 +111,13 @@ export function useVorlesungAusDatei(
     try {
       const v = await api.anlegen(fachId, pfad);
       if (aktivRef.current && fachNrRef.current === nr) {
+        const sprache = leseAppSprache();
         setMeldung({
-          text: `„${v.titel}“ ist angelegt, der Text wird geschrieben.`,
+          text: uebersetze(
+            sprache,
+            `„${v.titel}“ ist angelegt, der Text wird geschrieben.`,
+            `“${v.titel}” created, transcript is being written.`,
+          ),
           fehler: false,
         });
       }
@@ -143,15 +167,22 @@ export function DateiKnopf({
   stand: DateiStand;
   onWaehlen: () => void;
 }) {
+  const [sprache] = useAppSprache();
   return (
     <button
       className="fach-reiter-neu klein"
       data-testid="vorlesung-aus-datei"
       disabled={stand.laeuft}
-      title="Eine Ton- oder Videodatei wählen oder hierher ziehen. Die Datei wird nicht kopiert und nicht verändert."
+      title={uebersetze(
+        sprache,
+        "Eine Ton- oder Videodatei wählen oder hierher ziehen. Die Datei wird nicht kopiert und nicht verändert.",
+        "Choose or drop an audio or video file here. The file is neither copied nor modified.",
+      )}
       onClick={onWaehlen}
     >
-      {stand.laeuft ? "Länge wird gelesen …" : "Vorlesung aus Datei"}
+      {stand.laeuft
+        ? uebersetze(sprache, "Länge wird gelesen …", "Reading duration …")
+        : uebersetze(sprache, "Vorlesung aus Datei", "Lecture from file")}
     </button>
   );
 }

@@ -1,5 +1,6 @@
 import { useRef, useState, type CSSProperties } from "react";
 import { lektionFenster } from "../brett/lektion";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { starteGezielteNachuebung, type NachuebungZiel } from "./api";
 
 export interface PruefbilanzEl {
@@ -37,8 +38,8 @@ export interface PruefbilanzKachelProps {
   onNachuebungGestartet?: () => void;
 }
 
-function themaFuerAufgabe(a: BilanzAufgabe): string {
-  return (a.thema ?? a.titel ?? "").trim() || `Aufgabe ${a.nr}`;
+function themaFuerAufgabe(a: BilanzAufgabe, sprache: AppSprache): string {
+  return (a.thema ?? a.titel ?? "").trim() || uebersetze(sprache, `Aufgabe ${a.nr}`, `Task ${a.nr}`);
 }
 
 /**
@@ -59,11 +60,13 @@ export function PruefbilanzKachel({
   onGezieltNachueben,
   onNachuebungGestartet,
 }: PruefbilanzKachelProps) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [laeuftNr, setLaeuftNr] = useState<string | null>(null);
   const [nachuebungFehler, setNachuebungFehler] = useState<string | null>(null);
   const laeuftRef = useRef(false);
 
-  const aktiverTitel = titel ?? el?.titel ?? "Prüfungsbilanz";
+  const aktiverTitel = titel ?? el?.titel ?? t("Prüfungsbilanz", "Exam summary");
   const aktiveProbeId = probeId ?? el?.probe_id ?? null;
   const maxGesamt = aufgaben.reduce((sum, a) => sum + (Number.isFinite(a.max) ? Math.max(0, a.max) : 0), 0);
   const erreichtGesamt = aufgaben.reduce(
@@ -91,7 +94,7 @@ export function PruefbilanzKachel({
     setLaeuftNr(a.nr);
     setNachuebungFehler(null);
     const ziel: NachuebungZiel = {
-      thema: themaFuerAufgabe(a),
+      thema: themaFuerAufgabe(a, sprache),
       aufgabe: a.nr,
       probeId: aktiveProbeId,
       cortex: cortex ?? null,
@@ -131,7 +134,7 @@ export function PruefbilanzKachel({
       <div className="pruefbilanz-gesamt" data-testid="pruefbilanz-gesamt">
         <div className="pruefbilanz-zahlen">
           <strong>
-            {erreichtGesamt} / {maxGesamt} Punkte
+            {erreichtGesamt} / {maxGesamt} {t("Punkte", "points")}
           </strong>
           <span className="mono">{prozent} %</span>
         </div>
@@ -148,32 +151,33 @@ export function PruefbilanzKachel({
 
       {aufgaben.length === 0 ? (
         <p className="gedaempft klein">
-          Auswertung bereit{el?.probe_id ? ` (Probe ${el.probe_id})` : ""}.
+          {t("Auswertung bereit", "Evaluation ready")}
+          {el?.probe_id ? t(` (Probe ${el.probe_id})`, ` (mock ${el.probe_id})`) : ""}.
         </p>
       ) : (
         <>
           {maxGesamt > 0 && !hatLuecken && (
             <p className="gedaempft klein" data-testid="pruefbilanz-keine-luecken">
-              Alle Aufgaben sitzen — keine Nachübung nötig.
+              {t("Alle Aufgaben sitzen — keine Nachübung nötig.", "All tasks mastered — no follow-up practice needed.")}
             </p>
           )}
           <ul className="pruefbilanz-liste">
             {aufgaben.map((a) => {
               const schwach = a.max > 0 && a.erreicht < a.max;
-              const thema = themaFuerAufgabe(a);
+              const thema = themaFuerAufgabe(a, sprache);
               const zeigtThema = Boolean(a.thema && a.thema.trim() && a.thema.trim() !== (a.titel ?? "").trim());
               return (
                 <li key={a.nr} className="pruefbilanz-zeile">
                   <div className="pruefbilanz-zeile-kopf">
                     <span>
-                      <strong className="mono">A{a.nr}</strong>
+                      <strong className="mono">{t(`A${a.nr}`, `T${a.nr}`)}</strong>
                       {a.titel ? ` · ${a.titel}` : ""}
                     </span>
                     <span className="mono">
-                      {a.erreicht} / {a.max} P
+                      {a.erreicht} / {a.max} {t("P", "pts")}
                     </span>
                   </div>
-                  {zeigtThema && <span className="gedaempft klein">Thema: {a.thema}</span>}
+                  {zeigtThema && <span className="gedaempft klein">{t("Thema:", "Topic:")} {a.thema}</span>}
                   {a.hinweis && <p className="gedaempft klein">{a.hinweis}</p>}
                   {schwach && (
                     <div className="pruefbilanz-aktionen">
@@ -181,19 +185,19 @@ export function PruefbilanzKachel({
                         type="button"
                         className="pruef-kopf-knopf aktiv"
                         data-testid={`pruefbilanz-nachueben-${a.nr}`}
-                        aria-label={`Gezielt nachüben: ${thema}`}
+                        aria-label={t(`Gezielt nachüben: ${thema}`, `Targeted practice: ${thema}`)}
                         disabled={laeuftNr !== null}
                         onClick={() => void gezieltNachueben(a)}
                       >
-                        {laeuftNr === a.nr ? "Startet …" : "Gezielt nachüben"}
+                        {laeuftNr === a.nr ? t("Startet …", "Starting …") : t("Gezielt nachüben", "Targeted practice")}
                       </button>
                       <button
                         type="button"
                         className="pruef-kopf-knopf"
-                        aria-label={`Aufgabe ${a.nr} zerlegen`}
+                        aria-label={t(`Aufgabe ${a.nr} zerlegen`, `Break down task ${a.nr}`)}
                         onClick={() => zerlegen(a.nr)}
                       >
-                        Aufgabe {a.nr} zerlegen
+                        {t(`Aufgabe ${a.nr} zerlegen`, `Break down task ${a.nr}`)}
                       </button>
                     </div>
                   )}

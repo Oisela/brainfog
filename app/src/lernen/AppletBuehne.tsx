@@ -5,6 +5,7 @@ import { tauriLernApi, type LernApi } from "./api";
 import { useFarbschema } from "./farbschema";
 import { ladeApplet } from "./applet-laden";
 import type { AppletLage } from "./Spieler";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import "./lernen.css";
 
 interface Props {
@@ -19,6 +20,8 @@ interface Props {
  * learning path. It fills the main area; Esc or "Schließen" leads back.
  */
 export function AppletBuehne({ appletKey, titel, onSchliessen, api = tauriLernApi }: Props) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const titelId = useId();
   const schliessenRef = useRef<HTMLButtonElement>(null);
 
@@ -33,12 +36,12 @@ export function AppletBuehne({ appletKey, titel, onSchliessen, api = tauriLernAp
     >
       <header className="applet-buehne-kopf">
         <div>
-          <span className="etikett">Applet ohne Lektion</span>
+          <span className="etikett">{tr("Applet ohne Lektion", "Applet without lesson")}</span>
           <h2 id={titelId}>{titel}</h2>
         </div>
         <div className="applet-buehne-knoepfe">
           <button ref={schliessenRef} onClick={onSchliessen}>
-            Schließen <kbd>Esc</kbd>
+            {tr("Schließen", "Close")} <kbd>Esc</kbd>
           </button>
         </div>
       </header>
@@ -51,6 +54,8 @@ export function AppletBuehne({ appletKey, titel, onSchliessen, api = tauriLernAp
 
 /** The applet itself, without a frame around it; the tutor window shows it too. */
 export function AppletFlaeche({ appletKey, api = tauriLernApi }: { appletKey: string; api?: LernApi }) {
+  const [sprache] = useAppSprache();
+  const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const farbschema = useFarbschema();
   const [lage, setLage] = useState<AppletLage>({ art: "laedt" });
 
@@ -66,8 +71,13 @@ export function AppletFlaeche({ appletKey, api = tauriLernApi }: { appletKey: st
   return lage.art === "da" ? (
     <AppletRahmen applet={lage.quelle} stufe="C" farbschema={farbschema} />
   ) : lage.art === "laedt" ? (
-    <p className="gedaempft">Applet lädt …</p>
+    <p className="gedaempft">{tr("Applet lädt …", "Loading applet …")}</p>
   ) : (
-    <p className="gedaempft">Zu diesem Schlüssel gibt es im Vault kein Applet ({appletKey}).</p>
+    <p className="gedaempft">
+      {tr(
+        `Zu diesem Schlüssel gibt es im Vault kein Applet (${appletKey}).`,
+        `No applet found in the vault for this key (${appletKey}).`,
+      )}
+    </p>
   );
 }

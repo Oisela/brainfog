@@ -1,5 +1,6 @@
 import { pdfLesen, pdfTextAblegen, pdfTextOffen } from "../api";
 import { pdfTexte } from "../ansichten/pdf-laden";
+import { leseAppSprache, pl, uebersetze } from "../einstellungen/appSprache";
 
 // The text of the PDFs in the folders of this device, for `suche` and `lies` over the bridge
 // (`lern_core::pdftext`). pdf.js reads it here, one PDF after the other in the background, since
@@ -97,7 +98,16 @@ export const textAbgleich = {
       }
       if (meine !== runde) return;
       const n = gescheitert.length;
-      if (n > 0) setze({ fehler: `${n} ${n === 1 ? "PDF konnte" : "PDFs konnten"} nicht abgelegt werden: ${gescheitert[0]}` });
+      if (n > 0) {
+        const sprache = leseAppSprache();
+        setze({
+          fehler: uebersetze(
+            sprache,
+            `${n} ${pl(sprache, n, "PDF konnte", "PDFs konnten", "PDF could", "PDFs could")} nicht abgelegt werden: ${gescheitert[0]}`,
+            `${n} ${pl(sprache, n, "PDF", "PDFs", "PDF", "PDFs")} could not be stored: ${gescheitert[0]}`,
+          ),
+        });
+      }
     } catch (e) {
       if (meine === runde) setze({ fehler: String(e) });
     } finally {

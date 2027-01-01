@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import {
   podcastAudioStarten,
   podcastJobAbbrechen,
@@ -30,11 +31,22 @@ interface Props {
   onFertig: (folge: PodcastFolge) => void;
 }
 
-const FORMATE: readonly { id: PodcastFormat; kurz: string }[] = [
-  { id: "gespraech", kurz: "Moderator fragt nach, Erklärer antwortet." },
-  { id: "briefing", kurz: "Kompakte Zusammenfassung mit einer Stimme." },
-  { id: "pruefungs_drill", kurz: "Frage, 7 s echte Denkpause, knappe Antwort." },
-];
+function formateFuer(sprache: AppSprache): readonly { id: PodcastFormat; kurz: string }[] {
+  return [
+    {
+      id: "gespraech",
+      kurz: uebersetze(sprache, "Moderator fragt nach, Erklärer antwortet.", "Host asks questions, explainer answers."),
+    },
+    {
+      id: "briefing",
+      kurz: uebersetze(sprache, "Kompakte Zusammenfassung mit einer Stimme.", "Compact summary with a single voice."),
+    },
+    {
+      id: "pruefungs_drill",
+      kurz: uebersetze(sprache, "Frage, 7 s echte Denkpause, knappe Antwort.", "Question, 7 s thinking pause, concise answer."),
+    },
+  ];
+}
 
 function istSchluesselOderBudgetFehler(text: string): boolean {
   const klein = text.toLowerCase();
@@ -49,6 +61,7 @@ function istSchluesselOderBudgetFehler(text: string): boolean {
 }
 
 export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: Props) {
+  const [appSprache] = useAppSprache();
   const [quellen, setQuellen] = useState<PodcastQuelle[]>([]);
   const [auswahl, setAuswahl] = useState<string[]>([]);
   const [titel, setTitel] = useState("");
@@ -197,17 +210,25 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
   const laeuft = job?.status === "laeuft";
 
   return (
-    <section className="podcast-ansicht" data-testid="podcast-generator" aria-label="Neuer Podcast">
+    <section
+      className="podcast-ansicht"
+      data-testid="podcast-generator"
+      aria-label={uebersetze(appSprache, "Neuer Podcast", "New podcast")}
+    >
       <div className="podcast-kopf">
-        <h2>{entwurf ? `Skript-Vorschau · ${entwurf.titel}` : `Neuer Podcast · ${fachTitel}`}</h2>
+        <h2>
+          {entwurf
+            ? `${uebersetze(appSprache, "Skript-Vorschau", "Script preview")} · ${entwurf.titel}`
+            : `${uebersetze(appSprache, "Neuer Podcast", "New podcast")} · ${fachTitel}`}
+        </h2>
         <div className="podcast-aktionen">
           {entwurf && !laeuft && (
             <button type="button" onClick={() => setEntwurf(null)}>
-              Zurück zu Stufe 1
+              {uebersetze(appSprache, "Zurück zu Stufe 1", "Back to step 1")}
             </button>
           )}
           <button type="button" onClick={onAbbrechen}>
-            Schließen
+            {uebersetze(appSprache, "Schließen", "Close")}
           </button>
         </div>
       </div>
@@ -218,9 +239,17 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
           {istSchluesselOderBudgetFehler(fehler) && (
             <p>
               <a className="verweis" href="#einstellungen/verbindungen">
-                Einstellungen › Verbindungen &amp; MCP öffnen
+                {uebersetze(
+                  appSprache,
+                  "Einstellungen › Verbindungen & MCP öffnen",
+                  "Open Settings › Connections & MCP",
+                )}
               </a>{" "}
-              (dein Skript bleibt hier lesbar).
+              {uebersetze(
+                appSprache,
+                "(dein Skript bleibt hier lesbar).",
+                "(your script stays readable here).",
+              )}
             </p>
           )}
         </div>
@@ -235,20 +264,30 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
       {!entwurf ? (
         <div className="podcast-formular">
           <label className="podcast-feld">
-            <span className="podcast-label">Folgentitel (optional)</span>
+            <span className="podcast-label">
+              {uebersetze(appSprache, "Folgentitel (optional)", "Episode title (optional)")}
+            </span>
             <input
               type="text"
               className="podcast-eingabe"
               value={titel}
               onChange={(e) => setTitel(e.target.value)}
-              placeholder="z. B. Beugung kompakt"
+              placeholder={uebersetze(appSprache, "z. B. Beugung kompakt", "e.g. Diffraction in brief")}
             />
           </label>
 
           <div className="podcast-feld">
-            <span className="podcast-label">Quellen aus {fachTitel}</span>
+            <span className="podcast-label">
+              {uebersetze(appSprache, `Quellen aus ${fachTitel}`, `Sources from ${fachTitel}`)}
+            </span>
             {quellen.length === 0 ? (
-              <p className="gedaempft">Keine Themen oder Notizen gefunden — du kannst direkt starten und das Skript selbst bearbeiten.</p>
+              <p className="gedaempft">
+                {uebersetze(
+                  appSprache,
+                  "Keine Themen oder Notizen gefunden — du kannst direkt starten und das Skript selbst bearbeiten.",
+                  "No topics or notes found — you can start right away and edit the script yourself.",
+                )}
+              </p>
             ) : (
               <div className="podcast-quellen-liste">
                 {quellen.map((q) => (
@@ -267,9 +306,9 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
           </div>
 
           <div className="podcast-feld">
-            <span className="podcast-label">Format</span>
+            <span className="podcast-label">{uebersetze(appSprache, "Format", "Format")}</span>
             <div className="podcast-grid">
-              {FORMATE.map((f) => (
+              {formateFuer(appSprache).map((f) => (
                 <button
                   key={f.id}
                   type="button"
@@ -277,7 +316,7 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
                   aria-pressed={format === f.id}
                   onClick={() => setFormat(f.id)}
                 >
-                  <strong>{formatLabel(f.id)}</strong>
+                  <strong>{formatLabel(f.id, appSprache)}</strong>
                   <span className="gedaempft">{f.kurz}</span>
                 </button>
               ))}
@@ -286,45 +325,47 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
 
           <div className="podcast-grid">
             <label className="podcast-feld">
-              <span className="podcast-label">Länge</span>
+              <span className="podcast-label">{uebersetze(appSprache, "Länge", "Length")}</span>
               <select
                 className="podcast-select"
                 value={laenge}
                 onChange={(e) => setLaenge(e.target.value as PodcastLaenge)}
               >
-                <option value="kurz">Kurz (~5 min)</option>
-                <option value="mittel">Mittel (~12 min)</option>
-                <option value="lang">Lang (~25 min)</option>
+                <option value="kurz">{uebersetze(appSprache, "Kurz (~5 min)", "Short (~5 min)")}</option>
+                <option value="mittel">{uebersetze(appSprache, "Mittel (~12 min)", "Medium (~12 min)")}</option>
+                <option value="lang">{uebersetze(appSprache, "Lang (~25 min)", "Long (~25 min)")}</option>
               </select>
             </label>
 
             <label className="podcast-feld">
-              <span className="podcast-label">Tiefe</span>
+              <span className="podcast-label">{uebersetze(appSprache, "Tiefe", "Depth")}</span>
               <select
                 className="podcast-select"
                 value={tiefe}
                 onChange={(e) => setTiefe(e.target.value as PodcastTiefe)}
               >
-                <option value="ueberblick">Überblick</option>
-                <option value="pruefungsniveau">Prüfungsniveau</option>
-                <option value="fokus_luecken">Fokus auf Lücken</option>
+                <option value="ueberblick">{uebersetze(appSprache, "Überblick", "Overview")}</option>
+                <option value="pruefungsniveau">{uebersetze(appSprache, "Prüfungsniveau", "Exam level")}</option>
+                <option value="fokus_luecken">{uebersetze(appSprache, "Fokus auf Lücken", "Focus on gaps")}</option>
               </select>
             </label>
 
             <label className="podcast-feld">
-              <span className="podcast-label">Sprache</span>
+              <span className="podcast-label">{uebersetze(appSprache, "Sprache", "Language")}</span>
               <select
                 className="podcast-select"
                 value={sprache}
                 onChange={(e) => setSprache(e.target.value)}
               >
-                <option value="de">Deutsch</option>
-                <option value="en">Englisch</option>
+                <option value="de">{uebersetze(appSprache, "Deutsch", "German")}</option>
+                <option value="en">{uebersetze(appSprache, "Englisch", "English")}</option>
               </select>
             </label>
 
             <label className="podcast-feld">
-              <span className="podcast-label">Stimmen-Anbieter</span>
+              <span className="podcast-label">
+                {uebersetze(appSprache, "Stimmen-Anbieter", "Voice provider")}
+              </span>
               <select
                 className="podcast-select"
                 value={anbieter}
@@ -333,20 +374,26 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
                   setAnbieter(e.target.value as PodcastAnbieter);
                 }}
               >
-                <option value="gemini_tts">{anbieterLabel("gemini_tts")}</option>
-                <option value="eleven_labs">{anbieterLabel("eleven_labs")}</option>
+                <option value="gemini_tts">{anbieterLabel("gemini_tts", appSprache)}</option>
+                <option value="eleven_labs">{anbieterLabel("eleven_labs", appSprache)}</option>
               </select>
             </label>
           </div>
 
           <label className="podcast-feld">
-            <span className="podcast-label">Wunsch-Hinweis (optional)</span>
+            <span className="podcast-label">
+              {uebersetze(appSprache, "Wunsch-Hinweis (optional)", "Custom prompt (optional)")}
+            </span>
             <input
               type="text"
               className="podcast-eingabe"
               value={wunsch}
               onChange={(e) => setWunsch(e.target.value)}
-              placeholder="z. B. besonders anschaulich erklären"
+              placeholder={uebersetze(
+                appSprache,
+                "z. B. besonders anschaulich erklären",
+                "e.g. explain with concrete examples",
+              )}
             />
           </label>
 
@@ -357,7 +404,9 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
               disabled={laedtSkript}
               onClick={() => void skriptErstellen()}
             >
-              {laedtSkript ? "Skript wird geschrieben …" : "Skript erstellen"}
+              {laedtSkript
+                ? uebersetze(appSprache, "Skript wird geschrieben …", "Writing script …")
+                : uebersetze(appSprache, "Skript erstellen", "Create script")}
             </button>
           </div>
         </div>
@@ -366,14 +415,26 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
           {vorschau && (
             <div className="podcast-vorschau-box" data-testid="podcast-kosten-vorschau">
               <div className="podcast-meta">
-                <span>{vorschau.zeichen} Zeichen</span>
-                {vorschau.stille_s > 0 && <span>{Math.round(vorschau.stille_s)} s Denkpause (0 $)</span>}
-                <span>ca. {formatiereZeit(vorschau.dauer_s)}</span>
-                <strong>ca. {formatiereKosten(vorschau.kosten_usd)}</strong>
+                <span>
+                  {vorschau.zeichen} {uebersetze(appSprache, "Zeichen", "characters")}
+                </span>
+                {vorschau.stille_s > 0 && (
+                  <span>
+                    {Math.round(vorschau.stille_s)}{" "}
+                    {uebersetze(appSprache, "s Denkpause (0 $)", "s thinking pause ($0)")}
+                  </span>
+                )}
+                <span>
+                  {uebersetze(appSprache, "ca.", "approx.")} {formatiereZeit(vorschau.dauer_s)}
+                </span>
+                <strong>
+                  {uebersetze(appSprache, "ca.", "approx.")}{" "}
+                  {formatiereKosten(vorschau.kosten_usd, appSprache)}
+                </strong>
               </div>
               <select
                 className="podcast-select"
-                aria-label="TTS-Anbieter"
+                aria-label={uebersetze(appSprache, "TTS-Anbieter", "TTS provider")}
                 value={anbieter}
                 disabled={laeuft}
                 onChange={(e) => {
@@ -381,8 +442,8 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
                   setAnbieter(e.target.value as PodcastAnbieter);
                 }}
               >
-                <option value="gemini_tts">{anbieterLabel("gemini_tts")}</option>
-                <option value="eleven_labs">{anbieterLabel("eleven_labs")}</option>
+                <option value="gemini_tts">{anbieterLabel("gemini_tts", appSprache)}</option>
+                <option value="eleven_labs">{anbieterLabel("eleven_labs", appSprache)}</option>
               </select>
             </div>
           )}
@@ -392,7 +453,7 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
               <div className="podcast-job-zeile">
                 <span>{job.meldung}</span>
                 <button type="button" onClick={() => void podcastJobAbbrechen()}>
-                  Abbrechen
+                  {uebersetze(appSprache, "Abbrechen", "Cancel")}
                 </button>
               </div>
               <div className="podcast-fortschritt-balken">
@@ -409,14 +470,17 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
           {entwurf.kapitel.map((kap, ki) => (
             <div key={ki} className="podcast-kapitel-box">
               <strong>
-                Kapitel {ki + 1}: {kap.titel}
+                {uebersetze(appSprache, "Kapitel", "Chapter")} {ki + 1}: {kap.titel}
               </strong>
               {kap.turns.map((t, ti) => (
                 <div key={ti} className="podcast-turn-edit">
                   <div className="podcast-meta">
                     <span>{t.sprecher}</span>
                     {t.pause_nach_s && t.pause_nach_s > 0 && (
-                      <span className="podcast-badge">{Math.round(t.pause_nach_s)} s Pause danach</span>
+                      <span className="podcast-badge">
+                        {Math.round(t.pause_nach_s)}{" "}
+                        {uebersetze(appSprache, "s Pause danach", "s pause after")}
+                      </span>
                     )}
                   </div>
                   <textarea
@@ -438,11 +502,11 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
               disabled={laeuft}
               onClick={() => void audioErzeugen()}
             >
-              Audio jetzt erzeugen
+              {uebersetze(appSprache, "Audio jetzt erzeugen", "Generate audio now")}
             </button>
             {laeuft && (
               <button type="button" onClick={() => void podcastJobAbbrechen()}>
-                Abbrechen
+                {uebersetze(appSprache, "Abbrechen", "Cancel")}
               </button>
             )}
           </div>

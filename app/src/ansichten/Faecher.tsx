@@ -785,7 +785,7 @@ export function FachAnsicht({
       ) : zeigeReiter === "podcasts" ? (
         <PodcastMediathek fachId={fach.id} fachTitel={fach.titel} startSlug={start.podcastSlug ?? null} />
       ) : zeigeReiter === "aufgaben" ? (
-        <div role="tabpanel" aria-label="Aufgaben" className="stapel">
+        <div role="tabpanel" aria-label={t("Aufgaben", "Tasks")} className="stapel">
           {!fach.gebiet && (
             <FachSchalter
               fach={fach}
@@ -855,7 +855,7 @@ export function FachAnsicht({
       ) : (
         <>
           {kapitel.length > 0 && (
-            <div className="reiter" role="tablist" aria-label="Kapitel" onKeyDown={onReiterTaste}>
+            <div className="reiter" role="tablist" aria-label={t("Kapitel", "Chapters")} onKeyDown={onReiterTaste}>
               {kapitel.map((k) => (
                 <button
                   key={k.schluessel}
@@ -879,9 +879,9 @@ export function FachAnsicht({
                 {aktuell.nr !== null && <span className="nr">{aktuell.nr}</span>}
                 {bearbeiten && aktuell.nr !== null ? (
                   <Bearbeitfeld
-                    name={`Name von Kapitel ${aktuell.nr}`}
-                    wert={aktuell.themen.find((t) => t.kapitel_titel)?.kapitel_titel ?? ""}
-                    platzhalter={`Kapitel ${aktuell.nr}`}
+                    name={t(`Name von Kapitel ${aktuell.nr}`, `Name of chapter ${aktuell.nr}`)}
+                    wert={aktuell.themen.find((th) => th.kapitel_titel)?.kapitel_titel ?? ""}
+                    platzhalter={t(`Kapitel ${aktuell.nr}`, `Chapter ${aktuell.nr}`)}
                     onSpeichern={async (neu) => {
                       await kapitelTitelSetzen(fach.id, aktuell.nr!, neu);
                       onGeaendert();
@@ -892,26 +892,41 @@ export function FachAnsicht({
                 )}
                 <span className="kapitel-stand klein gedaempft">
                   {mitStufen
-                    ? `${aufA} von ${aktuell.themen.length} auf A`
-                    : `${aktuell.themen.length} ${aktuell.themen.length === 1 ? "Thema" : "Themen"}`}
+                    ? t(`${aufA} von ${aktuell.themen.length} auf A`, `${aufA} of ${aktuell.themen.length} at A`)
+                    : t(
+                        `${aktuell.themen.length} ${aktuell.themen.length === 1 ? "Thema" : "Themen"}`,
+                        `${aktuell.themen.length} ${aktuell.themen.length === 1 ? "topic" : "topics"}`,
+                      )}
                 </span>
                 {bearbeiten ? (
                   <Hilfe
-                    name="Themen ordnen"
+                    name={t("Themen ordnen", "Reorder topics")}
                     text={
-                      <>
-                        Namen ändern sich beim Verlassen des Felds oder mit Enter. Zieh ein Thema am Griff an seinen Platz
-                        oder auf einen Kapitel-Reiter. Ohne Maus: Die Pfeile tauschen es mit seinem Nachbarn, auch mit{" "}
-                        <kbd>Alt+↑</kbd> und <kbd>Alt+↓</kbd>, die Auswahl darunter bringt es in ein anderes Kapitel.
-                        Nummern, Fortschritt und Notizen bleiben beim Thema. Inhalte ändert die KI über den MCP.
-                      </>
+                      sprache === "en" ? (
+                        <>
+                          Names save on blur or Enter. Drag a topic by its handle into place or onto a chapter tab.
+                          Without a mouse: the arrows swap it with its neighbor, also with <kbd>Alt+↑</kbd> and{" "}
+                          <kbd>Alt+↓</kbd>; the dropdown below moves it to another chapter. Numbers, progress, and
+                          notes stay with the topic. Content is edited by the AI via MCP.
+                        </>
+                      ) : (
+                        <>
+                          Namen ändern sich beim Verlassen des Felds oder mit Enter. Zieh ein Thema am Griff an seinen Platz
+                          oder auf einen Kapitel-Reiter. Ohne Maus: Die Pfeile tauschen es mit seinem Nachbarn, auch mit{" "}
+                          <kbd>Alt+↑</kbd> und <kbd>Alt+↓</kbd>, die Auswahl darunter bringt es in ein anderes Kapitel.
+                          Nummern, Fortschritt und Notizen bleiben beim Thema. Inhalte ändert die KI über den MCP.
+                        </>
+                      )
                     }
                   />
                 ) : (
                   !mitAufgaben && (
                     <Hilfe
-                      name="Themen"
-                      text="Ein Klick auf ein Thema startet seinen Lernpfad. Übungs- und Altaufgaben erscheinen hier beim Thema, sobald sie im Vault sind."
+                      name={t("Themen", "Topics")}
+                      text={t(
+                        "Ein Klick auf ein Thema startet seinen Lernpfad. Übungs- und Altaufgaben erscheinen hier beim Thema, sobald sie im Vault sind.",
+                        "Clicking a topic starts its learning path. Exercise and past-exam problems appear under the topic once they are in the vault.",
+                      )}
                     />
                   )
                 )}
@@ -925,19 +940,19 @@ export function FachAnsicht({
                 ref={listeRef}
                 onKeyDown={onListeTaste}
               >
-                {aktuell.themen.map((t, i) => {
-                  const aufgaben = aufgabenVon.get(t.id) ?? [];
-                  const auf = offen.has(t.id);
+                {aktuell.themen.map((thema, i) => {
+                  const aufgaben = aufgabenVon.get(thema.id) ?? [];
+                  const auf = offen.has(thema.id);
                   return (
                     <li
-                      key={t.id}
-                      data-thema={t.id}
+                      key={thema.id}
+                      data-thema={thema.id}
                       className={[
                         "thema-zeile",
-                        t.id === markiert ? "bestaetigt markiert" : "",
-                        t.id === naechstes?.id ? "ist-naechstes" : "",
-                        ziehen.zieht === t.id ? "zieht" : "",
-                        ziehen.abwurf?.kapitel === reiter && ziehen.abwurf.vor === t.id ? "abwurf-vor" : "",
+                        thema.id === markiert ? "bestaetigt markiert" : "",
+                        thema.id === naechstes?.id ? "ist-naechstes" : "",
+                        ziehen.zieht === thema.id ? "zieht" : "",
+                        ziehen.abwurf?.kapitel === reiter && ziehen.abwurf.vor === thema.id ? "abwurf-vor" : "",
                       ]
                         .filter(Boolean)
                         .join(" ")}
@@ -949,32 +964,32 @@ export function FachAnsicht({
                             className="griff"
                             tabIndex={-1}
                             aria-hidden="true"
-                            title="Ziehen, um das Thema zu verschieben"
+                            title={t("Ziehen, um das Thema zu verschieben", "Drag to reorder topic")}
                             disabled={tauscht}
-                            {...ziehen.griff(t.id)}
+                            {...ziehen.griff(thema.id)}
                           >
                             <SymbolBild name="griff" groesse={16} />
                           </button>
                         )}
-                        {themaNummer(t)}
+                        {themaNummer(thema)}
                       </span>
                       <span className="thema-text">
                         {bearbeiten ? (
                           <>
                             <Bearbeitfeld
-                              name={`Titel von ${themaNummer(t)}`}
-                              wert={t.titel}
+                              name={t(`Titel von ${themaNummer(thema)}`, `Title of ${themaNummer(thema)}`)}
+                              wert={thema.titel}
                               onSpeichern={async (neu) => {
-                                await titelSetzen("thema", t.id, neu);
+                                await titelSetzen("thema", thema.id, neu);
                                 onGeaendert();
                               }}
                             />
                             <select
                               className="thema-kapitel"
-                              aria-label={`Kapitel von ${t.titel}`}
+                              aria-label={t(`Kapitel von ${thema.titel}`, `Chapter of ${thema.titel}`)}
                               value={aktuell.schluessel}
                               disabled={tauscht}
-                              onChange={(e) => void bringe(t.id, kapitelWahl(e.target.value), null)}
+                              onChange={(e) => void bringe(thema.id, kapitelWahl(e.target.value), null)}
                             >
                               <KapitelOptionen kapitel={kapitel} />
                             </select>
@@ -983,24 +998,28 @@ export function FachAnsicht({
                           <button
                             className="thema-titel lernpfad"
                             data-testid="thema-lernpfad"
-                            title="Lernpfad starten"
-                            onClick={() => onLernpfad(themaZiel(t))}
+                            title={t("Lernpfad starten", "Start learning path")}
+                            onClick={() => onLernpfad(themaZiel(thema))}
                           >
-                            {t.titel}
+                            {thema.titel}
                           </button>
                         )}
-                        {mitStufen && <span className="klein gedaempft">{stufenWort(t.stufe)}</span>}
+                        {mitStufen && <span className="klein gedaempft">{stufenWort(thema.stufe)}</span>}
                       </span>
-                      {mitStufen ? <StufenMarke stufe={t.stufe} /> : <span />}
+                      {mitStufen ? <StufenMarke stufe={thema.stufe} /> : <span />}
                       {bearbeiten ? (
-                        <span className="thema-knoepfe" role="group" aria-label={`Reihenfolge von ${t.titel}`}>
+                        <span className="thema-knoepfe" role="group" aria-label={t(`Reihenfolge von ${thema.titel}`, `Order of ${thema.titel}`)}>
                           {([-1, 1] as const).map((richtung) => (
                             <button
                               key={richtung}
                               className="verschieben"
                               data-richtung={richtung}
-                              aria-label={richtung < 0 ? `${t.titel} nach oben` : `${t.titel} nach unten`}
-                              title={richtung < 0 ? "Nach oben (Alt+↑)" : "Nach unten (Alt+↓)"}
+                              aria-label={
+                                richtung < 0
+                                  ? t(`${thema.titel} nach oben`, `Move ${thema.titel} up`)
+                                  : t(`${thema.titel} nach unten`, `Move ${thema.titel} down`)
+                              }
+                              title={richtung < 0 ? t("Nach oben (Alt+↑)", "Move up (Alt+↑)") : t("Nach unten (Alt+↓)", "Move down (Alt+↓)")}
                               disabled={tauscht || !aktuell.themen[i + richtung]}
                               onClick={() => void verschiebe(aktuell.themen, i, richtung)}
                             >
@@ -1010,51 +1029,51 @@ export function FachAnsicht({
                         </span>
                       ) : (
                         <span className="thema-knoepfe">
-                          {applets.has(t.id) && (
+                          {applets.has(thema.id) && (
                             <button
                               className="applet-knopf"
-                              title="Das Applet ohne Lektion öffnen"
-                              onClick={() => setBuehne({ key: applets.get(t.id)!, titel: t.titel })}
+                              title={t("Das Applet ohne Lektion öffnen", "Open applet without lesson")}
+                              onClick={() => setBuehne({ key: applets.get(thema.id)!, titel: thema.titel })}
                             >
                               Applet
                             </button>
                           )}
-                          {anschauenBei.has(t.id) && (
+                          {anschauenBei.has(thema.id) && (
                             <button
                               className="aufgaben-knopf"
                               data-testid="anschauen-knopf"
-                              title="Tafeln und Applets zu diesem Thema"
-                              aria-expanded={anschauenVon === t.id}
-                              onClick={() => setAnschauenVon((n) => (n === t.id ? null : t.id))}
+                              title={t("Tafeln und Applets zu diesem Thema", "Boards and applets for this topic")}
+                              aria-expanded={anschauenVon === thema.id}
+                              onClick={() => setAnschauenVon((n) => (n === thema.id ? null : thema.id))}
                             >
-                              Anschauen <span className="anzahl">{anschauenBei.get(t.id)!.length}</span>
+                              {t("Anschauen", "Explore")} <span className="anzahl">{anschauenBei.get(thema.id)!.length}</span>
                             </button>
                           )}
                           {mitAufgaben && (
                             <button
                               className="aufgaben-knopf"
                               aria-expanded={auf}
-                              onClick={() => umschalten(t.id)}
+                              onClick={() => umschalten(thema.id)}
                               disabled={aufgaben.length === 0}
                             >
-                              Aufgaben <span className="anzahl">{aufgaben.length}</span>
+                              {t("Aufgaben", "Tasks")} <span className="anzahl">{aufgaben.length}</span>
                             </button>
                           )}
                           <button
                             className="notiz-knopf"
                             data-testid="notiz-knopf"
-                            aria-expanded={notizVon === t.id}
-                            onClick={() => setNotizVon((n) => (n === t.id ? null : t.id))}
+                            aria-expanded={notizVon === thema.id}
+                            onClick={() => setNotizVon((n) => (n === thema.id ? null : thema.id))}
                           >
-                            Notiz
+                            {t("Notiz", "Note")}
                           </button>
                           <button
                             className="einstufen-knopf"
                             data-testid="einstufen-knopf"
-                            aria-expanded={einstufungVon === t.id}
-                            onClick={() => setEinstufungVon((n) => (n === t.id ? null : t.id))}
+                            aria-expanded={einstufungVon === thema.id}
+                            onClick={() => setEinstufungVon((n) => (n === thema.id ? null : thema.id))}
                           >
-                            Einstufen
+                            {t("Einstufen", "Rate")}
                           </button>
                         </span>
                       )}
@@ -1062,27 +1081,27 @@ export function FachAnsicht({
                         <ul className="thema-aufgaben">
                           {aufgaben.map((l) => (
                             <li key={l.id}>
-                              <button className="verweis" onClick={() => onLernpfad({ thema: t.id, titel: l.titel, lektion: l.id })}>
+                              <button className="verweis" onClick={() => onLernpfad({ thema: thema.id, titel: l.titel, lektion: l.id })}>
                                 {l.titel}
                               </button>
                               <span className="klein gedaempft">
-                                {l.rolle === "altaufgabe" ? "Altaufgabe" : "Übung"}
+                                {l.rolle === "altaufgabe" ? t("Altaufgabe", "Past exam") : t("Übung", "Exercise")}
                                 {stand.get(l.id)?.warum && ` · ${stand.get(l.id)?.warum}`}
                               </span>
                             </li>
                           ))}
                         </ul>
                       )}
-                      {anschauenVon === t.id && !bearbeiten && <AnschauenListe eintraege={anschauenBei.get(t.id) ?? []} />}
-                      {notizVon === t.id && <ThemaNotiz themaId={t.id} titel={t.titel} />}
-                      {einstufungVon === t.id && !bearbeiten && (
+                      {anschauenVon === thema.id && !bearbeiten && <AnschauenListe eintraege={anschauenBei.get(thema.id) ?? []} />}
+                      {notizVon === thema.id && <ThemaNotiz themaId={thema.id} titel={thema.titel} />}
+                      {einstufungVon === thema.id && !bearbeiten && (
                         <ThemaEinstufung
-                          themaId={t.id}
-                          titel={t.titel}
+                          themaId={thema.id}
+                          titel={thema.titel}
                           // A premise's path belongs to another topic: the lesson knows which.
                           onLernpfad={(p) =>
                             onLernpfad({
-                              thema: lektionen.find((l) => l.id === p.id)?.thema ?? t.id,
+                              thema: lektionen.find((l) => l.id === p.id)?.thema ?? thema.id,
                               titel: p.titel,
                               lektion: p.id,
                             })
@@ -1100,11 +1119,11 @@ export function FachAnsicht({
               )}
             </div>
           ) : zeigeReiter !== "stufen" || bearbeiten ? (
-            <p className="gedaempft">In diesem Fach gibt es noch keine Themen.</p>
+            <p className="gedaempft">{t("In diesem Fach gibt es noch keine Themen.", "There are no topics in this subject yet.")}</p>
           ) : null}
           {!bearbeiten && ohneThema.length > 0 && (
-            <section className="anschauen-ohne" aria-label="Anschauen ohne Thema">
-              <h3 className="etikett">Anschauen · Ohne Thema</h3>
+            <section className="anschauen-ohne" aria-label={t("Anschauen ohne Thema", "Explore without topic")}>
+              <h3 className="etikett">{t("Anschauen · Ohne Thema", "Explore · No topic")}</h3>
               <AnschauenListe eintraege={ohneThema} />
             </section>
           )}

@@ -1,17 +1,24 @@
 import { useState, type FormEvent } from "react";
 import { Schalter } from "../design/Schalter";
 import { SymbolBild } from "../design/SymbolBild";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { useNachVerzoegerung } from "../sync/SyncPopover";
 import { TutorAntwort } from "../tutor/TutorAntwort";
 import type { LiveStatus, Modus, Quelle } from "./api";
 import "./liveblick.css";
 
-const STATUS: Record<LiveStatus, { wort: string; klasse: string }> = {
-  still: { wort: "Aktiv", klasse: "status-laeuft" },
-  schreibt: { wort: "Schreibt …", klasse: "status-laeuft" },
-  neu_bereit: { wort: "Neu bereit", klasse: "status-geloest" },
-  pause: { wort: "Pausiert", klasse: "status-hilfe" },
-};
+function statusFuer(sprache: AppSprache, s: LiveStatus): { wort: string; klasse: string } {
+  switch (s) {
+    case "still":
+      return { wort: uebersetze(sprache, "Aktiv", "Active"), klasse: "status-laeuft" };
+    case "schreibt":
+      return { wort: uebersetze(sprache, "Schreibt …", "Writing …"), klasse: "status-laeuft" };
+    case "neu_bereit":
+      return { wort: uebersetze(sprache, "Neu bereit", "Update ready"), klasse: "status-geloest" };
+    case "pause":
+      return { wort: uebersetze(sprache, "Pausiert", "Paused"), klasse: "status-hilfe" };
+  }
+}
 
 interface Props {
   /** The watched source; `null` is the empty state. */
@@ -51,41 +58,58 @@ interface Props {
 
 /** The compact tutor strip beside the writing app: watch one source, look on demand, answer briefly. */
 export function BegleitStreifen(p: Props) {
+  const [sprache] = useAppSprache();
   const [vorschauOffen, setVorschauOffen] = useState(false);
   const [frage, setFrage] = useState("");
   const ladenSichtbar = useNachVerzoegerung(!!p.laden);
   const pausiert = p.pausiert || p.status === "pause";
-  const status = p.fehler ? { wort: "Gestört", klasse: "status-fehler" } : pausiert ? STATUS.pause : STATUS[p.status];
+  const status = p.fehler
+    ? { wort: uebersetze(sprache, "Gestört", "Error"), klasse: "status-fehler" }
+    : pausiert
+      ? statusFuer(sprache, "pause")
+      : statusFuer(sprache, p.status);
   const sieht = !pausiert && !p.fehler;
+  const liveBlickLabel = uebersetze(sprache, "Live-Blick", "Live View");
 
   if (!p.quelle) {
     return (
-      <section className="liveblick-streifen" aria-label="Live-Blick">
-        <p className="gedaempft">Keine Live-Quelle aktiv</p>
+      <section className="liveblick-streifen" aria-label={liveBlickLabel}>
+        <p className="gedaempft">{uebersetze(sprache, "Keine Live-Quelle aktiv", "No live source active")}</p>
         <button type="button" className="primaer" onClick={p.onQuelleWaehlen}>
-          Quelle wählen
+          {uebersetze(sprache, "Quelle wählen", "Choose source")}
         </button>
       </section>
     );
   }
 
-  const badgeText = `${sieht ? "Sieht" : "Quelle"}: ${p.quelleTitel}`;
+  const badgeText = `${sieht ? uebersetze(sprache, "Sieht", "Watching") : uebersetze(sprache, "Quelle", "Source")}: ${p.quelleTitel}`;
   const kopf = (
     <div className="liveblick-kopf">
       <span className={sieht ? "chip liveblick-badge aktiv" : "chip liveblick-badge"} title={badgeText}>
         {badgeText}
       </span>
-      <button type="button" className="liveblick-symbol" aria-label="Quelle wechseln" onClick={p.onQuelleWaehlen}>
+      <button
+        type="button"
+        className="liveblick-symbol"
+        aria-label={uebersetze(sprache, "Quelle wechseln", "Switch source")}
+        onClick={p.onQuelleWaehlen}
+      >
         <SymbolBild name="seitenwechsel" />
       </button>
       <span className={`status ${status.klasse}`}>{status.wort}</span>
-      <button type="button" className="liveblick-symbol" aria-label="Mikrofon" aria-pressed={p.mikroAn} onClick={p.onMikroToggle}>
+      <button
+        type="button"
+        className="liveblick-symbol"
+        aria-label={uebersetze(sprache, "Mikrofon", "Microphone")}
+        aria-pressed={p.mikroAn}
+        onClick={p.onMikroToggle}
+      >
         <SymbolBild name="mikrofon" />
       </button>
       <button
         type="button"
         className="liveblick-symbol"
-        aria-label={p.eingeklappt ? "Ausklappen" : "Einklappen"}
+        aria-label={p.eingeklappt ? uebersetze(sprache, "Ausklappen", "Expand") : uebersetze(sprache, "Einklappen", "Collapse")}
         onClick={() => p.onEinklappen(!p.eingeklappt)}
       >
         <SymbolBild name={p.eingeklappt ? "ausklappen" : "einklappen"} />
@@ -95,10 +119,10 @@ export function BegleitStreifen(p: Props) {
 
   if (p.eingeklappt) {
     return (
-      <section className="liveblick-streifen eingeklappt" aria-label="Live-Blick">
+      <section className="liveblick-streifen eingeklappt" aria-label={liveBlickLabel}>
         {kopf}
         <button type="button" className="primaer" disabled={pausiert} onClick={p.onSchau}>
-          Jetzt schauen
+          {uebersetze(sprache, "Jetzt schauen", "Look now")}
         </button>
       </section>
     );
@@ -112,7 +136,7 @@ export function BegleitStreifen(p: Props) {
   }
 
   return (
-    <section className="liveblick-streifen" aria-label="Live-Blick">
+    <section className="liveblick-streifen" aria-label={liveBlickLabel}>
       {kopf}
       {p.fehler ? (
         <div className="liveblick-fehler">
@@ -121,55 +145,60 @@ export function BegleitStreifen(p: Props) {
           </p>
           {p.onErneut && (
             <button type="button" onClick={p.onErneut}>
-              Erneut prüfen
+              {uebersetze(sprache, "Erneut prüfen", "Check again")}
             </button>
           )}
           <button type="button" onClick={p.onSchreibblatt}>
-            Schreibblatt nutzen
+            {uebersetze(sprache, "Schreibblatt nutzen", "Use writing pad")}
           </button>
           <button type="button" className="verweis" onClick={p.onQuelleWaehlen}>
-            Neue Quelle wählen
+            {uebersetze(sprache, "Neue Quelle wählen", "Choose new source")}
           </button>
         </div>
       ) : (
         <>
-          <div className="auswahl" role="group" aria-label="Modus">
+          <div className="auswahl" role="group" aria-label={uebersetze(sprache, "Modus", "Mode")}>
             <button type="button" aria-pressed={p.modus === "zuruf"} onClick={() => p.onModus("zuruf")}>
-              Auf Zuruf
+              {uebersetze(sprache, "Auf Zuruf", "On demand")}
             </button>
             <button type="button" aria-pressed={p.modus === "aufmerksam"} onClick={() => p.onModus("aufmerksam")}>
-              Aufmerksam
+              {uebersetze(sprache, "Aufmerksam", "Attentive")}
             </button>
           </div>
           <div className="liveblick-zeile">
             <button type="button" className="primaer" disabled={pausiert} onClick={p.onSchau}>
-              Jetzt schauen
+              {uebersetze(sprache, "Jetzt schauen", "Look now")}
             </button>
             <button type="button" aria-pressed={pausiert} onClick={() => p.onPause(!pausiert)}>
-              <SymbolBild name="pause" /> {pausiert ? "Fortsetzen" : "Pause"}
+              <SymbolBild name="pause" /> {pausiert ? uebersetze(sprache, "Fortsetzen", "Resume") : uebersetze(sprache, "Pause", "Pause")}
             </button>
             <Schalter an={p.vorlesenAn} onWechsel={p.onVorlesen}>
-              Vorlesen
+              {uebersetze(sprache, "Vorlesen", "Read aloud")}
             </Schalter>
           </div>
           {ladenSichtbar && <p className="gedaempft">{p.laden}</p>}
           <div className="liveblick-zeile">
             <button type="button" aria-expanded={vorschauOffen} onClick={() => setVorschauOffen((v) => !v)}>
-              <SymbolBild name="zeigen" /> Was sieht er?
+              <SymbolBild name="zeigen" /> {uebersetze(sprache, "Was sieht er?", "What does it see?")}
             </button>
             <button type="button" disabled={!p.vorschauUrl} onClick={p.onAufWhiteboard}>
-              Aufs Whiteboard übernehmen
+              {uebersetze(sprache, "Aufs Whiteboard übernehmen", "Copy to whiteboard")}
             </button>
           </div>
           {vorschauOffen && (
             <div className="liveblick-vorschau">
               {p.vorschauUrl ? (
-                <img src={p.vorschauUrl} alt="Ausschnitt, den der Tutor sieht" />
+                <img
+                  src={p.vorschauUrl}
+                  alt={uebersetze(sprache, "Ausschnitt, den der Tutor sieht", "Area seen by the tutor")}
+                />
               ) : (
-                <p className="klein gedaempft">Noch kein Blick. Drück „Jetzt schauen“.</p>
+                <p className="klein gedaempft">
+                  {uebersetze(sprache, "Noch kein Blick. Drück „Jetzt schauen“.", "No snapshot yet. Press “Look now”.")}
+                </p>
               )}
               <Schalter an={p.vertikalDrehen} onWechsel={p.onVertikalDrehen}>
-                Vertikal drehen
+                {uebersetze(sprache, "Vertikal drehen", "Flip vertically")}
               </Schalter>
             </div>
           )}
@@ -179,9 +208,15 @@ export function BegleitStreifen(p: Props) {
             </div>
           )}
           <form className="liveblick-zeile" onSubmit={fragen}>
-            <input type="text" aria-label="Rückfrage an den Tutor" placeholder="Kurz nachfragen …" value={frage} onChange={(e) => setFrage(e.target.value)} />
+            <input
+              type="text"
+              aria-label={uebersetze(sprache, "Rückfrage an den Tutor", "Follow-up question for the tutor")}
+              placeholder={uebersetze(sprache, "Kurz nachfragen …", "Ask a quick question …")}
+              value={frage}
+              onChange={(e) => setFrage(e.target.value)}
+            />
             <button type="submit" disabled={!frage.trim()}>
-              Fragen
+              {uebersetze(sprache, "Fragen", "Ask")}
             </button>
           </form>
         </>
@@ -189,11 +224,11 @@ export function BegleitStreifen(p: Props) {
       <p className="liveblick-knoepfe">
         {p.onLoesen && (
           <button type="button" onClick={p.onLoesen}>
-            <SymbolBild name="oeffnen" /> Eigenes Fenster
+            <SymbolBild name="oeffnen" /> {uebersetze(sprache, "Eigenes Fenster", "Pop out window")}
           </button>
         )}
         <button type="button" className="gefahr" onClick={p.onBeenden}>
-          <SymbolBild name="schliessen" /> Beenden
+          <SymbolBild name="schliessen" /> {uebersetze(sprache, "Beenden", "End")}
         </button>
       </p>
     </section>
