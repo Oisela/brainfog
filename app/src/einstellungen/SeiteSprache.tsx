@@ -337,7 +337,7 @@ export function SeiteSprache({
       .then(
         (stand) => {
           if (!lebt) return;
-          setKameraProfil(stand.profil ?? stand.alle[0] ?? null);
+          setKameraProfil(stand?.profil ?? stand?.alle?.[0] ?? null);
         },
         () => {
           if (lebt) setKameraProfil(null);

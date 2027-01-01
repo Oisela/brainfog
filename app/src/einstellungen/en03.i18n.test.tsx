@@ -85,6 +85,7 @@ beforeEach(() => {
     if (cmd === "lernzeit_heute") return { minuten: 30, grenze_min: 60, erreicht: false };
     if (cmd === "pomodoro_lesen") return { an: true, arbeit_min: 25, pause_min: 5 };
     if (cmd === "karten_grenzen_lesen") return { minuten: 20, neue: 15, mc_richtig: 2 };
+    if (cmd === "kamera_kalibrierung_laden") return { profil: null, alle: [] };
     return null;
   });
 });
