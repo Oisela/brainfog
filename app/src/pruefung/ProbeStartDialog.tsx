@@ -431,10 +431,9 @@ export function ProbeStartDialog({
               )}
             </div>
 
-            <div className="pruef-umschalter" role="group" aria-label={tx("Prüfungsart", "Exam type")}>
+            <div className="auswahl" role="group" aria-label={tx("Prüfungsart", "Exam type")}>
               <button
                 type="button"
-                className="pruef-kopf-knopf"
                 aria-pressed={art === "schriftlich"}
                 title={tx("Schriftliche Probeprüfung auf dem Whiteboard", "Written mock exam on the whiteboard")}
                 aria-label={tx("Schriftliche Probeprüfung", "Written mock exam")}
@@ -444,7 +443,6 @@ export function ProbeStartDialog({
               </button>
               <button
                 type="button"
-                className="pruef-kopf-knopf"
                 aria-pressed={art === "muendlich"}
                 title={tx("Mündliche Probeprüfung im Feynman-Prüfer-Modus", "Oral mock exam in Feynman examiner mode")}
                 aria-label={tx("Mündliche Probeprüfung", "Oral mock exam")}
@@ -524,10 +522,9 @@ export function ProbeStartDialog({
 
                 <div className="probe-start-zeile">
                   <span>{tx("Schreibmodus", "Writing mode")}</span>
-                  <div className="pruef-umschalter" role="group" aria-label={tx("Schreibmodus wählen", "Select writing mode")}>
+                  <div className="auswahl" role="group" aria-label={tx("Schreibmodus wählen", "Select writing mode")}>
                     <button
                       type="button"
-                      className="pruef-kopf-knopf"
                       aria-pressed={schreibModus === "app"}
                       title={tx("Direkt auf dem A4-Lösungsblatt in der App schreiben", "Write directly on the A4 answer sheet in the app")}
                       aria-label={tx("In der App schreiben", "Write in the app")}
@@ -537,7 +534,6 @@ export function ProbeStartDialog({
                     </button>
                     <button
                       type="button"
-                      className="pruef-kopf-knopf"
                       aria-pressed={schreibModus === "papier"}
                       title={tx("Auf Papier oder externem Gerät rechnen", "Work on paper or an external device")}
                       aria-label={tx("Auf Papier rechnen", "Work on paper")}
