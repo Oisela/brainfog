@@ -25,6 +25,12 @@ import {
 } from "./darstellung";
 import { GehirnDetails } from "./GehirnDetails";
 import { GehirnGraph } from "./GehirnGraph";
+import {
+  berechneGraphStatistik,
+  filtereGraphKnoten,
+  type KoennenFilter,
+  type VernetzungFilter,
+} from "./graphFilter";
 import { ALLE, OHNE_FACH, rechneLayout } from "./layout";
 import { waehleNeugierKnoten } from "./neugier";
 import { NeugierLeiste } from "./NeugierLeiste";
@@ -116,6 +122,8 @@ export function Gehirn() {
   const [fehler, setFehler] = useState<string | null>(null);
   const [gemerkt, setGemerkt] = useState(() => lies(FACH_KEY) ?? ALLE);
   const [thema, setThema] = useState(ALLE);
+  const [vernetzung, setVernetzung] = useState<VernetzungFilter>("alle");
+  const [koennenFilter, setKoennenFilter] = useState<KoennenFilter>("alle");
   const [reiter, setReiter] = useState<Reiter>(gemerkterReiter);
   const [auswahl, setAuswahl] = useState<string | null>(null);
   /** Full node drawer (`GehirnDetails`) opened over 3D-Gehirn when requested or via `knotenZiel`. */
@@ -186,6 +194,8 @@ export function Gehirn() {
       setAuswahl(null);
       setOhneThemaOffen(false);
       setThemaFehler(null);
+      setVernetzung("alle");
+      setKoennenFilter("alle");
       setVerlauf([]);
       setBesuchtIds([]);
       setNeugierSchritt(0);
@@ -241,6 +251,8 @@ export function Gehirn() {
   function zeigeKnoten(k: GehirnKnoten, zeigeDetails = false) {
     setGemerkt((g) => (g === ALLE || g === (k.fach ?? OHNE_FACH) ? g : ALLE));
     setThema(ALLE);
+    setVernetzung("alle");
+    setKoennenFilter("alle");
     setReiter((r) => (!k.wissen ? "liste" : r === "zuletzt" ? "3d" : r));
     waehle(k.id);
     if (zeigeDetails) setAlles(true);
@@ -272,11 +284,24 @@ export function Gehirn() {
   const themen = useMemo(() => (daten ? themaWahl(daten, fach) : []), [daten, fach]);
   // A topic of another subject, or one without statements by now, filters nothing.
   const themaFilter = themen.some((t) => t.id === thema) ? thema : ALLE;
+  const knotenImBereich = useMemo(() => {
+    if (!daten) return [];
+    return daten.knoten.filter((k) => {
+      const fMatch = fach === ALLE || (k.fach ?? OHNE_FACH) === fach;
+      const tMatch = themaFilter === ALLE || k.thema === themaFilter;
+      return fMatch && tMatch;
+    });
+  }, [daten, fach, themaFilter]);
+  const graphStat = useMemo(
+    () => berechneGraphStatistik(knotenImBereich, daten?.kanten ?? []),
+    [knotenImBereich, daten],
+  );
   const layout = useMemo(() => {
     if (!daten || reiter !== "liste") return null;
-    const knoten = daten.knoten.filter((k) => themaFilter === ALLE || k.thema === themaFilter);
+    const nachThema = daten.knoten.filter((k) => themaFilter === ALLE || k.thema === themaFilter);
+    const knoten = filtereGraphKnoten(nachThema, daten.kanten, vernetzung, koennenFilter);
     return rechneLayout({ ...daten, knoten }, fach);
-  }, [daten, fach, themaFilter, reiter]);
+  }, [daten, fach, themaFilter, vernetzung, koennenFilter, reiter]);
   const alle = useMemo(() => new Map(daten?.knoten.map((k) => [k.id, k])), [daten]);
   const sichtbar = useMemo(
     () => (reiter === "liste" && layout ? (daten?.knoten.filter((k) => layout.punkte.has(k.id)) ?? []) : []),
@@ -286,12 +311,8 @@ export function Gehirn() {
   const themenStand = useMemo(() => new Map(daten?.themen.map((t) => [t.thema, t])), [daten]);
   const datenFuer3d = useMemo<GehirnAnsicht | null>(() => {
     if (!daten) return null;
-    if (fach === ALLE && themaFilter === ALLE) return daten;
-    const knoten = daten.knoten.filter((k) => {
-      const fMatch = fach === ALLE || (k.fach ?? OHNE_FACH) === fach;
-      const tMatch = themaFilter === ALLE || k.thema === themaFilter;
-      return fMatch && tMatch;
-    });
+    if (fach === ALLE && themaFilter === ALLE && vernetzung === "alle" && koennenFilter === "alle") return daten;
+    const knoten = filtereGraphKnoten(knotenImBereich, daten.kanten, vernetzung, koennenFilter);
     const knotenIds = new Set(knoten.map((k) => k.id));
     const faecher = daten.faecher
       .filter((f) => fach === ALLE || f.id === fach)
@@ -305,13 +326,14 @@ export function Gehirn() {
       themen: daten.themen.filter((t) => themaIds.has(t.thema)),
       eintraege: daten.eintraege.filter((e) => (fach === ALLE || e.fach === fach) && (themaFilter === ALLE || e.thema === themaFilter)),
     };
-  }, [daten, fach, themaFilter]);
+  }, [daten, fach, themaFilter, knotenImBereich, vernetzung, koennenFilter]);
   const sterne = useMemo(() => {
     if (!datenFuer3d || reiter !== "sternbild") return [];
     const aussagen = datenFuer3d.knoten.filter((k) => k.wissen);
+    if (vernetzung !== "alle" || koennenFilter !== "alle") return aussagen;
     const belegt = new Set(aussagen.flatMap((k) => k.thema ?? []));
     return [...aussagen, ...themaSterneVon(datenFuer3d, ALLE, ALLE, belegt, ALLE)];
-  }, [datenFuer3d, reiter]);
+  }, [datenFuer3d, reiter, vernetzung, koennenFilter]);
   const wahlFuer = useMemo(() => (f: string | null) => (daten ? themenWahlFuer(daten, f) : []), [daten]);
   const ohneThema = useMemo(() => daten?.eintraege.filter((e) => !e.thema) ?? [], [daten]);
   const gewaehlt = auswahl ? (alle.get(auswahl) ?? null) : null;
@@ -373,6 +395,27 @@ export function Gehirn() {
     setThema(id);
     const k = auswahl ? alle.get(auswahl) : null;
     if (auswahl && id !== ALLE && k?.thema !== id) waehle(null);
+  }
+
+  function pruefeAuswahlNachSecondBrainFilter(neuVernetzung: VernetzungFilter, neuKoennen: KoennenFilter) {
+    if (!auswahl || !daten) return;
+    const aktiv = neuVernetzung !== "alle" || neuKoennen !== "alle";
+    const k = alle.get(auswahl);
+    if (!k) {
+      if (aktiv) waehle(null);
+      return;
+    }
+    if (filtereGraphKnoten([k], daten.kanten, neuVernetzung, neuKoennen).length === 0) waehle(null);
+  }
+
+  function waehleVernetzung(neu: VernetzungFilter) {
+    setVernetzung(neu);
+    pruefeAuswahlNachSecondBrainFilter(neu, koennenFilter);
+  }
+
+  function waehleKoennen(neu: KoennenFilter) {
+    setKoennenFilter(neu);
+    pruefeAuswahlNachSecondBrainFilter(vernetzung, neu);
   }
 
   function waehleReiter(r: Reiter) {
@@ -467,13 +510,14 @@ export function Gehirn() {
     );
   }
 
+  const hatSecondBrainFilter = vernetzung !== "alle" || koennenFilter !== "alle";
   const aktiverFilter =
     fach !== ALLE
       ? faecher.find((f) => f.id === fach)?.name ?? null
       : themaFilter !== ALLE
         ? themen.find((t) => t.id === themaFilter)?.name ?? null
         : null;
-  const hatFilter = fach !== ALLE || themaFilter !== ALLE;
+  const hatFilter = fach !== ALLE || themaFilter !== ALLE || hatSecondBrainFilter;
 
   return (
     <section className="gehirn" onKeyDown={onTaste}>
@@ -546,6 +590,8 @@ export function Gehirn() {
                       onClick={() => {
                         waehleFach(ALLE);
                         waehleThema(ALLE);
+                        setVernetzung("alle");
+                        setKoennenFilter("alle");
                       }}
                     >
                       {uebersetze(sprache, "Zurücksetzen", "Reset")}
@@ -601,6 +647,89 @@ export function Gehirn() {
           onWaehle={springeZuNeugier}
           onUeberraschMich={ueberraschMich}
         />
+      )}
+
+      {reiter !== "zuletzt" && daten.knoten.length > 0 && (
+        <div
+          className="gehirn-sb-leiste"
+          role="region"
+          aria-label={uebersetze(sprache, "Wissensgraph-Filter", "Knowledge graph filters")}
+          data-testid="gehirn-sb-leiste"
+        >
+          <div className="gehirn-sb-gruppe" role="group" aria-label={uebersetze(sprache, "Vernetzung", "Connectivity")}>
+            <button
+              type="button"
+              className="gehirn-sb-chip"
+              aria-pressed={vernetzung === "alle"}
+              data-testid="sb-vernetzung-alle"
+              onClick={() => waehleVernetzung("alle")}
+            >
+              {uebersetze(sprache, "Alle", "All")} ({graphStat.gesamt})
+            </button>
+            <button
+              type="button"
+              className="gehirn-sb-chip"
+              aria-pressed={vernetzung === "hubs"}
+              data-testid="sb-vernetzung-hubs"
+              onClick={() => waehleVernetzung(vernetzung === "hubs" ? "alle" : "hubs")}
+            >
+              {uebersetze(sprache, "Hubs", "Hubs")} ({graphStat.hubs})
+            </button>
+            <button
+              type="button"
+              className="gehirn-sb-chip"
+              aria-pressed={vernetzung === "isoliert"}
+              data-testid="sb-vernetzung-isoliert"
+              onClick={() => waehleVernetzung(vernetzung === "isoliert" ? "alle" : "isoliert")}
+            >
+              {uebersetze(sprache, "Isoliert", "Isolated")} ({graphStat.isoliert})
+            </button>
+          </div>
+
+          <div className="gehirn-sb-gruppe" role="group" aria-label={uebersetze(sprache, "Können", "Proficiency")}>
+            <button
+              type="button"
+              className="gehirn-sb-chip"
+              aria-pressed={koennenFilter === "kaum"}
+              data-testid="sb-koennen-kaum"
+              onClick={() => waehleKoennen(koennenFilter === "kaum" ? "alle" : "kaum")}
+            >
+              {uebersetze(sprache, "Kaum", "Barely seen")} ({graphStat.nachKoennen.kaum})
+            </button>
+            <button
+              type="button"
+              className="gehirn-sb-chip"
+              aria-pressed={koennenFilter === "wackelig"}
+              data-testid="sb-koennen-wackelig"
+              onClick={() => waehleKoennen(koennenFilter === "wackelig" ? "alle" : "wackelig")}
+            >
+              {uebersetze(sprache, "Wackelig", "Shaky")} ({graphStat.nachKoennen.wackelig})
+            </button>
+            <button
+              type="button"
+              className="gehirn-sb-chip"
+              aria-pressed={koennenFilter === "sitzt"}
+              data-testid="sb-koennen-sitzt"
+              onClick={() => waehleKoennen(koennenFilter === "sitzt" ? "alle" : "sitzt")}
+            >
+              {uebersetze(sprache, "Sitzt", "Solid")} ({graphStat.nachKoennen.sitzt})
+            </button>
+          </div>
+
+          {hatSecondBrainFilter && (
+            <button
+              type="button"
+              className="verweis klein gehirn-sb-reset"
+              data-testid="sb-filter-reset"
+              onClick={() => {
+                setVernetzung("alle");
+                setKoennenFilter("alle");
+              }}
+            >
+              {uebersetze(sprache, "Filter zurücksetzen", "Reset filters")}
+            </button>
+          )}
+        </div>
       )}
 
       <div className="gehirn-koerper">
@@ -673,6 +802,7 @@ export function Gehirn() {
             ort={ortVon(gewaehlt, daten)}
             alle={alle}
             kanten={verbindungen}
+            alleKanten={daten.kanten}
             themaStand={gewaehltThemaStand}
             eintraege={gewaehltEintraege}
             themenWahlFuer={wahlFuer}
