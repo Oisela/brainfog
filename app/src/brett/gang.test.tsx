@@ -9,10 +9,11 @@ import { fahrziel, inTauschReihe } from "./gang";
 import { KACHEL_FAHREN, entzerre } from "./geometrie";
 import { chat } from "./chat";
 import { ChatFrage, VORHER_UNKLAR, WEISS_NICHT } from "../tutor/frei/ChatFrage";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 import { hoereTutorAnfragen } from "../tutor/anfrage";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null), isTauri: () => false }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -47,7 +48,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   box.remove();
-  chat.setze({ frage: null });
+  chat.setze({ frage: null, spielt: null });
+  setzeAppSprache("de");
 });
 
 const mitPlan = (zweiteAktuell: boolean) =>
@@ -94,6 +96,58 @@ describe("Feste Kacheln (NO8)", () => {
     const texte = [...box.querySelectorAll("button")].map((b) => b.textContent);
     expect(texte).toContain(WEISS_NICHT);
     expect(texte).not.toContain(VORHER_UNKLAR);
+  });
+
+  it("has no „Vorherige“ answer before step 1 (no aktuell step or no plan loaded)", async () => {
+    vi.mocked(invoke).mockImplementation(async (befehl: string) => {
+      if (befehl === "tutor_lektion_stand") {
+        return {
+          plan: "P",
+          ablauf: "lektion",
+          fertig: false,
+          selbst: true,
+          schritte: [punkt(1, "kommt", gang(1, true, false)), punkt(2, "kommt", gang(2, false, false))],
+        };
+      }
+      if (befehl === "wb_verlauf") return [];
+      return null;
+    });
+    const frage = { brett: "B3a", frage: "F0", text: "Was passiert?", optionen: [{ text: "a" }, { text: "b" }], form: "denkfrage" };
+    await act(async () => root.render(<ChatFrage frage={frage} onBeantwortet={() => {}} onFehler={() => {}} />));
+    await act(async () => {});
+    const texte = [...box.querySelectorAll("button")].map((b) => b.textContent);
+    expect(texte).toContain(WEISS_NICHT);
+    expect(texte).not.toContain(VORHER_UNKLAR);
+  });
+
+  it("waits with a denkfrage while spielt is active and shows localized header (Karte 3527)", async () => {
+    mitPlan(false);
+    const frage = { brett: "B5", frage: "F5", text: "Was vermutest du?", optionen: [{ text: "a" }, { text: "b" }], form: "denkfrage" };
+    chat.setze({ frage, spielt: { brett: "B5", block: "BL1", kachel: "K1" } });
+    await act(async () => root.render(<ChatFrage frage={frage} onBeantwortet={() => {}} onFehler={() => {}} />));
+    expect(box.querySelector('[data-testid="chat-frage"]')).toBeNull();
+    await act(async () => chat.setze({ spielt: null }));
+    expect(box.querySelector(".chat-frage-kopf")?.textContent).toBe("Kurz vermuten");
+    await act(async () => setzeAppSprache("en"));
+    expect(box.querySelector(".chat-frage-kopf")?.textContent).toBe("Quick guess");
+  });
+
+  it("signals brief resolution and direct move to tile on „Weiß ich nicht“ (Karte 3527)", async () => {
+    mitPlan(false);
+    const gesagt: string[] = [];
+    const weg = hoereTutorAnfragen((a) => gesagt.push(a.text));
+    const frage = { brett: "B6", frage: "F6", text: "Was passiert?", optionen: [{ text: "a" }, { text: "b" }], form: "denkfrage" };
+    chat.setze({ frage });
+    await act(async () => root.render(<ChatFrage frage={frage} onBeantwortet={() => {}} onFehler={() => {}} />));
+    await act(async () => {});
+    const knopf = [...box.querySelectorAll("button")].find((b) => b.textContent === WEISS_NICHT)!;
+    await act(async () => knopf.click());
+    expect(protokoll).toEqual([{ art: "wb_frage_uebergangen", brett: "B6", frage: "F6", weiss_nicht: true }]);
+    expect(gesagt[0]).toContain(WEISS_NICHT);
+    expect(gesagt[0]).toContain("1–2 Sätzen");
+    expect(gesagt[0]).toContain("Kachel");
+    expect(chat.zustand().frage).toBeNull();
+    weg();
   });
 
   it("goes to a new tafel, to the tafel made the tile, and to a tile just uncovered (NO8b)", () => {

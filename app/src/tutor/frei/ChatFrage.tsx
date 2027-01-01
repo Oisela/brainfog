@@ -4,14 +4,15 @@ import { falscheAntworten, offeneFrage, type OffeneFrage } from "../../brett/blo
 import { chat, type ChatFrageDaten } from "../../brett/chat";
 import { Text } from "../../brett/karten";
 import { abonniereDran, planDran, usePlanStand } from "../../brett/lektion";
+import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
 import { sendeAnTutor } from "../anfrage";
 
 /**
- * NO8: a thinking question before a fixed tile also takes „Weiß ich nicht“ (the tutor then asks a
- * smaller question) and, from the second tile on, „Das Vorherige ist mir noch nicht klar“ (the
- * tutor goes back with a tafel beside the tile before). Both leave the question, logged with
- * their mark, so the core counts them per tile (`plan::gang`). No „Verstanden“ button: the next
- * question is the way on.
+ * NO8: a thinking question before a fixed tile also takes „Weiß ich nicht“ (the tutor then resolves
+ * briefly in 1–2 sentences and moves straight to the tile) and, from the second tile on, „Das
+ * Vorherige ist mir noch nicht klar“ (the tutor goes back with a tafel beside the tile before).
+ * Both leave the question, logged with their mark, so the core counts them per tile (`plan::gang`).
+ * No „Verstanden“ button: the next question is the way on.
  */
 export const WEISS_NICHT = "Weiß ich nicht";
 export const VORHER_UNKLAR = "Das Vorherige ist mir noch nicht klar";
@@ -31,31 +32,37 @@ type ChatFrageProps = {
  * to a check question (0.7, A4) keeps it here without telling anything: the board rings where to look
  * (`nachsehen.platz.tsx`), and only the right answer (in a plan: not for a check question) or "Weiter" goes to the tutor. "Weiter" is the
  * one beside the field (`BrettAbspielen`), the question has none of its own (design). The wrong tries
- * come from the log, so they hold after a board switch or a restart. A check question waits until
- * the block before it is played, as in the design; a plan he proposes since takes its place.
+ * come from the log, so they hold after a board switch or a restart. A check or thinking question waits
+ * until the block before it is played, as in the design; a plan he proposes since takes its place.
  */
 export function ChatFrage({ frage, onBeantwortet, onFehler }: ChatFrageProps) {
+  const [sprache] = useAppSprache();
   const [laeuft, setLaeuft] = useState(false);
   const gelesen = useVerlauf(frage.brett);
   // What the answer itself read is newer than the watch's last read, until the shell's "wb" comes.
   const [frisch, setFrisch] = useState<BrettEreignis[]>([]);
   const daneben = [...new Set([...falscheAntworten(gelesen, frage.frage), ...falscheAntworten(frisch, frage.frage)])];
-  const wartet = useSyncExternalStore(chat.abonniere, spielt) && frage.form === "kontrollfrage";
+  const wartet = useSyncExternalStore(chat.abonniere, spielt) && (frage.form === "kontrollfrage" || frage.form === "denkfrage");
   // One thing in the tutor window (test Z2, Z-E3): his proposal is newer than the question.
   const vorschlag = useSyncExternalStore(abonniereDran, () => planDran(frage.brett) === "vorschlag");
   const wurzel = useRef<HTMLDivElement>(null);
   const plan = usePlanStand(frage.form === "denkfrage" ? frage.brett : null);
-  const ersteKachel = plan?.schritte.find((s) => s.weg?.zustand === "aktuell")?.weg?.nummer === "1";
-  const ohneAntwort = frage.form !== "denkfrage" ? [] : ersteKachel ? [WEISS_NICHT] : [WEISS_NICHT, VORHER_UNKLAR];
+  const aktuelleNummer = plan?.schritte.find((s) => s.weg?.zustand === "aktuell")?.weg?.nummer;
+  const abZweiterKachel = Boolean(aktuelleNummer && aktuelleNummer !== "1" && aktuelleNummer !== "1.1");
+  const ohneAntwort = frage.form !== "denkfrage" ? [] : abZweiterKachel ? [WEISS_NICHT, VORHER_UNKLAR] : [WEISS_NICHT];
 
   const uebergehe = async (text: string) => {
     if (laeuft) return;
     setLaeuft(true);
     try {
-      const marke = text === VORHER_UNKLAR ? { vorher_unklar: true } : { weiss_nicht: true };
+      const istVorherUnklar = text === VORHER_UNKLAR;
+      const marke = istVorherUnklar ? { vorher_unklar: true } : { weiss_nicht: true };
       await protokolliere({ art: "wb_frage_uebergangen", brett: frage.brett, frage: frage.frage, ...marke });
       chat.setze({ frage: null });
-      sendeAnTutor({ aktion: "weiter", text: `Meine Antwort auf die Denkfrage: „${text}“.` });
+      const nachricht = istVorherUnklar
+        ? `Meine Antwort auf die Denkfrage: „${text}“.`
+        : `Meine Antwort auf die Denkfrage: „${text}“. Bitte kurz in 1–2 Sätzen auflösen und direkt zur Kachel weitergehen.`;
+      sendeAnTutor({ aktion: "weiter", text: nachricht });
     } catch (f) {
       onFehler(String(f));
     } finally {
@@ -114,7 +121,7 @@ export function ChatFrage({ frage, onBeantwortet, onFehler }: ChatFrageProps) {
       className="chat-frage"
       data-testid="chat-frage"
       role="group"
-      aria-label={frage.form === "kontrollfrage" ? "Kontrollfrage" : frage.form === "denkfrage" ? "Denkfrage" : "Zwischenfrage"}
+      aria-label={frage.form === "kontrollfrage" ? "Kontrollfrage" : frage.form === "denkfrage" ? uebersetze(sprache, "Kurz vermuten", "Quick guess") : "Zwischenfrage"}
       tabIndex={-1}
       onKeyDown={beiTaste}
     >
@@ -123,6 +130,11 @@ export function ChatFrage({ frage, onBeantwortet, onFehler }: ChatFrageProps) {
           <span>Kontrollfrage</span>
           {/* Tries made so far, as in the design. */}
           {daneben.length > 0 && <span>{daneben.length}. Versuch</span>}
+        </p>
+      )}
+      {frage.form === "denkfrage" && (
+        <p className="chat-frage-kopf">
+          <span>{uebersetze(sprache, "Kurz vermuten", "Quick guess")}</span>
         </p>
       )}
       <p className="chat-frage-text">
