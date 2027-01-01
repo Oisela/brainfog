@@ -287,7 +287,7 @@ export const SEITEN: readonly Seite[] = [
     symbol: "info",
     gruppe: "app",
     kurz: "Version, Update-Pop-up, Neuigkeiten und Vault-Infos dieser App.",
-    stichworte: ["About", "Version", "Update", "Aktualisierung", "Changelog", "Release notes", "Neuerungen", "What's new", "Schema", "Gerät", "Device"],
+    stichworte: ["About", "Version", "Update", "Aktualisierung", "Changelog", "Release notes", "Neuerungen", "What's new", "Schema", "Gerät", "Device", "Tutorial", "Beispiel", "Example", "Quantenoptik"],
   },
 ];
 

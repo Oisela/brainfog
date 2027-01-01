@@ -60,6 +60,7 @@ import { RedemengeEinstellung } from "../tutor/RedemengeEinstellung";
 import { TutorStandard } from "../tutor/gefuehrt/TutorStandard";
 import { TutorModelle } from "../tutor/TutorModelle";
 import { VerbindungenEinstellung } from "../tutor/VerbindungenEinstellung";
+import { BeispielTutorialEinstieg } from "../tutorial/BeispielTutorialEinstieg";
 import UpdateBereich from "../update/UpdateBereich";
 import VersionInfo from "../update/VersionInfo";
 import { useVault } from "../vault";
@@ -807,6 +808,7 @@ function SeiteUeber({ onSeite, onDatenUpdate }: { onSeite: (s: SeiteId) => void;
         <VersionInfo />
         <WasIstNeu onSeite={onSeite} />
         <UpdateBereich mitStaenden={false} onSeiteDaten={onDatenUpdate} />
+        <BeispielTutorialEinstieg />
       </section>
       <section id="e-geraet" aria-labelledby="h-geraet">
         <h2 id="h-geraet">{t("Vault und Gerät", "Vault and device")}</h2>
