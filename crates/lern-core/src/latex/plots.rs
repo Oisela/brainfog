@@ -1297,6 +1297,7 @@ pub fn plot_ausfuehren(
 
 const MAX_METADATEN_ZEILEN: usize = 30;
 const MAX_XLSX_XML_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_XLSX_SPALTEN: usize = 1024;
 const VORSCHAU_ZEILEN: usize = 8;
 
 const DEFEKT_TOKENS: &[&str] = &[
@@ -1453,24 +1454,31 @@ fn lies_xlsx_zip_eintrag(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) ->
         .map_err(|_| Error::Rejected(format!("XLSX-Eintrag `{name}` ist kein gültiges UTF-8.")))
 }
 
-fn spalten_ref_zu_index(cell_ref: &str) -> usize {
+fn spalten_ref_zu_index(cell_ref: &str) -> Result<usize> {
     let mut idx = 0usize;
     let mut hat_buchstabe = false;
     for b in cell_ref.bytes() {
         if b.is_ascii_alphabetic() {
             hat_buchstabe = true;
+            let wert = (b.to_ascii_uppercase() - b'A' + 1) as usize;
             idx = idx
-                .saturating_mul(26)
-                .saturating_add((b.to_ascii_uppercase() - b'A' + 1) as usize);
+                .checked_mul(26)
+                .and_then(|v| v.checked_add(wert))
+                .ok_or_else(|| {
+                    Error::Rejected(format!(
+                        "XLSX-Spaltenreferenz `{cell_ref}` überschreitet das Limit ({MAX_XLSX_SPALTEN} Spalten)."
+                    ))
+                })?;
+            if idx > MAX_XLSX_SPALTEN {
+                return Err(Error::Rejected(format!(
+                    "XLSX-Spaltenreferenz `{cell_ref}` überschreitet das Limit ({MAX_XLSX_SPALTEN} Spalten)."
+                )));
+            }
         } else {
             break;
         }
     }
-    if hat_buchstabe {
-        idx.saturating_sub(1)
-    } else {
-        0
-    }
+    Ok(if hat_buchstabe { idx - 1 } else { 0 })
 }
 
 fn lese_xlsx_matrix(
@@ -1574,10 +1582,17 @@ fn lese_xlsx_matrix(
             .filter(|n| n.is_element() && n.tag_name().name() == "c")
         {
             let col_idx = match c_node.attribute("r") {
-                Some(r) if !r.is_empty() => spalten_ref_zu_index(r),
-                _ => next_col,
+                Some(r) if !r.is_empty() => spalten_ref_zu_index(r)?,
+                _ => {
+                    if next_col >= MAX_XLSX_SPALTEN {
+                        return Err(Error::Rejected(format!(
+                            "XLSX-Zeile überschreitet das Spaltenlimit ({MAX_XLSX_SPALTEN})."
+                        )));
+                    }
+                    next_col
+                }
             };
-            next_col = col_idx + 1;
+            next_col = col_idx.saturating_add(1);
             max_col = Some(max_col.map_or(col_idx, |m| m.max(col_idx)));
             let ctype = c_node.attribute("t").unwrap_or("");
             let val = if ctype == "inlineStr" {
@@ -2390,6 +2405,41 @@ EOF
         assert_eq!(v.problem_zellen[0].wert, "NaN");
 
         assert!(daten_vorschau(root, "daten/labor.xlsx", Some("Fehlt")).is_err());
+
+        // Oversized column references must be rejected cleanly without OOM or overflow panic.
+        for boese_ref in ["ZZZZZZ1", "AAAAAAAAAAAAAAA1"] {
+            let mut bad_buf = Vec::new();
+            {
+                let mut w = ZipWriter::new(Cursor::new(&mut bad_buf));
+                let opts =
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+                let bad_sheet = format!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="{boese_ref}"><v>1</v></c></row></sheetData></worksheet>"#
+                );
+                let bad_entries: &[(&str, &str)] = &[
+                    (
+                        "xl/workbook.xml",
+                        r#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+                    ),
+                    (
+                        "xl/_rels/workbook.xml.rels",
+                        r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                    ),
+                    ("xl/worksheets/sheet1.xml", &bad_sheet),
+                ];
+                for (name, content) in bad_entries {
+                    w.start_file(*name, opts).unwrap();
+                    w.write_all(content.as_bytes()).unwrap();
+                }
+                w.finish().unwrap();
+            }
+            let datei = format!("daten/bad_{boese_ref}.xlsx");
+            std::fs::write(root.join(&datei), &bad_buf).unwrap();
+            assert!(
+                daten_vorschau(root, &datei, None).is_err(),
+                "expected error for {boese_ref}"
+            );
+        }
     }
 
     #[cfg(unix)]

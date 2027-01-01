@@ -522,5 +522,149 @@ class TestFormelDagKovarianzUndTypAB(unittest.TestCase):
             )
 
 
+
+
+class TestNachbesserungPruefer3564(unittest.TestCase):
+    def test_muss1_xlsx_spaltenlimit_lehnt_riesige_referenzen_ab(self) -> None:
+        import zipfile
+
+        for boese_ref in ("ZZZZZZ1", "AAAAAAAAAAAAAAA1"):
+            with self.assertRaises(plot_engine.PlotFehler, msg=boese_ref):
+                plot_engine._spalten_buchstaben_zu_index(boese_ref)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            xlsx = Path(tmp) / "huge_col.xlsx"
+            wb = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                '<sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>'
+            )
+            rels = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>'
+            )
+            sheet = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                '<row r="1"><c r="ZZZZZZ1"><v>1</v></c></row></sheetData></worksheet>'
+            )
+            with zipfile.ZipFile(xlsx, "w") as zf:
+                zf.writestr("xl/workbook.xml", wb)
+                zf.writestr("xl/_rels/workbook.xml.rels", rels)
+                zf.writestr("xl/worksheets/sheet1.xml", sheet)
+            with self.assertRaises(plot_engine.PlotFehler):
+                plot_engine.daten_vorschau(xlsx)
+
+    def test_muss2_ast_tiefe_laenge_und_rechenfehler_abgefangen(self) -> None:
+        # Depth/length limits prevent RecursionError.
+        for boese in ("-" * 1200 + "t", "t" + "+1" * 1200, "t" + "+1" * 40, "-" * 40 + "t"):
+            with self.assertRaises(plot_engine.PlotFehler, msg=boese[:20]):
+                plot_engine.parse_formel_ast(boese, {"t"}, set())
+
+        # Overflow, complex, 0^0.5 derivative, huge exponent -> clean PlotFehler.
+        for expr, vals in [
+            ("t ** 1000", {"t": [10.0]}),
+            ("exp(t)", {"t": [1000.0]}),
+            ("t ** 0.5", {"t": [-2.0]}),
+            ("t ** 0.5", {"t": [0.0]}),
+        ]:
+            with self.assertRaises(plot_engine.PlotFehler, msg=f"{expr} @ {vals}"):
+                plot_engine.dag_auswerten(vals, [{"name": "y", "ausdruck": expr}])
+
+    def test_muss3_deg_in_trig_und_m_plus_cm_umrechnung(self) -> None:
+        ureg = None
+        if importlib.util.find_spec("pint") is not None:
+            import pint  # type: ignore
+
+            ureg = pint.UnitRegistry()
+
+        erg = plot_engine.dag_auswerten(
+            {"phi": [90.0, 30.0], "a": [1.0, 2.0], "b": [50.0, 25.0]},
+            [
+                {"name": "s", "ausdruck": "sin(phi)"},
+                {"name": "c", "ausdruck": "cos(phi)"},
+                {"name": "L_ges", "ausdruck": "a + b", "einheit": "m"},
+            ],
+            basis_einheiten={"phi": "deg", "a": "m", "b": "cm"},
+            basis_u_a={"phi": [1.0, 1.0], "a": [0.0, 0.0], "b": [1.0, 1.0]},
+            ureg=ureg,
+        )
+        self.assertAlmostEqual(erg["werte"]["s"][0], 1.0, places=9)
+        self.assertAlmostEqual(erg["werte"]["s"][1], 0.5, places=9)
+        self.assertAlmostEqual(erg["werte"]["c"][0], 0.0, places=9)
+        # Derivative of sin(30 deg) w.r.t. phi_deg is cos(30 deg) * pi/180
+        self.assertAlmostEqual(erg["u_a"]["s"][1], (3.0 ** 0.5 / 2.0) * (3.141592653589793 / 180.0), places=6)
+        self.assertAlmostEqual(erg["werte"]["L_ges"][0], 1.5, places=9)
+        self.assertAlmostEqual(erg["werte"]["L_ges"][1], 2.25, places=9)
+        # 1 cm uncertainty in `b` contributes 0.01 m to `L_ges`.
+        self.assertAlmostEqual(erg["u_a"]["L_ges"][0], 0.01, places=9)
+
+    def test_muss4_type_b_bleibt_bei_gesetztem_dx_dy_erhalten(self) -> None:
+        basis = {"L": [10.0, 20.0], "dL": [0.3, 0.3]}
+        dag_erg = plot_engine.dag_auswerten(
+            basis,
+            [],
+            basis_u_a={"L": [0.3, 0.3]},
+            type_b=[{"spalte": "L", "absolut": 0.4, "grund": "Maßband"}],
+        )
+        spalten = {"x": "L", "dx": "dL"}
+        dx = plot_engine.waehle_unsicherheit_spalte(
+            spalten, dag_erg["u_c"], ["L", "dL"], [[10.0, 0.3], [20.0, 0.3]], "x", "dx"
+        )
+        self.assertIsNotNone(dx)
+        assert dx is not None
+        # Combined hypot(0.3, 0.4) == 0.5 instead of raw 0.3!
+        self.assertAlmostEqual(dx[0], 0.5, places=9)
+        self.assertAlmostEqual(dx[1], 0.5, places=9)
+
+    def test_muss5_xlsx_zip_grenzen_fehlende_workbook_und_dtd(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Missing xl/workbook.xml -> PlotFehler (never KeyError)
+            leer_zip = Path(tmp) / "no_wb.xlsx"
+            with zipfile.ZipFile(leer_zip, "w") as zf:
+                zf.writestr("dummy.txt", "hello")
+            with self.assertRaises(plot_engine.PlotFehler):
+                plot_engine.daten_vorschau(leer_zip)
+
+            # 2. DTD/ENTITY payload rejected
+            dtd_zip = Path(tmp) / "dtd.xlsx"
+            with zipfile.ZipFile(dtd_zip, "w") as zf:
+                zf.writestr(
+                    "xl/workbook.xml",
+                    '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe "boom">]><workbook/>',
+                )
+            with self.assertRaises(plot_engine.PlotFehler):
+                plot_engine.daten_vorschau(dtd_zip)
+
+            # 3. Zip-bomb entry exceeding MAX_XLSX_XML_BYTES rejected before openpyxl
+            bomb_zip = Path(tmp) / "bomb.xlsx"
+            with zipfile.ZipFile(bomb_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("xl/workbook.xml", "<workbook/>")
+                zf.writestr("xl/worksheets/sheet1.xml", b"0" * (plot_engine.MAX_XLSX_XML_BYTES + 1024))
+            with self.assertRaises(plot_engine.PlotFehler):
+                plot_engine._pruefe_xlsx_zip_grenzen(bomb_zip)
+
+    def test_soll6_negativer_exponent_im_dimensions_fallback(self) -> None:
+        erg = plot_engine.dag_auswerten(
+            {"T": [300.0, 320.0]},
+            [{"name": "inv_T", "ausdruck": "T ** -1", "einheit": "1/K"}],
+            basis_einheiten={"T": "K"},
+            ureg=None,
+        )
+        self.assertEqual(erg["einheiten"]["inv_T"], "1/K")
+        self.assertAlmostEqual(erg["werte"]["inv_T"][0], 1.0 / 300.0)
+
+    def test_soll7_unbezogene_nan_spalte_verschluckt_keinen_rechenfehler(self) -> None:
+        with self.assertRaises(plot_engine.PlotFehler):
+            plot_engine.dag_auswerten(
+                {"x": [0.0], "ungenutzt": [float("nan")]},
+                [{"name": "inv_x", "ausdruck": "1 / x"}],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

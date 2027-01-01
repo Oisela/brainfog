@@ -71,7 +71,14 @@ CELL_REF_RE = re.compile(r"^([A-Za-z]+)")
 
 MAX_METADATEN_ZEILEN = 30
 MAX_XLSX_XML_BYTES = 32 * 1024 * 1024
+MAX_XLSX_GESAMT_BYTES = 50 * 1024 * 1024
+MAX_XLSX_EINTRAEGE = 256
+MAX_XLSX_SPALTEN = 1024
 VORSCHAU_ZEILEN = 8
+MAX_FORMEL_LAENGE = 512
+MAX_AST_TIEFE = 32
+MAX_AST_KNOTEN = 128
+MAX_EXPONENT = 100.0
 
 DEFEKT_TOKENS = {
     "nan",
@@ -550,27 +557,40 @@ def pruefe_einheiten_kompatibel(einheit_a: str, einheit_b: str, ureg: Any = None
 class _Dim:
     """Compact dimensional algebra fallback used when Pint is not installed."""
 
-    _BASIS_MAP: dict[str, dict[str, float]] = {
-        "m": {"L": 1.0}, "cm": {"L": 1.0}, "mm": {"L": 1.0}, "um": {"L": 1.0}, "nm": {"L": 1.0}, "km": {"L": 1.0},
-        "s": {"T": 1.0}, "ms": {"T": 1.0}, "us": {"T": 1.0}, "ns": {"T": 1.0}, "min": {"T": 1.0}, "h": {"T": 1.0},
-        "kg": {"M": 1.0}, "g": {"M": 1.0}, "mg": {"M": 1.0},
-        "K": {"Th": 1.0}, "delta_degC": {"Th": 1.0}, "delta_degF": {"Th": 1.0},
-        "A": {"I": 1.0}, "mA": {"I": 1.0}, "uA": {"I": 1.0},
-        "V": {"M": 1.0, "L": 2.0, "T": -3.0, "I": -1.0},
-        "mV": {"M": 1.0, "L": 2.0, "T": -3.0, "I": -1.0},
-        "kV": {"M": 1.0, "L": 2.0, "T": -3.0, "I": -1.0},
-        "Hz": {"T": -1.0}, "kHz": {"T": -1.0}, "MHz": {"T": -1.0}, "GHz": {"T": -1.0},
-        "N": {"M": 1.0, "L": 1.0, "T": -2.0},
-        "J": {"M": 1.0, "L": 2.0, "T": -2.0},
-        "W": {"M": 1.0, "L": 2.0, "T": -3.0},
-        "Ohm": {"M": 1.0, "L": 2.0, "T": -3.0, "I": -2.0},
-        "rad": {"Ang": 1.0}, "deg": {"Ang": 1.0}, "degree": {"Ang": 1.0}, "radian": {"Ang": 1.0},
+    _BASIS_MAP: dict[str, tuple[dict[str, float], float]] = {
+        "m": ({"L": 1.0}, 1.0), "cm": ({"L": 1.0}, 1e-2), "mm": ({"L": 1.0}, 1e-3),
+        "um": ({"L": 1.0}, 1e-6), "nm": ({"L": 1.0}, 1e-9), "km": ({"L": 1.0}, 1e3),
+        "s": ({"T": 1.0}, 1.0), "ms": ({"T": 1.0}, 1e-3), "us": ({"T": 1.0}, 1e-6),
+        "ns": ({"T": 1.0}, 1e-9), "min": ({"T": 1.0}, 60.0), "h": ({"T": 1.0}, 3600.0),
+        "kg": ({"M": 1.0}, 1.0), "g": ({"M": 1.0}, 1e-3), "mg": ({"M": 1.0}, 1e-6),
+        "K": ({"Th": 1.0}, 1.0), "delta_degC": ({"Th": 1.0}, 1.0), "delta_degF": ({"Th": 1.0}, 5.0 / 9.0),
+        "A": ({"I": 1.0}, 1.0), "mA": ({"I": 1.0}, 1e-3), "uA": ({"I": 1.0}, 1e-6),
+        "V": ({"M": 1.0, "L": 2.0, "T": -3.0, "I": -1.0}, 1.0),
+        "mV": ({"M": 1.0, "L": 2.0, "T": -3.0, "I": -1.0}, 1e-3),
+        "kV": ({"M": 1.0, "L": 2.0, "T": -3.0, "I": -1.0}, 1e3),
+        "Hz": ({"T": -1.0}, 1.0), "kHz": ({"T": -1.0}, 1e3), "MHz": ({"T": -1.0}, 1e6), "GHz": ({"T": -1.0}, 1e9),
+        "N": ({"M": 1.0, "L": 1.0, "T": -2.0}, 1.0),
+        "J": ({"M": 1.0, "L": 2.0, "T": -2.0}, 1.0),
+        "W": ({"M": 1.0, "L": 2.0, "T": -3.0}, 1.0),
+        "Ohm": ({"M": 1.0, "L": 2.0, "T": -3.0, "I": -2.0}, 1.0),
+        "rad": ({"Ang": 1.0}, 1.0), "radian": ({"Ang": 1.0}, 1.0), "radians": ({"Ang": 1.0}, 1.0),
+        "deg": ({"Ang": 1.0}, math.pi / 180.0), "degree": ({"Ang": 1.0}, math.pi / 180.0),
+        "degrees": ({"Ang": 1.0}, math.pi / 180.0),
     }
 
-    def __init__(self, exp: dict[str, float], offset: str | None = None, name: str = "") -> None:
+    def __init__(
+        self,
+        exp: dict[str, float],
+        offset: str | None = None,
+        name: str = "",
+        faktor: float = 1.0,
+        bekannt: bool = True,
+    ) -> None:
         self.exp = {k: v for k, v in exp.items() if abs(v) > 1e-12}
         self.offset = offset
         self.name = name
+        self.faktor = faktor
+        self.bekannt = bekannt
 
     def ist_dimensionslos(self) -> bool:
         return self.offset is None and not self.exp
@@ -611,12 +631,14 @@ def _parse_dim_fallback(einheit: str) -> _Dim:
     if s in ("degF", "fahrenheit"):
         return _Dim({"Th": 1.0}, offset="degF", name="degF")
     if s in _Dim._BASIS_MAP:
-        return _Dim(dict(_Dim._BASIS_MAP[s]), name=s)
+        b_exp, b_fak = _Dim._BASIS_MAP[s]
+        return _Dim(dict(b_exp), name=s, faktor=b_fak, bekannt=True)
 
     # Parse simple products/quotients/powers like `m/s^2` or `1/K`.
     exp: dict[str, float] = {}
+    faktor = 1.0
+    bekannt = True
     sign = 1.0
-    pos = 0
     tokens = re.split(r"([*/])", s)
     for tok in tokens:
         tok = tok.strip()
@@ -637,12 +659,14 @@ def _parse_dim_fallback(einheit: str) -> _Dim:
             base, power = tok, 1.0
         base = base.strip()
         if base in _Dim._BASIS_MAP:
-            for k, v in _Dim._BASIS_MAP[base].items():
+            b_exp, b_fak = _Dim._BASIS_MAP[base]
+            for k, v in b_exp.items():
                 exp[k] = exp.get(k, 0.0) + sign * power * v
+            faktor *= b_fak ** (sign * power)
         else:
             exp[base] = exp.get(base, 0.0) + sign * power
-        pos += 1
-    return _Dim(exp, name=s)
+            bekannt = False
+    return _Dim(exp, name=s, faktor=faktor, bekannt=bekannt)
 
 
 # ---------------------------------------------------------------------------
@@ -668,17 +692,56 @@ def _spalten_buchstaben_zu_index(ref: str) -> int:
     idx = 0
     for ch in m.group(1).upper():
         idx = idx * 26 + (ord(ch) - ord("A") + 1)
+        if idx > MAX_XLSX_SPALTEN:
+            raise PlotFehler(
+                f"XLSX-Spaltenreferenz `{ref}` überschreitet das Limit ({MAX_XLSX_SPALTEN} Spalten)."
+            )
     return idx - 1
 
 
+def _pruefe_xlsx_zip_grenzen(pfad: Path) -> None:
+    """Enforces ZIP bomb & structure limits before openpyxl or stdlib XML parsing."""
+    try:
+        zf = zipfile.ZipFile(pfad, "r")
+    except zipfile.BadZipFile as exc:
+        raise PlotFehler(f"Ungültige XLSX-Datei {pfad.name!r}: {exc}") from exc
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_XLSX_EINTRAEGE:
+            raise PlotFehler(
+                f"XLSX-Archiv enthält zu viele Einträge ({len(infos)} > {MAX_XLSX_EINTRAEGE})."
+            )
+        gesamt = 0
+        namen: set[str] = set()
+        for info in infos:
+            namen.add(info.filename)
+            if info.file_size > MAX_XLSX_XML_BYTES:
+                raise PlotFehler(
+                    f"XLSX-Eintrag `{info.filename}` überschreitet das Größenlimit ({MAX_XLSX_XML_BYTES} Bytes)."
+                )
+            gesamt += info.file_size
+            if gesamt > MAX_XLSX_GESAMT_BYTES:
+                raise PlotFehler(
+                    f"XLSX-Archiv überschreitet die zulässige Gesamtgröße ({MAX_XLSX_GESAMT_BYTES} Bytes)."
+                )
+        if "xl/workbook.xml" not in namen:
+            raise PlotFehler(f"Ungültige XLSX-Datei {pfad.name!r}: `xl/workbook.xml` fehlt.")
+
+
 def _lese_zip_xml_begrenzt(zf: zipfile.ZipFile, name: str) -> bytes:
-    info = zf.getinfo(name)
+    try:
+        info = zf.getinfo(name)
+    except KeyError as exc:
+        raise PlotFehler(f"XLSX-Eintrag `{name}` fehlt im Archiv.") from exc
     if info.file_size > MAX_XLSX_XML_BYTES:
         raise PlotFehler(f"XLSX-Eintrag `{name}` überschreitet das Größenlimit ({MAX_XLSX_XML_BYTES} Bytes).")
     with zf.open(info, "r") as stream:
         data = stream.read(MAX_XLSX_XML_BYTES + 1)
     if len(data) > MAX_XLSX_XML_BYTES:
         raise PlotFehler(f"XLSX-Eintrag `{name}` überschreitet das Größenlimit.")
+    upper = data[:4096].upper()
+    if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
+        raise PlotFehler(f"XML-DTD/ENTITY in XLSX-Eintrag `{name}` ist aus Sicherheitsgründen verboten.")
     return data
 
 
@@ -752,6 +815,8 @@ def _lese_xlsx_matrix_stdlib(pfad: Path, blatt: str | None = None) -> tuple[list
                     continue
                 ref = c_el.attrib.get("r", "")
                 col_idx = _spalten_buchstaben_zu_index(ref) if ref else next_col
+                if col_idx >= MAX_XLSX_SPALTEN:
+                    raise PlotFehler(f"XLSX-Zeile überschreitet das Spaltenlimit ({MAX_XLSX_SPALTEN}).")
                 next_col = col_idx + 1
                 max_col = max(max_col, col_idx)
                 ctype = c_el.attrib.get("t", "")
@@ -774,6 +839,7 @@ def _lese_xlsx_matrix_stdlib(pfad: Path, blatt: str | None = None) -> tuple[list
 
 
 def _lese_xlsx_matrix(pfad: Path, blatt: str | None = None) -> tuple[list[str], str, list[list[str]]]:
+    _pruefe_xlsx_zip_grenzen(pfad)
     try:
         import openpyxl  # type: ignore
     except ImportError:
@@ -1119,6 +1185,10 @@ def parse_formel_ast(
     """Strictly parses a declarative formula without eval/exec/compile using an AST whitelist."""
     if not isinstance(ausdruck, str) or not ausdruck.strip():
         raise PlotFehler("Formelausdruck darf nicht leer sein.")
+    if len(ausdruck) > MAX_FORMEL_LAENGE:
+        raise PlotFehler(
+            f"Formelausdruck überschreitet das Längenlimit ({len(ausdruck)} > {MAX_FORMEL_LAENGE} Zeichen)."
+        )
     if any(c in ausdruck for c in ("\n", "\r", "\0", ";")):
         raise PlotFehler(f"Unzulässige Steuerzeichen im Formelausdruck: {ausdruck!r}")
     if "__" in ausdruck:
@@ -1143,23 +1213,30 @@ def parse_formel_ast(
 
     try:
         tree = ast.parse(norm, mode="eval")
-    except SyntaxError as exc:
-        raise PlotFehler(f"Syntaxfehler im Formelausdruck {ausdruck!r}: {exc.msg}") from exc
+    except (SyntaxError, RecursionError) as exc:
+        raise PlotFehler(f"Ungültiger Formelausdruck {ausdruck!r}: {exc}") from exc
 
     abhaengigkeiten: set[str] = set()
-
-    def _pruefe(node: ast.AST) -> None:
+    stack: list[tuple[ast.AST, int]] = [(tree, 0)]
+    knoten = 0
+    while stack:
+        node, tiefe = stack.pop()
+        knoten += 1
+        if knoten > MAX_AST_KNOTEN:
+            raise PlotFehler(f"Formelausdruck überschreitet das Knotenlimit ({MAX_AST_KNOTEN}).")
+        if tiefe > MAX_AST_TIEFE:
+            raise PlotFehler(f"Formelausdruck überschreitet die maximale Verschachtelungstiefe ({MAX_AST_TIEFE}).")
         if isinstance(node, ast.Expression):
-            _pruefe(node.body)
+            stack.append((node.body, tiefe + 1))
         elif isinstance(node, ast.BinOp):
             if not isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow)):
                 raise PlotFehler(f"Unzulässiger Operator im Ausdruck: {type(node.op).__name__}")
-            _pruefe(node.left)
-            _pruefe(node.right)
+            stack.append((node.right, tiefe + 1))
+            stack.append((node.left, tiefe + 1))
         elif isinstance(node, ast.UnaryOp):
             if not isinstance(node.op, (ast.UAdd, ast.USub)):
                 raise PlotFehler(f"Unzulässiger unärer Operator: {type(node.op).__name__}")
-            _pruefe(node.operand)
+            stack.append((node.operand, tiefe + 1))
         elif isinstance(node, ast.Constant):
             if isinstance(node.value, bool) or not isinstance(node.value, (int, float)) or not math.isfinite(node.value):
                 raise PlotFehler(f"Nur endliche Zahlenkonstanten sind erlaubt (bekam {node.value!r}).")
@@ -1167,10 +1244,10 @@ def parse_formel_ast(
             if not isinstance(node.ctx, ast.Load):
                 raise PlotFehler("Zuweisungen sind in Formeln verboten.")
             if node.id in ref_map or node.id in ERLAUBTE_KONSTANTEN:
-                return
+                continue
             if node.id in bekannte_variablen:
                 abhaengigkeiten.add(node.id)
-                return
+                continue
             raise PlotFehler(f"Unbekannte Variable `{node.id}` im Ausdruck {ausdruck!r}.")
         elif isinstance(node, ast.Call):
             if not isinstance(node.func, ast.Name) or node.func.id not in ERLAUBTE_FUNKTIONEN:
@@ -1178,11 +1255,10 @@ def parse_formel_ast(
                 raise PlotFehler(f"Funktionsaufruf `{fname}` ist außerhalb der Whitelist und verboten.")
             if len(node.args) != 1 or node.keywords:
                 raise PlotFehler(f"Funktion `{node.func.id}` erwartet genau ein Positionsargument.")
-            _pruefe(node.args[0])
+            stack.append((node.args[0], tiefe + 1))
         else:
             raise PlotFehler(f"Unzulässiges AST-Konstrukt im Formelausdruck: {type(node).__name__}")
 
-    _pruefe(tree)
     return tree, abhaengigkeiten, refs_gefunden
 
 
@@ -1226,9 +1302,20 @@ def sortiere_dag_topologisch(
     return [geparst[n] for n in sortiert]
 
 
-def _eval_dim_ast_pint(node: ast.AST, env: dict[str, Any], ureg: Any) -> Any:
+def _extrahiere_konstante_zahl(node: ast.AST) -> float | None:
+    """Extracts a numeric constant including unary +/- (e.g. `T ** -1`)."""
+    if isinstance(node, ast.Constant) and not isinstance(node.value, bool) and isinstance(node.value, (int, float)):
+        return float(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        inner = _extrahiere_konstante_zahl(node.operand)
+        if inner is not None:
+            return inner if isinstance(node.op, ast.UAdd) else -inner
+    return None
+
+
+def _eval_dim_ast_pint(node: ast.AST, env: dict[str, Any], ureg: Any, skalen: dict[int, float]) -> Any:
     if isinstance(node, ast.Expression):
-        return _eval_dim_ast_pint(node.body, env, ureg)
+        return _eval_dim_ast_pint(node.body, env, ureg, skalen)
     if isinstance(node, ast.Constant):
         return ureg.Quantity(float(node.value), "dimensionless")
     if isinstance(node, ast.Name):
@@ -1236,16 +1323,19 @@ def _eval_dim_ast_pint(node: ast.AST, env: dict[str, Any], ureg: Any) -> Any:
             return ureg.Quantity(ERLAUBTE_KONSTANTEN[node.id], "dimensionless")
         return env[node.id]
     if isinstance(node, ast.UnaryOp):
-        v = _eval_dim_ast_pint(node.operand, env, ureg)
+        v = _eval_dim_ast_pint(node.operand, env, ureg, skalen)
         return +v if isinstance(node.op, ast.UAdd) else -v
     if isinstance(node, ast.BinOp):
-        l = _eval_dim_ast_pint(node.left, env, ureg)
-        r = _eval_dim_ast_pint(node.right, env, ureg)
+        l = _eval_dim_ast_pint(node.left, env, ureg, skalen)
+        r = _eval_dim_ast_pint(node.right, env, ureg, skalen)
         try:
-            if isinstance(node.op, ast.Add):
-                return l + r
-            if isinstance(node.op, ast.Sub):
-                return l - r
+            if isinstance(node.op, (ast.Add, ast.Sub)):
+                res = (l + r) if isinstance(node.op, ast.Add) else (l - r)
+                if l.units != r.units:
+                    fak = float(ureg.Quantity(1.0, r.units).to(l.units).magnitude)
+                    if abs(fak - 1.0) > 1e-12:
+                        skalen[id(node.right)] = fak
+                return res
             if isinstance(node.op, ast.Mult):
                 return l * r
             if isinstance(node.op, ast.Div):
@@ -1253,18 +1343,25 @@ def _eval_dim_ast_pint(node: ast.AST, env: dict[str, Any], ureg: Any) -> Any:
             if isinstance(node.op, ast.Pow):
                 if not r.dimensionless:
                     raise PlotFehler("Exponent muss dimensionslos sein.")
-                return l ** float(r.magnitude)
+                p_val = float(r.magnitude)
+                if abs(p_val) > MAX_EXPONENT:
+                    raise PlotFehler(f"Exponent {p_val} überschreitet das Limit (±{MAX_EXPONENT}).")
+                return l ** p_val
         except PlotFehler:
             raise
         except Exception as exc:
             raise PlotFehler(f"Dimensionsfehler im Formel-DAG: {exc}") from exc
     if isinstance(node, ast.Call):
         fn = node.func.id  # type: ignore[attr-defined]
-        arg = _eval_dim_ast_pint(node.args[0], env, ureg)
+        arg = _eval_dim_ast_pint(node.args[0], env, ureg, skalen)
         try:
             if fn in ("sin", "cos", "tan"):
                 if not (arg.dimensionless or arg.is_compatible_with("rad")):
                     raise PlotFehler(f"Funktion `{fn}` erwartet Winkel (rad/deg) oder dimensionslose Größe.")
+                if not arg.dimensionless:
+                    fak = float(ureg.Quantity(1.0, arg.units).to("rad").magnitude)
+                    if abs(fak - 1.0) > 1e-12:
+                        skalen[id(node.args[0])] = fak
                 return ureg.Quantity(1.0, "dimensionless")
             if fn in ("exp", "log", "log10"):
                 if not arg.dimensionless:
@@ -1281,9 +1378,22 @@ def _eval_dim_ast_pint(node: ast.AST, env: dict[str, Any], ureg: Any) -> Any:
     raise PlotFehler("Unbekannter AST-Knoten bei der Dimensionsprüfung.")
 
 
-def _eval_dim_ast_fallback(node: ast.AST, env: dict[str, _Dim]) -> _Dim:
+def _skala_fallback(von: _Dim, zu: _Dim) -> float:
+    if von.exp != zu.exp or von.offset != zu.offset:
+        raise PlotFehler(f"Inkompatible Einheiten: {von.als_einheit_str()!r} vs. {zu.als_einheit_str()!r}")
+    if von.name == zu.name or abs(von.faktor - zu.faktor) <= 1e-12 * max(abs(zu.faktor), 1.0):
+        return 1.0
+    if not (von.bekannt and zu.bekannt):
+        raise PlotFehler(
+            f"Einheitenumrechnung von {von.als_einheit_str()!r} nach {zu.als_einheit_str()!r} "
+            "erfordert `pint`."
+        )
+    return von.faktor / zu.faktor
+
+
+def _eval_dim_ast_fallback(node: ast.AST, env: dict[str, _Dim], skalen: dict[int, float]) -> _Dim:
     if isinstance(node, ast.Expression):
-        return _eval_dim_ast_fallback(node.body, env)
+        return _eval_dim_ast_fallback(node.body, env, skalen)
     if isinstance(node, ast.Constant):
         return _Dim({})
     if isinstance(node, ast.Name):
@@ -1291,56 +1401,70 @@ def _eval_dim_ast_fallback(node: ast.AST, env: dict[str, _Dim]) -> _Dim:
             return _Dim({})
         return env[node.id]
     if isinstance(node, ast.UnaryOp):
-        v = _eval_dim_ast_fallback(node.operand, env)
+        v = _eval_dim_ast_fallback(node.operand, env, skalen)
         if v.offset is not None and isinstance(node.op, ast.USub):
             raise PlotFehler(f"Negation einer Offset-Temperatur ({v.offset}) ist unzulässig.")
         return v
     if isinstance(node, ast.BinOp):
-        l = _eval_dim_ast_fallback(node.left, env)
-        r = _eval_dim_ast_fallback(node.right, env)
+        l = _eval_dim_ast_fallback(node.left, env, skalen)
+        r = _eval_dim_ast_fallback(node.right, env, skalen)
         if isinstance(node.op, ast.Add):
             if l.offset and r.offset:
                 raise PlotFehler(f"Addition zweier Offset-Temperaturen ({l.offset} + {r.offset}) ist unzulässig.")
             if l.exp != r.exp:
                 raise PlotFehler(f"Inkompatible Einheiten bei Addition: {l.als_einheit_str()!r} + {r.als_einheit_str()!r}")
-            return _Dim(dict(l.exp), offset=l.offset or r.offset)
+            if not l.offset and not r.offset:
+                fak = _skala_fallback(r, l)
+                if abs(fak - 1.0) > 1e-12:
+                    skalen[id(node.right)] = fak
+            return _Dim(dict(l.exp), offset=l.offset or r.offset, name=l.name, faktor=l.faktor, bekannt=l.bekannt)
         if isinstance(node.op, ast.Sub):
             if l.offset and r.offset:
                 if l.offset != r.offset:
                     raise PlotFehler(f"Unterschiedliche Offset-Temperaturen: {l.offset} - {r.offset}")
-                return _Dim({"Th": 1.0}, offset=None, name=f"delta_{l.offset}")
+                return _Dim({"Th": 1.0}, offset=None, name=f"delta_{l.offset}", faktor=1.0, bekannt=True)
             if l.exp != r.exp:
                 raise PlotFehler(f"Inkompatible Einheiten bei Subtraktion: {l.als_einheit_str()!r} - {r.als_einheit_str()!r}")
-            return _Dim(dict(l.exp), offset=l.offset)
+            if not l.offset and not r.offset:
+                fak = _skala_fallback(r, l)
+                if abs(fak - 1.0) > 1e-12:
+                    skalen[id(node.right)] = fak
+            return _Dim(dict(l.exp), offset=l.offset, name=l.name, faktor=l.faktor, bekannt=l.bekannt)
         if isinstance(node.op, ast.Mult):
             if l.offset or r.offset:
                 raise PlotFehler("Multiplikation mit Offset-Temperatur (degC/degF) ist unzulässig; bitte zuerst in K umrechnen.")
             out = dict(l.exp)
             for k, v in r.exp.items():
                 out[k] = out.get(k, 0.0) + v
-            return _Dim(out)
+            return _Dim(out, faktor=l.faktor * r.faktor, bekannt=l.bekannt and r.bekannt)
         if isinstance(node.op, ast.Div):
             if l.offset or r.offset:
                 raise PlotFehler("Division mit Offset-Temperatur (degC/degF) ist unzulässig; bitte zuerst in K umrechnen.")
             out = dict(l.exp)
             for k, v in r.exp.items():
                 out[k] = out.get(k, 0.0) - v
-            return _Dim(out)
+            return _Dim(out, faktor=l.faktor / r.faktor, bekannt=l.bekannt and r.bekannt)
         if isinstance(node.op, ast.Pow):
             if not r.ist_dimensionslos():
                 raise PlotFehler("Exponent muss dimensionslos sein.")
             if l.offset:
                 raise PlotFehler("Potenzierung einer Offset-Temperatur (degC/degF) ist unzulässig.")
-            if not isinstance(node.right, ast.Constant):
-                raise PlotFehler("Exponent mit Einheit muss eine Konstante sein.")
-            p = float(node.right.value)  # type: ignore[arg-type]
-            return _Dim({k: v * p for k, v in l.exp.items()})
+            p = _extrahiere_konstante_zahl(node.right)
+            if p is None:
+                if not l.ist_dimensionslos():
+                    raise PlotFehler("Exponent mit Einheit muss eine Konstante sein.")
+                return _Dim({})
+            if abs(p) > MAX_EXPONENT:
+                raise PlotFehler(f"Exponent {p} überschreitet das Limit (±{MAX_EXPONENT}).")
+            return _Dim({k: v * p for k, v in l.exp.items()}, faktor=l.faktor ** p, bekannt=l.bekannt)
     if isinstance(node, ast.Call):
         fn = node.func.id  # type: ignore[attr-defined]
-        arg = _eval_dim_ast_fallback(node.args[0], env)
+        arg = _eval_dim_ast_fallback(node.args[0], env, skalen)
         if fn in ("sin", "cos", "tan"):
             if not (arg.ist_dimensionslos() or arg.ist_winkel()):
                 raise PlotFehler(f"Funktion `{fn}` erwartet Winkel (rad/deg) oder dimensionslose Größe.")
+            if arg.ist_winkel() and abs(arg.faktor - 1.0) > 1e-12:
+                skalen[id(node.args[0])] = arg.faktor
             return _Dim({})
         if fn in ("exp", "log", "log10"):
             if not arg.ist_dimensionslos():
@@ -1349,7 +1473,7 @@ def _eval_dim_ast_fallback(node: ast.AST, env: dict[str, _Dim]) -> _Dim:
         if fn == "sqrt":
             if arg.offset:
                 raise PlotFehler("`sqrt` auf Offset-Temperatur ist unzulässig.")
-            return _Dim({k: v * 0.5 for k, v in arg.exp.items()})
+            return _Dim({k: v * 0.5 for k, v in arg.exp.items()}, faktor=arg.faktor ** 0.5, bekannt=arg.bekannt)
         if fn == "abs":
             return arg
     raise PlotFehler("Unbekannter AST-Knoten bei der Dimensionsprüfung.")
@@ -1360,14 +1484,15 @@ def pruefe_dag_dimensionen(
     spalten_einheiten: dict[str, str],
     ref_einheiten: dict[tuple[str, str], str] | None = None,
     ureg: Any = None,
+    skalen_out: dict[int, float] | None = None,
 ) -> dict[str, str]:
-    """Validates dimensional consistency across the entire DAG and returns resolved units."""
+    """Validates dimensional consistency across the entire DAG and populates scale conversions."""
     ref_einh = ref_einheiten or {}
+    skalen = skalen_out if skalen_out is not None else {}
     ergebnis_einheiten = dict(spalten_einheiten)
 
     if ureg is not None:
         env: dict[str, Any] = {}
-        # Use distinct finite probe values so `T2 - T1` never cancels to 0.
         for idx, (col, einh) in enumerate(spalten_einheiten.items(), start=1):
             norm = _normiere_einheit_token(einh)
             env[col] = ureg.Quantity(10.0 + idx * 3.0, norm if norm else "dimensionless")
@@ -1377,9 +1502,8 @@ def pruefe_dag_dimensionen(
 
         for eintrag, tree, _, _ in sortiert:
             name = str(eintrag["name"]).strip()
-            q = _eval_dim_ast_pint(tree, env, ureg)
+            q = _eval_dim_ast_pint(tree, env, ureg, skalen)
             berechnet = "" if q.dimensionless else f"{q.units:~P}".replace(" ", "")
-            # Pint pretty-prints `Δ°C` for delta_degC; normalize to ASCII Pint token.
             berechnet_str = "" if q.dimensionless else str(q.units)
             if berechnet_str == "delta_degree_Celsius":
                 berechnet_str = "delta_degC"
@@ -1390,8 +1514,13 @@ def pruefe_dag_dimensionen(
             deklariert = str(eintrag.get("einheit") or "").strip()
             if deklariert:
                 pruefe_einheiten_kompatibel(berechnet_str, deklariert, ureg=ureg)
+                ziel_norm = _normiere_einheit_token(deklariert)
+                if not q.dimensionless and ziel_norm:
+                    fak = float(ureg.Quantity(1.0, q.units).to(ziel_norm).magnitude)
+                    if abs(fak - 1.0) > 1e-12:
+                        skalen[id(tree)] = fak
                 ergebnis_einheiten[name] = deklariert
-                env[name] = ureg.Quantity(10.0, _normiere_einheit_token(deklariert))
+                env[name] = ureg.Quantity(10.0, ziel_norm if ziel_norm else "dimensionless")
             else:
                 ergebnis_einheiten[name] = berechnet_str or berechnet
                 env[name] = q
@@ -1403,13 +1532,17 @@ def pruefe_dag_dimensionen(
 
     for eintrag, tree, _, _ in sortiert:
         name = str(eintrag["name"]).strip()
-        dim = _eval_dim_ast_fallback(tree, env_fb)
+        dim = _eval_dim_ast_fallback(tree, env_fb, skalen)
         berechnet_str = dim.als_einheit_str()
         deklariert = str(eintrag.get("einheit") or "").strip()
         if deklariert:
             pruefe_einheiten_kompatibel(berechnet_str, deklariert, ureg=None)
+            ziel_dim = _parse_dim_fallback(deklariert)
+            fak = _skala_fallback(dim, ziel_dim)
+            if abs(fak - 1.0) > 1e-12:
+                skalen[id(tree)] = fak
             ergebnis_einheiten[name] = deklariert
-            env_fb[name] = _parse_dim_fallback(deklariert)
+            env_fb[name] = ziel_dim
         else:
             ergebnis_einheiten[name] = berechnet_str
             env_fb[name] = dim
@@ -1460,121 +1593,174 @@ class _Dual:
         return _Dual(self.val * inv, g)
 
     def __pow__(self, other: _Dual) -> _Dual:
-        val = self.val ** other.val
-        if not math.isfinite(val):
-            raise PlotFehler("Nicht-endliches Ergebnis bei Potenzierung im Formel-DAG.")
+        if abs(other.val) > MAX_EXPONENT:
+            raise PlotFehler(f"Exponent {other.val} überschreitet das Limit (±{MAX_EXPONENT}).")
+        if self.val < 0.0 and other.val != int(other.val):
+            raise PlotFehler("Negative Basis mit nicht-ganzzahligem Exponenten ist im Formel-DAG unzulässig.")
+        if self.val == 0.0 and other.val <= 0.0:
+            raise PlotFehler("Null mit nicht-positivem Exponenten ist im Formel-DAG unzulässig.")
+        try:
+            val = self.val ** other.val
+        except (OverflowError, ZeroDivisionError, ValueError) as exc:
+            raise PlotFehler(f"Rechenfehler bei Potenzierung im Formel-DAG: {exc}") from exc
+        if isinstance(val, complex) or not math.isfinite(val):
+            raise PlotFehler("Nicht-endliches oder komplexes Ergebnis bei Potenzierung im Formel-DAG.")
         g: dict[str, float] = {}
         for k in set(self.grad) | set(other.grad):
             da = self.grad.get(k, 0.0)
             db = other.grad.get(k, 0.0)
             term = 0.0
             if da != 0.0:
-                term += other.val * (self.val ** (other.val - 1.0)) * da
+                if self.val == 0.0 and other.val < 1.0:
+                    raise PlotFehler("Ableitung von 0^p mit p < 1 ist nicht endlich.")
+                try:
+                    d_pow = self.val ** (other.val - 1.0)
+                except (OverflowError, ZeroDivisionError, ValueError) as exc:
+                    raise PlotFehler(f"Rechenfehler bei Ableitung der Potenz: {exc}") from exc
+                if isinstance(d_pow, complex) or not math.isfinite(d_pow):
+                    raise PlotFehler("Nicht-endliche Ableitung bei Potenzierung im Formel-DAG.")
+                term += other.val * d_pow * da
             if db != 0.0:
                 if self.val <= 0.0:
                     raise PlotFehler("Basis <= 0 bei variablem Exponenten im Formel-DAG.")
                 term += val * math.log(self.val) * db
+            if not math.isfinite(term):
+                raise PlotFehler("Überlauf bei Fehlerfortpflanzung der Potenzierung.")
             g[k] = term
         return _Dual(val, g)
 
 
 def _dual_funktion(fn: str, arg: _Dual) -> _Dual:
     x = arg.val
-    if fn == "sin":
-        val, deriv = math.sin(x), math.cos(x)
-    elif fn == "cos":
-        val, deriv = math.cos(x), -math.sin(x)
-    elif fn == "tan":
-        c = math.cos(x)
-        if abs(c) < 1e-15:
-            raise PlotFehler("Polstelle bei `tan` im Formel-DAG.")
-        val, deriv = math.tan(x), 1.0 / (c * c)
-    elif fn == "exp":
-        val = math.exp(x)
-        deriv = val
-    elif fn == "log":
-        if x <= 0.0:
-            raise PlotFehler("`log` erfordert strikt positive Argumente.")
-        val, deriv = math.log(x), 1.0 / x
-    elif fn == "log10":
-        if x <= 0.0:
-            raise PlotFehler("`log10` erfordert strikt positive Argumente.")
-        val, deriv = math.log10(x), 1.0 / (x * math.log(10.0))
-    elif fn == "sqrt":
-        if x < 0.0:
-            raise PlotFehler("`sqrt` erfordert nicht-negative Argumente.")
-        val = math.sqrt(x)
-        deriv = 0.5 / val if val > 0.0 else 0.0
-    elif fn == "abs":
-        val = abs(x)
-        deriv = 1.0 if x > 0.0 else (-1.0 if x < 0.0 else 0.0)
-    else:
-        raise PlotFehler(f"Unbekannte Funktion `{fn}`.")
+    try:
+        if fn == "sin":
+            val, deriv = math.sin(x), math.cos(x)
+        elif fn == "cos":
+            val, deriv = math.cos(x), -math.sin(x)
+        elif fn == "tan":
+            c = math.cos(x)
+            if abs(c) < 1e-15:
+                raise PlotFehler("Polstelle bei `tan` im Formel-DAG.")
+            val, deriv = math.tan(x), 1.0 / (c * c)
+        elif fn == "exp":
+            val = math.exp(x)
+            deriv = val
+        elif fn == "log":
+            if x <= 0.0:
+                raise PlotFehler("`log` erfordert strikt positive Argumente.")
+            val, deriv = math.log(x), 1.0 / x
+        elif fn == "log10":
+            if x <= 0.0:
+                raise PlotFehler("`log10` erfordert strikt positive Argumente.")
+            val, deriv = math.log10(x), 1.0 / (x * math.log(10.0))
+        elif fn == "sqrt":
+            if x < 0.0:
+                raise PlotFehler("`sqrt` erfordert nicht-negative Argumente.")
+            val = math.sqrt(x)
+            deriv = 0.5 / val if val > 0.0 else 0.0
+        elif fn == "abs":
+            val = abs(x)
+            deriv = 1.0 if x > 0.0 else (-1.0 if x < 0.0 else 0.0)
+        else:
+            raise PlotFehler(f"Unbekannte Funktion `{fn}`.")
+    except PlotFehler:
+        raise
+    except (OverflowError, ZeroDivisionError, ValueError) as exc:
+        raise PlotFehler(f"Rechenfehler bei `{fn}({x})`: {exc}") from exc
+    if not (math.isfinite(val) and math.isfinite(deriv)):
+        raise PlotFehler(f"Nicht-endliches Ergebnis bei `{fn}({x})`.")
     return _Dual(val, {k: deriv * v for k, v in arg.grad.items()})
 
 
-def _eval_dual_ast(node: ast.AST, env: dict[str, _Dual]) -> _Dual:
+def _eval_dual_ast(node: ast.AST, env: dict[str, _Dual], skalen: dict[int, float] | None = None) -> _Dual:
     if isinstance(node, ast.Expression):
-        return _eval_dual_ast(node.body, env)
-    if isinstance(node, ast.Constant):
-        return _Dual(float(node.value))  # type: ignore[arg-type]
-    if isinstance(node, ast.Name):
+        res = _eval_dual_ast(node.body, env, skalen)
+    elif isinstance(node, ast.Constant):
+        res = _Dual(float(node.value))  # type: ignore[arg-type]
+    elif isinstance(node, ast.Name):
         if node.id in ERLAUBTE_KONSTANTEN:
-            return _Dual(ERLAUBTE_KONSTANTEN[node.id])
-        return env[node.id]
-    if isinstance(node, ast.UnaryOp):
-        v = _eval_dual_ast(node.operand, env)
-        return +v if isinstance(node.op, ast.UAdd) else -v
-    if isinstance(node, ast.BinOp):
-        l = _eval_dual_ast(node.left, env)
-        r = _eval_dual_ast(node.right, env)
+            res = _Dual(ERLAUBTE_KONSTANTEN[node.id])
+        else:
+            res = env[node.id]
+    elif isinstance(node, ast.UnaryOp):
+        v = _eval_dual_ast(node.operand, env, skalen)
+        res = +v if isinstance(node.op, ast.UAdd) else -v
+    elif isinstance(node, ast.BinOp):
+        l = _eval_dual_ast(node.left, env, skalen)
+        r = _eval_dual_ast(node.right, env, skalen)
         if isinstance(node.op, ast.Add):
-            return l + r
-        if isinstance(node.op, ast.Sub):
-            return l - r
-        if isinstance(node.op, ast.Mult):
-            return l * r
-        if isinstance(node.op, ast.Div):
-            return l / r
-        if isinstance(node.op, ast.Pow):
-            return l ** r
-    if isinstance(node, ast.Call):
-        return _dual_funktion(node.func.id, _eval_dual_ast(node.args[0], env))  # type: ignore[attr-defined]
-    raise PlotFehler("Unzulässiger AST-Knoten bei der Formelauswertung.")
+            res = l + r
+        elif isinstance(node.op, ast.Sub):
+            res = l - r
+        elif isinstance(node.op, ast.Mult):
+            res = l * r
+        elif isinstance(node.op, ast.Div):
+            res = l / r
+        elif isinstance(node.op, ast.Pow):
+            res = l ** r
+        else:
+            raise PlotFehler("Unzulässiger binärer Operator.")
+    elif isinstance(node, ast.Call):
+        res = _dual_funktion(node.func.id, _eval_dual_ast(node.args[0], env, skalen))  # type: ignore[attr-defined]
+    else:
+        raise PlotFehler("Unzulässiger AST-Knoten bei der Formelauswertung.")
+
+    if skalen and id(node) in skalen:
+        res = res * _Dual(skalen[id(node)])
+    return res
 
 
-def _eval_uncertainties_ast(node: ast.AST, env: dict[str, Any], umath: Any) -> Any:
-    if isinstance(node, ast.Expression):
-        return _eval_uncertainties_ast(node.body, env, umath)
-    if isinstance(node, ast.Constant):
-        return float(node.value)  # type: ignore[arg-type]
-    if isinstance(node, ast.Name):
-        if node.id in ERLAUBTE_KONSTANTEN:
-            return ERLAUBTE_KONSTANTEN[node.id]
-        return env[node.id]
-    if isinstance(node, ast.UnaryOp):
-        v = _eval_uncertainties_ast(node.operand, env, umath)
-        return +v if isinstance(node.op, ast.UAdd) else -v
-    if isinstance(node, ast.BinOp):
-        l = _eval_uncertainties_ast(node.left, env, umath)
-        r = _eval_uncertainties_ast(node.right, env, umath)
-        if isinstance(node.op, ast.Add):
-            return l + r
-        if isinstance(node.op, ast.Sub):
-            return l - r
-        if isinstance(node.op, ast.Mult):
-            return l * r
-        if isinstance(node.op, ast.Div):
-            return l / r
-        if isinstance(node.op, ast.Pow):
-            return l ** r
-    if isinstance(node, ast.Call):
-        fn = node.func.id  # type: ignore[attr-defined]
-        arg = _eval_uncertainties_ast(node.args[0], env, umath)
-        if fn == "abs":
-            return abs(arg)
-        return getattr(umath, fn)(arg)
-    raise PlotFehler("Unzulässiger AST-Knoten.")
+def _eval_uncertainties_ast(
+    node: ast.AST,
+    env: dict[str, Any],
+    umath: Any,
+    skalen: dict[int, float] | None = None,
+) -> Any:
+    try:
+        if isinstance(node, ast.Expression):
+            res = _eval_uncertainties_ast(node.body, env, umath, skalen)
+        elif isinstance(node, ast.Constant):
+            res = float(node.value)  # type: ignore[arg-type]
+        elif isinstance(node, ast.Name):
+            if node.id in ERLAUBTE_KONSTANTEN:
+                res = ERLAUBTE_KONSTANTEN[node.id]
+            else:
+                res = env[node.id]
+        elif isinstance(node, ast.UnaryOp):
+            v = _eval_uncertainties_ast(node.operand, env, umath, skalen)
+            res = +v if isinstance(node.op, ast.UAdd) else -v
+        elif isinstance(node, ast.BinOp):
+            l = _eval_uncertainties_ast(node.left, env, umath, skalen)
+            r = _eval_uncertainties_ast(node.right, env, umath, skalen)
+            if isinstance(node.op, ast.Add):
+                res = l + r
+            elif isinstance(node.op, ast.Sub):
+                res = l - r
+            elif isinstance(node.op, ast.Mult):
+                res = l * r
+            elif isinstance(node.op, ast.Div):
+                res = l / r
+            elif isinstance(node.op, ast.Pow):
+                r_nom = float(getattr(r, "nominal_value", r))
+                if abs(r_nom) > MAX_EXPONENT:
+                    raise PlotFehler(f"Exponent {r_nom} überschreitet das Limit (±{MAX_EXPONENT}).")
+                res = l ** r
+            else:
+                raise PlotFehler("Unzulässiger binärer Operator.")
+        elif isinstance(node, ast.Call):
+            fn = node.func.id  # type: ignore[attr-defined]
+            arg = _eval_uncertainties_ast(node.args[0], env, umath, skalen)
+            res = abs(arg) if fn == "abs" else getattr(umath, fn)(arg)
+        else:
+            raise PlotFehler("Unzulässiger AST-Knoten.")
+    except PlotFehler:
+        raise
+    except (OverflowError, ZeroDivisionError, ValueError, TypeError) as exc:
+        raise PlotFehler(f"Rechenfehler bei Unsicherheitsfortpflanzung: {exc}") from exc
+
+    if skalen and id(node) in skalen:
+        res = res * skalen[id(node)]
+    return res
 
 
 def berechne_typ_b_unsicherheit(werte: list[float], eintraege: list[dict[str, Any]]) -> list[float]:
@@ -1643,7 +1829,10 @@ def dag_auswerten(
     sortiert = sortiere_dag_topologisch(derived, basis_spalten, bekannte_refs)
 
     spalten_einheiten = {k: str((basis_einheiten or {}).get(k, "")) for k in basis_spalten}
-    alle_einheiten = pruefe_dag_dimensionen(sortiert, spalten_einheiten, ref_einheiten=ref_einheiten, ureg=ureg)
+    skalen: dict[int, float] = {}
+    alle_einheiten = pruefe_dag_dimensionen(
+        sortiert, spalten_einheiten, ref_einheiten=ref_einheiten, ureg=ureg, skalen_out=skalen
+    )
 
     n_rows = len(next(iter(basis_daten.values()))) if basis_daten else 0
     u_a_map: dict[str, list[float]] = {
@@ -1700,7 +1889,7 @@ def dag_auswerten(
             for col in basis_spalten:
                 unc_env[col] = basis_daten[col][i]
 
-        for eintrag, tree, _, _ in sortiert:
+        for eintrag, tree, deps, _ in sortiert:
             name = str(eintrag["name"]).strip()
             if name not in werte_map:
                 werte_map[name] = []
@@ -1708,21 +1897,15 @@ def dag_auswerten(
                 u_b_map[name] = []
                 u_c_map[name] = []
 
-            if any(not math.isfinite(dual_env[c].val) for c in basis_spalten if c in dual_env):
-                # Check only columns actually referenced by this node via evaluation guard below.
-                pass
-            try:
-                res = _eval_dual_ast(tree, dual_env)
-            except PlotFehler:
-                # If a referenced input cell is NaN/defective, propagate NaN cleanly instead of crashing.
-                if any(not math.isfinite(d.val) for d in dual_env.values()):
-                    werte_map[name].append(float("nan"))
-                    u_a_map[name].append(float("nan"))
-                    u_b_map[name].append(float("nan"))
-                    u_c_map[name].append(float("nan"))
-                    dual_env[name] = _Dual(float("nan"))
-                    continue
-                raise
+            # Only propagate NaN when an actually referenced dependency of this node is non-finite.
+            if any(d in dual_env and not math.isfinite(dual_env[d].val) for d in deps):
+                werte_map[name].append(float("nan"))
+                u_a_map[name].append(float("nan"))
+                u_b_map[name].append(float("nan"))
+                u_c_map[name].append(float("nan"))
+                dual_env[name] = _Dual(float("nan"))
+                continue
+            res = _eval_dual_ast(tree, dual_env, skalen=skalen)
 
             if not math.isfinite(res.val):
                 werte_map[name].append(float("nan"))
@@ -1739,7 +1922,7 @@ def dag_auswerten(
             # Correlated precursor fit propagation: J * Sigma * J^T (or uncertainties.correlated_values).
             var_fit = 0.0
             if hat_unc and unc_env is not None and umath_mod is not None and vf:
-                u_res = _eval_uncertainties_ast(tree, unc_env, umath_mod)
+                u_res = _eval_uncertainties_ast(tree, unc_env, umath_mod, skalen=skalen)
                 unc_env[name] = u_res
                 std_fit = float(getattr(u_res, "std_dev", 0.0))
                 var_fit = std_fit * std_fit
@@ -1973,6 +2156,23 @@ def _figure_hook_pruefen(
         )
 
 
+def waehle_unsicherheit_spalte(
+    spalten: dict[str, Any],
+    dag_u_c: dict[str, list[float]],
+    kopf: list[str],
+    daten: list[list[float]],
+    wert_key: str,
+    err_key: str,
+) -> list[float] | None:
+    """Prefers combined Type-A+B `dag_u_c` for `spalten[wert_key]` so `type_b` is never dropped when `dx`/`dy` is set."""
+    ziel = spalten.get(wert_key)
+    if ziel and ziel in dag_u_c and any(math.isfinite(u) and u > 0.0 for u in dag_u_c[ziel]):
+        return dag_u_c[ziel]
+    if spalten.get(err_key):
+        return spalte_extrahieren(kopf, daten, spalten[err_key])
+    return None
+
+
 def plot_ausfuehren(
     projekt_root: Path,
     spec_rel: str,
@@ -2127,12 +2327,8 @@ def plot_ausfuehren(
 
         x_alle = _hole_spalte(spalten["x"])
         y_alle = _hole_spalte(spalten["y"]) if spalten.get("y") else None
-        dx_alle = _hole_spalte(spalten["dx"]) if spalten.get("dx") else (
-            dag_erg["u_c"].get(spalten["x"]) if any(u > 0 for u in dag_erg["u_c"].get(spalten["x"], [])) else None
-        )
-        dy_alle = _hole_spalte(spalten["dy"]) if spalten.get("dy") else (
-            dag_erg["u_c"].get(spalten["y"]) if spalten.get("y") and any(u > 0 for u in dag_erg["u_c"].get(spalten["y"], [])) else None
-        )
+        dx_alle = waehle_unsicherheit_spalte(spalten, dag_erg["u_c"], kopf, daten, "x", "dx")
+        dy_alle = waehle_unsicherheit_spalte(spalten, dag_erg["u_c"], kopf, daten, "y", "dy") if spalten.get("y") else None
 
         ausgeschlossen_idx = {int(e["index"]) for e in (spec.get("excluded_points") or [])}
         for idx in ausgeschlossen_idx:
