@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
+import { version as APP_VERSION } from "../../package.json";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
 import { Zeile } from "../einstellungen/Zeile";
 import { EINSTELLUNGEN_EN, ORTE_EN, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
-import { feedbackTeilenAn, setzeFeedbackTeilen } from "../feedback/teilen";
+import {
+  baueOeffentlichenGithubLink,
+  ermittleOs,
+  feedbackTeilenAn,
+  setzeFeedbackTeilen,
+} from "../feedback/teilen";
 import { ANSICHTEN } from "../layout/ansichten";
+import { linkOeffnen } from "../link/oeffnen";
 import { feedbackListe, type FeedbackEintrag } from "../einstellungen/befehle";
 import { ansichtText, ART_NAME, fehlerText, STATUS, teileFeedbacks, zeitpunktText } from "../einstellungen/meldungen";
 import { SEITEN } from "../einstellungen/seiten";
@@ -75,6 +82,28 @@ function FeedbackZeile({ f, jetzt }: { f: FeedbackEintrag; jetzt: Date }) {
             {f.titel}
           </summary>
           <p>{f.text ?? f.titel}</p>
+          {f.extern && (
+            <p>
+              <button
+                type="button"
+                className="verweis"
+                data-testid="feedback-github-link"
+                onClick={() => {
+                  const url = baueOeffentlichenGithubLink({
+                    art: f.art,
+                    text: f.text ?? f.titel,
+                    ansicht: f.ansicht,
+                    version: APP_VERSION,
+                    os: ermittleOs(),
+                    sprache,
+                  });
+                  void linkOeffnen(url).catch(() => {});
+                }}
+              >
+                {uebersetze(sprache, "Auf GitHub öffnen", "Open on GitHub")}
+              </button>
+            </p>
+          )}
         </details>
       </td>
       <td className="klein gedaempft">{bezugText(f, sprache)}</td>

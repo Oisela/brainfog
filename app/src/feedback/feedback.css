@@ -455,6 +455,14 @@
   font-size: var(--t-xs);
   line-height: var(--lh-xs);
 }
+.feedback-github-bestaetigung {
+  gap: var(--s2);
+}
+.feedback-github-titel {
+  margin: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
 
 /* Straight aligned footer: status left, compact buttons right. */
 .feedback-fuss {

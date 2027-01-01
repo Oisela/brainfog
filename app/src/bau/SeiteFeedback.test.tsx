@@ -3,7 +3,10 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import type { FeedbackEintrag } from "../einstellungen/befehle";
+import { linkOeffnen } from "../link/oeffnen";
 import { FeedbackListe, FeedbackTeilenEinstellung } from "./SeiteFeedback";
+
+vi.mock("../link/oeffnen", () => ({ linkOeffnen: vi.fn(async () => undefined) }));
 
 // Own entry, so the release editing the real list does not break this test.
 vi.mock("../neu/neuigkeiten", () => ({
@@ -61,17 +64,28 @@ describe("FeedbackListe als Tabelle", () => {
     act(() => root.unmount());
   });
 
-  it("marks external public feedback visibly without changing private entries", async () => {
+  it("marks external public feedback visibly and offers an Open on GitHub link only for external entries", async () => {
+    vi.mocked(linkOeffnen).mockClear();
     const ziel = document.createElement("div");
     const root = createRoot(ziel);
     const eintraege = [
-      fb("ext", "2026-11-12T10:00:00+01:00", "neu", { extern: true }),
+      fb("ext", "2026-11-12T10:00:00+01:00", "neu", { extern: true, art: "fehler", text: "Öffentlicher Hinweis" }),
       fb("priv", "2026-11-11T10:00:00+01:00", "neu"),
     ];
     await act(async () => root.render(<FeedbackListe liste={eintraege} jetzt={new Date(2026, 10, 12, 12)} />));
     const zeilen = [...ziel.querySelectorAll("tbody tr")];
     expect(zeilen[0].textContent).toContain("Öffentlich");
     expect(zeilen[1].textContent).not.toContain("Öffentlich");
+
+    const githubKnopf = zeilen[0].querySelector<HTMLButtonElement>('[data-testid="feedback-github-link"]');
+    expect(githubKnopf).not.toBeNull();
+    expect(zeilen[1].querySelector('[data-testid="feedback-github-link"]')).toBeNull();
+
+    await act(async () => githubKnopf!.click());
+    expect(linkOeffnen).toHaveBeenCalledTimes(1);
+    const url = vi.mocked(linkOeffnen).mock.calls[0][0];
+    expect(url).toContain("https://github.com/Oisela/brainfog/issues/new?");
+    expect(new URL(url).searchParams.get("title")).toContain("[bf-extern]");
     act(() => root.unmount());
   });
 });
