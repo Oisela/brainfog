@@ -1235,7 +1235,8 @@ fn naechste_vorab_stufe(
 
 /// On a prepared sheet the next stage of the part is uncovered (or walked through when already
 /// pre-opened by backward fading) instead of a line being written (LZ1); the order says what now
-/// stands open. `None` without a prepared sheet.
+/// stands open and gives the tile/line pointer steps (`brett_block`) so the tutor highlights the
+/// lines synchronously (Karte 3443). `None` without a prepared sheet.
 #[allow(clippy::too_many_arguments)]
 fn vorab_zeile(
     vault: &Vault,
@@ -1262,12 +1263,17 @@ fn vorab_zeile(
     } else {
         b
     };
+    let zeilen: Vec<&Zeile> = offen.iter().filter_map(|id| b.zeile(*id)).collect();
+    let weg = (!zeilen.is_empty())
+        .then(|| zeitdruck_weg(vault, brett, &b, &zeilen))
+        .transpose()?;
     Ok(Some(vorab_auftrag(
         l,
         s,
         t,
         &loesung::beschreibe(&b, &offen),
         !aufdecken,
+        weg.as_deref(),
         ansatz_satz,
     )))
 }
@@ -1278,6 +1284,7 @@ fn vorab_auftrag(
     t: Option<usize>,
     offen: &str,
     voroffen: bool,
+    weg: Option<&str>,
     ansatz_satz: Option<&str>,
 ) -> String {
     let was = if offen.is_empty() {
@@ -1291,6 +1298,15 @@ fn vorab_auftrag(
     } else {
         format!("Auf dem Lösungsblatt ist jetzt die nächste Stufe offen:\n{offen}")
     };
+    let zeigen = match weg {
+        Some(w) if !w.is_empty() => format!(
+            "{w} Vergleich die Zeilen kurz mit seiner Rechnung; zeig mit \
+             `loesungsblatt_hinweis` an der Zeile, wo etwas zusätzlich zu erklären ist."
+        ),
+        _ => "Sag in ein, zwei Sätzen, was diese Zeilen tun, und vergleich sie mit seiner \
+              Rechnung; zeig mit `loesungsblatt_hinweis` an der Zeile, wo etwas zu erklären ist."
+            .to_string(),
+    };
     let sein = match ansatz_satz {
         Some(text) => format!(
             " Der erste Satz deiner Antwort sagt, was an seinem Ansatz stimmt. Sein Ansatz \
@@ -1300,11 +1316,9 @@ fn vorab_auftrag(
         None => String::new(),
     };
     format!(
-        "Weiter bei {punkt}. {was}\nSag in ein, zwei Sätzen, was diese Zeilen tun, und \
-         vergleich sie mit seiner Rechnung; zeig mit `loesungsblatt_hinweis` an der Zeile, wo \
-         etwas zu erklären ist. Theorie kommt neben das Blatt, nie hinein. Schreib keine Kachel \
-         `rechnung` und keine Zeile aufs Blatt: Die Lösung steht schon dort; nur wenn du ihm \
-         entgegenkommen willst, ersetz eine Zeile an ihrer Stelle (`ersetzt`, `herkunft` \
+        "Weiter bei {punkt}. {was}\n{zeigen} Theorie kommt neben das Blatt, nie hinein. Schreib \
+         keine Kachel `rechnung` und keine Zeile aufs Blatt: Die Lösung steht schon dort; nur wenn \
+         du ihm entgegenkommen willst, ersetz eine Zeile an ihrer Stelle (`ersetzt`, `herkunft` \
          `tutor_hinweis`). Nimm niemals einen nächsten Rechenschritt vorweg und deck nichts auf, \
          bevor er ihn gerechnet oder ausdrücklich um Hilfe gebeten hat. Dann halte an. \
          {modus}{sein}",
@@ -1650,7 +1664,19 @@ pub fn naechster_auftrag_vorschau(
             let sein = ansatz(&seit, &l.plan, s, t);
             let a = if let Some(b) = vorab(vault, brett)? {
                 let (ids, aufdecken) = naechste_vorab_stufe(&b, &l, s, t, &seit);
-                vorab_auftrag(&l, s, t, &loesung::beschreibe(&b, &ids), !aufdecken, sein)
+                let zeilen: Vec<&Zeile> = ids.iter().filter_map(|id| b.zeile(*id)).collect();
+                let weg = (!zeilen.is_empty())
+                    .then(|| zeitdruck_weg(vault, brett, &b, &zeilen))
+                    .transpose()?;
+                vorab_auftrag(
+                    &l,
+                    s,
+                    t,
+                    &loesung::beschreibe(&b, &ids),
+                    !aufdecken,
+                    weg.as_deref(),
+                    sein,
+                )
             } else {
                 zeile_auftrag(&l, s, t, erste, sein)
             };
@@ -2647,7 +2673,7 @@ pub fn nochmal(vault: &Vault, brett: &str) -> Result<String> {
                 .unwrap_or_default() as usize,
         ),
         _ if vorab(vault, brett)?.is_some() => {
-            vorab_auftrag(&l, s, t, "", false, ansatz(&seit, &l.plan, s, t))
+            vorab_auftrag(&l, s, t, "", false, None, ansatz(&seit, &l.plan, s, t))
         }
         _ => {
             let weiter = seit.iter().filter(|e| tat(e) == Some("weiter")).count();

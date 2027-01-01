@@ -6693,3 +6693,47 @@ fn aufdecken_klick_nach_voroffenem_weiter_wiederholt_stufe_nicht() {
     assert!(a3.contains("a = b"), "must advance to stage 2, got: {a3}");
     assert!(!a3.contains("dF = -S"), "must not repeat stage 1: {a3}");
 }
+
+/// Karte 3443: uncovering or walking through lines on a prepared solution sheet via `weiter` (and
+/// its prefetch preview) instructs the tutor to emit a `brett_block` with `kachel`, exact 0-based
+/// `zeile` indices, and `zeiger` `farbe` so the sheet highlights in sync with the explanation.
+#[test]
+fn weiter_on_prepared_sheet_includes_brett_block_pointer_sync() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, false, false);
+    let p = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+
+    // Enter 1a.
+    weiter(&v, &b.kopf.id, um()).unwrap();
+    // Preview of next Weiter must carry the synchronized pointer order and match actual Weiter.
+    let (_, vorschau) = naechster_auftrag_vorschau(&v, &b.kopf.id)
+        .unwrap()
+        .expect("preview expected");
+    assert!(
+        vorschau.contains("brett_block")
+            && vorschau.contains("`kachel`")
+            && vorschau.contains("`zeile`")
+            && vorschau.contains("`zeiger` `farbe`"),
+        "preview missing pointer sync: {vorschau}"
+    );
+    let auftrag = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert_eq!(auftrag, vorschau);
+
+    // Pre-opened VollBeispiel stages also carry the synchronized pointer order.
+    let neu_plan = plan_fuer(&v, &w, &format!("Thema: neu\n{}", loesung::tests::ANTWORT)).unwrap();
+    let bv = beginne(&v, &w, &neu_plan, um()).unwrap();
+    weiter(&v, &bv.kopf.id, um()).unwrap();
+    let (_, v_voll) = naechster_auftrag_vorschau(&v, &bv.kopf.id)
+        .unwrap()
+        .expect("VollBeispiel preview expected");
+    let a_voll = weiter(&v, &bv.kopf.id, um()).unwrap();
+    assert_eq!(a_voll, v_voll);
+    assert!(
+        a_voll.contains("brett_block")
+            && a_voll.contains("`kachel`")
+            && a_voll.contains("`zeile`")
+            && a_voll.contains("`zeiger` `farbe`"),
+        "VollBeispiel weiter order missing pointer sync: {a_voll}"
+    );
+}
