@@ -12,7 +12,7 @@ import type { ErklaerDrehbuchSchritt } from "../../../typen/ErklaerDrehbuchSchri
 import type { ErklaerFrage } from "../../../typen/ErklaerFrage";
 import type { ErklaerVorbereitung } from "../../../typen/ErklaerVorbereitung";
 import { gezeigtesBrett } from "../buehne/zustand";
-import { offeneDatei, type FreiErgebnis, type FreiKontext } from "../tutor/frei/api";
+import { meldeErklaerOrtLeser, offeneDatei, type ErklaerOrt, type FreiErgebnis, type FreiKontext } from "../tutor/frei/api";
 import { mitUebungLiveBlick } from "../liveblick/uebungBruecke";
 import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 import { freiSteuerung } from "../tutor/frei/steuerung";
@@ -51,6 +51,17 @@ export interface ProbeBitte {
   breite?: number;
   hoehe?: number;
   t: string;
+}
+
+/** A `wb_befehl` event delivered via `erklaer_proben_offen({ plan })` on `VERLAUF_EREIGNIS` (Karte 3323). */
+export interface ErklaerBefehlEvent {
+  art?: string;
+  plan: string;
+  punkt?: number;
+  zeile?: number;
+  tafel: string;
+  befehle: Befehl[];
+  t?: string;
 }
 
 /** The stream of a turn; while preparing, `gelesen` is a source just read (K4b), `aktion` live activity (LZ1), `modell` the running model (T6p), `lebt` a stream heartbeat (LV1982) and `verbrauch` AI token usage (#3103). */
@@ -121,6 +132,8 @@ export const lektionApi = {
   abschnitte: (plan: string) => invoke<ErklaerAbschnitt[]>("erklaer_abschnitte", { plan }),
   vorbereitung: (plan: string, geplant: number) => invoke<ErklaerVorbereitung>("erklaer_stand", { plan, geplant }),
   probenOffen: () => invoke<ProbeBitte[]>("erklaer_proben_offen"),
+  /** Live `wb_befehl` events for `plan` delivered over the existing `erklaer_proben_offen` command (Karte 3323). */
+  befehle: (plan: string) => invoke<ErklaerBefehlEvent[]>("erklaer_proben_offen", { plan }),
 };
 
 /** VH1: the runs the core logs; their list, and the way back after a reload or a restart. */
@@ -562,10 +575,15 @@ export function usePlanStand(brett: string | null, api: BrettApi = tauriBrettApi
     void plan.lies(brett);
     let aus = false;
     let weg: (() => void) | undefined;
-    api.beiVerlauf(() => void plan.lies(brett)).then(
-      (w) => (aus ? w() : (weg = w)),
-      () => {},
-    );
+    api
+      .beiVerlauf(() => {
+        void plan.lies(brett);
+        void liefereErklaerBefehle(brett);
+      })
+      .then(
+        (w) => (aus ? w() : (weg = w)),
+        () => {},
+      );
     return () => {
       aus = true;
       weg?.();
@@ -616,6 +634,7 @@ export function abonniereDran(l: () => void): () => void {
 export function kontext(brett: string): FreiKontext {
   const sicht = gezeigtesBrett();
   const struktur = planKontextText(planOrt.stand());
+  const erklaer_ort = abspiel.ort(brett);
   return mitUebungLiveBlick({
     ansicht: "tutor",
     fach: null,
@@ -626,6 +645,7 @@ export function kontext(brett: string): FreiKontext {
     tafel_offen: hansKachelBus.standFuer("tutor").offen,
     vorlesen_an: leiste.zustand().vorlesen || liveModus.zustand().an,
     ...(struktur ? { struktur } : {}),
+    ...(erklaer_ort ? { erklaer_ort } : {}),
   });
 }
 
@@ -989,6 +1009,17 @@ export const abspiel = {
   sende(tafel: string, befehle: Befehl[]) {
     sende(tafel, befehle);
   },
+  /** Active prepared-lesson coordinates `{ plan, punkt, zeile }` for live `erklaer_befehl`, or `null` (Karte 3323). */
+  ort(brett: string): ErklaerOrt | null {
+    const a = abspiele.get(brett);
+    if (!a || a.punkt === null) return null;
+    const ab = abschnittVon(a);
+    if (!ab || a.zeile < 0 || a.zeile >= ab.drehbuch.length) return null;
+    const st = plan.stand(brett);
+    const planId = st?.abschnitte ?? st?.plan ?? a.seitenast?.plan ?? null;
+    if (!planId) return null;
+    return { plan: planId, punkt: a.punkt, zeile: a.zeile };
+  },
   /** The tafel the played lesson on `brett` speaks about now, so "Zum Schritt" finds its tile. */
   tafel: (brett: string): string | null => abspiele.get(brett)?.tafel ?? null,
   /** Paused `(plan, punkt, zeile)` coordinates during an active side-question branch, or `null`. */
@@ -1033,6 +1064,9 @@ export const abspiel = {
     kacheln.clear();
     kachelEl.clear();
     gestoppteBretter.clear();
+    geseheneBefehle.clear();
+    befehlLaufend.clear();
+    befehlNochmal.clear();
     if (legeFehler.size > 0) {
       legeFehler.clear();
       for (const l of fehlerHoerer) l();
@@ -1043,6 +1077,52 @@ export const abspiel = {
     }
   },
 };
+
+meldeErklaerOrtLeser((brett) => abspiel.ort(brett));
+
+const geseheneBefehle = new Set<string>();
+const befehlLaufend = new Map<string, boolean>();
+const befehlNochmal = new Map<string, boolean>();
+
+function befehlSchluessel(ev: ErklaerBefehlEvent, idx: number): string {
+  return `${ev.plan}|${ev.tafel}|${ev.punkt ?? ""}|${ev.zeile ?? ""}|#${idx}|${ev.t ?? JSON.stringify(ev.befehle)}`;
+}
+
+/** Fetches `wb_befehl` events for the active prepared lesson on `brett` and forwards each new one once via `abspiel.sende` (Karte 3323). */
+export async function liefereErklaerBefehle(brett: string): Promise<void> {
+  const ort = abspiel.ort(brett);
+  const st = plan.stand(brett);
+  const planId = ort?.plan ?? st?.abschnitte ?? st?.plan ?? null;
+  if (!planId || !abspiele.has(brett)) return;
+  if (befehlLaufend.get(planId)) {
+    befehlNochmal.set(planId, true);
+    return;
+  }
+  befehlLaufend.set(planId, true);
+  try {
+    const liste = await lektionApi.befehle(planId).catch(() => []);
+    if (!Array.isArray(liste)) return;
+    for (let i = 0; i < liste.length; i++) {
+      const ev = liste[i];
+      if (!ev || (ev.art && ev.art !== "wb_befehl") || typeof ev.tafel !== "string" || !Array.isArray(ev.befehle) || ev.befehle.length === 0) {
+        continue;
+      }
+      if (ort && typeof ev.punkt === "number" && typeof ev.zeile === "number" && (ev.punkt !== ort.punkt || ev.zeile !== ort.zeile)) {
+        continue;
+      }
+      if (!kacheln.has(ev.tafel)) continue;
+      const key = befehlSchluessel(ev, i);
+      if (geseheneBefehle.has(key)) continue;
+      geseheneBefehle.add(key);
+      abspiel.sende(ev.tafel, ev.befehle);
+    }
+  } finally {
+    befehlLaufend.delete(planId);
+    if (befehlNochmal.delete(planId)) {
+      void liefereErklaerBefehle(brett);
+    }
+  }
+}
 
 /**
  * The built sections of the preparation `abschnitte` play on `brett` (0.8.9, H5), those before step

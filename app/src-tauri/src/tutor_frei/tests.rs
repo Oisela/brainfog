@@ -81,6 +81,7 @@ fn the_context_keeps_a_plain_word_and_real_objects_only() {
         vorlesen_an: None,
         karte: None,
         uebung_liveblick: None,
+        erklaer_ort: None,
         begleit: None,
         grenze: None,
         modell: None,
@@ -5803,4 +5804,146 @@ fn idx05_tutor_kasten_mit_auftrag_preserves_art_and_genauigkeit_and_search_budge
     assert_eq!(max_such_runden_fuer(Zweck::Gespraech, false), None);
     assert_eq!(max_such_runden_fuer(Zweck::Vorbereiten, true), None);
     assert_eq!(max_such_runden_fuer(Zweck::Bauen, true), None);
+}
+
+/// Karte 3323 (BF-T18): a prepared lesson side question with `erklaer_ort` injects
+/// `erklaer::befehl::kontext`, provides only the slim `erklaer_befehl` tool (no authoring bloat),
+/// executes `erklaer_befehl` through `TutorKasten` to persist `wb_befehl`, and rejects foreign
+/// plan IDs.
+#[test]
+fn bf_t18_erklaer_ort_injects_context_slim_tool_and_persists_wb_befehl() {
+    use lern_core::dialog::{WerkzeugAufruf, Werkzeugkasten};
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    v.set_device("test").unwrap();
+    let jetzt = Local::now().fixed_offset();
+
+    let brett = bretter::anlegen(&v, "Gauß", None, None, None).unwrap().id;
+    let plan = Id::new().to_string();
+    let neu = lern_core::tafeln::neu(
+        &v,
+        "Elektrisches Feld",
+        lern_core::tafeln::Quelle::Geruest(
+            r#"<div data-schritt="1" data-teil="feld">E-Feld</div>"#,
+        ),
+        None,
+        &[],
+        jetzt,
+    )
+    .unwrap();
+    let tafel = lern_core::tafeln::schreiben(&v, &neu).unwrap().id;
+
+    let schreibe = |e: serde_json::Value| {
+        bretter::protokoll::schreibe(&v, e.as_object().unwrap().clone(), jetzt).unwrap();
+    };
+    schreibe(serde_json::json!({
+        "art": "wb_plan",
+        "brett": brett,
+        "plan": plan,
+        "ablauf": "lektion",
+        "schritte": [{"titel": "Feldlinien"}]
+    }));
+    schreibe(serde_json::json!({
+        "art": "wb_probe",
+        "plan": plan,
+        "tafel": tafel,
+        "schritte": 1,
+        "teile": [{"name": "feld", "ab": 1}],
+        "regler": [],
+        "befunde": []
+    }));
+    schreibe(serde_json::json!({
+        "art": "wb_abschnitt",
+        "plan": plan,
+        "punkt": 0,
+        "tafel": tafel,
+        "drehbuch": [
+            {"satz": "Start.", "befehle": [{"schritt": 1}]},
+            {"satz": "Sieh dir das Feld an."}
+        ]
+    }));
+
+    let mut k = FreiKontext {
+        ansicht: TUTOR.into(),
+        brett: Some(BrettSicht {
+            id: brett.clone(),
+            schritt: Some(0),
+            schritte: 1,
+            kisten: Default::default(),
+        }),
+        erklaer_ort: Some(Box::new(ErklaerOrt {
+            plan: plan.clone(),
+            punkt: 0,
+            zeile: 1,
+        })),
+        ..FreiKontext::default()
+    };
+    erklaer_zwischenfrage(&v, &mut k);
+    assert!(k.erklaer_ort.is_some());
+    let z = k
+        .zwischenfrage
+        .as_deref()
+        .expect("erklaer::befehl::kontext must be injected");
+    for wort in [
+        plan.as_str(),
+        "`punkt` 0",
+        "`zeile` 1",
+        "feld",
+        "erklaer_befehl",
+    ] {
+        assert!(z.contains(wort), "{wort} fehlt in {z}");
+    }
+    let kt = frage_kontext(&v, &k, jetzt);
+    assert!(kt.contains("erklaer_befehl") && kt.contains("feld"), "{kt}");
+
+    let wahl = wahl_fuer_runde(&v, &k, Zweck::Gespraech, &[]);
+    let werkzeuge: Vec<&str> = skills::werkzeuge_von(&wahl)
+        .into_iter()
+        .map(|w| w.name)
+        .collect();
+    assert!(werkzeuge.contains(&"erklaer_befehl"));
+    assert!(!werkzeuge.contains(&"erklaer_bauen"));
+    assert!(!werkzeuge.contains(&"drehbuch_schreiben"));
+
+    let mut kasten = TutorKasten::neu(v.clone(), &wahl, jetzt).unwrap();
+    let antwort = kasten.ausfuehren(&WerkzeugAufruf {
+        id: "t18-1".into(),
+        name: "erklaer_befehl".into(),
+        eingabe: serde_json::json!({
+            "plan": plan,
+            "punkt": 0,
+            "zeile": 1,
+            "befehle": [{"zeige": {"art": "kreis", "teil": "feld"}}]
+        }),
+    });
+    assert!(!antwort.fehler, "erklaer_befehl failed: {}", antwort.text);
+
+    let wb_befehle: Vec<_> = bretter::protokoll::lesen(&v, None)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.get("art").and_then(serde_json::Value::as_str) == Some("wb_befehl"))
+        .collect();
+    assert_eq!(wb_befehle.len(), 1);
+    assert_eq!(wb_befehle[0]["tafel"], tafel.as_str());
+    assert_eq!(wb_befehle[0]["plan"], plan.as_str());
+
+    // Foreign plan IDs must be rejected and cleared without injecting context.
+    let mut fremd = FreiKontext {
+        ansicht: TUTOR.into(),
+        brett: Some(BrettSicht {
+            id: brett,
+            schritt: Some(0),
+            schritte: 1,
+            kisten: Default::default(),
+        }),
+        erklaer_ort: Some(Box::new(ErklaerOrt {
+            plan: Id::new().to_string(),
+            punkt: 0,
+            zeile: 1,
+        })),
+        ..FreiKontext::default()
+    };
+    erklaer_zwischenfrage(&v, &mut fremd);
+    assert!(fremd.erklaer_ort.is_none());
+    assert!(fremd.zwischenfrage.is_none());
 }

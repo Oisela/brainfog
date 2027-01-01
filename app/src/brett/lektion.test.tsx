@@ -12,6 +12,7 @@ import {
   istBrettGestoppt,
   istVorschlag,
   kachelFehler,
+  kontext,
   lektionFenster,
   lektionImChat,
   plan,
@@ -19,9 +20,10 @@ import {
   planWeiter,
   restNeu,
   useLektionImChat,
+  usePlanStand,
   wiederholeKachel,
 } from "./lektion";
-import { tauriBrettApi, useBrett } from "./api";
+import { tauriBrettApi, useBrett, VERLAUF_EREIGNIS } from "./api";
 import { FragenImFenster } from "../tutor/frei/fragen.platz";
 import { LektionFenster } from "./LektionFenster";
 import { StartFenster } from "./StartFenster";
@@ -2969,6 +2971,118 @@ describe("Lektion-Kachel statt leerem Platzhalter (Karte 3478)", () => {
       chat.setze({ satz: null, angehalten: false, spielt: null, halt: false, seitenast: null });
       tutorBrett.setze(null);
       vi.useRealTimers();
+    }
+  });
+
+  it("BF-T18: exports abspiel.ort in FreiKontext and forwards wb_befehl on VERLAUF_EREIGNIS to bruecke.befehl exactly once (Karte 3323)", async () => {
+    const { tauriFreiApi } = await import("../tutor/frei/api");
+    const brett = "B_T18";
+    const planId = "01J0000000000000000000T180";
+    const tafel = "T_T18";
+    let wb: (() => void)[] = [];
+    vi.mocked(listen).mockImplementation(async (name, bei) => {
+      const f = () => (bei as (e: unknown) => void)({ payload: null });
+      if (name === VERLAUF_EREIGNIS) wb.push(f);
+      return () => void (wb = wb.filter((g) => g !== f));
+    });
+
+    const ziel = document.createElement("div");
+    document.body.append(ziel);
+    const root = createRoot(ziel);
+    function StandLaeufer() {
+      usePlanStand(brett);
+      return null;
+    }
+
+    try {
+      befehle.tutor_lektion_stand = () => ({
+        ...planStand("lektion", false),
+        plan: planId,
+        abschnitte: planId,
+      });
+      befehle.tutor_lektion_abschnitt = () => 0;
+      befehle.tutor_frei_frage = () => ({
+        text: "Hier ist das Feld.",
+        abgelehnt: false,
+        kosten_usd: 0,
+        warnungen: [],
+        karten: [],
+        vorhaben: [],
+      });
+
+      const bruecke = { befehl: vi.fn() };
+      abspiel.beginne(brett, [
+        {
+          punkt: 0,
+          tafel,
+          fragen: [],
+          formeln: [],
+          drehbuch: [
+            { satz: "Erster Satz.", befehle: [{ schritt: 1 }] },
+            { satz: "Zweiter Satz.", befehle: [] },
+          ],
+        },
+      ]);
+      const fakeApi = {
+        lesen: async () => ({ id: brett, titel: "Gauß", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] }),
+        anhaengen: async () => ({}),
+      } as never;
+
+      await act(async () => root.render(<StandLaeufer />));
+      await plan.lies(brett);
+      await planWeiter(brett, fakeApi);
+      abspiel.kachel(tafel, bruecke as never);
+      bruecke.befehl.mockClear();
+
+      // abspiel.ort + lektion.ts:kontext + tauriFreiApi.frage all carry erklaer_ort.
+      expect(abspiel.ort(brett)).toEqual({ plan: planId, punkt: 0, zeile: 0 });
+      expect(kontext(brett).erklaer_ort).toEqual({ plan: planId, punkt: 0, zeile: 0 });
+
+      ruf.mockClear();
+      await tauriFreiApi.frage("Was ist das Feld?", { ansicht: "tutor", fach: null, blatt: null, brett: { id: brett, schritt: 0, schritte: 1 } }, () => {});
+      const frageAufruf = ruf.mock.calls.find(([cmd]) => cmd === "tutor_frei_frage");
+      expect((frageAufruf?.[1] as { kontext?: { erklaer_ort?: unknown } })?.kontext?.erklaer_ort).toEqual({
+        plan: planId,
+        punkt: 0,
+        zeile: 0,
+      });
+
+      // VERLAUF_EREIGNIS delivers wb_befehl via erklaer_proben_offen({ plan }) exactly once,
+      // including two events logged within the same second (append-only index in dedup key).
+      const befehl1 = { zeige: { art: "kreis", teil: "feld" } };
+      const befehl2 = { weg: true };
+      const gleicheSekunde = "2026-12-31T23:00:00Z";
+      befehle.erklaer_proben_offen = (args) => {
+        if ((args as { plan?: string } | undefined)?.plan === planId) {
+          return [
+            { art: "wb_befehl", plan: planId, punkt: 0, zeile: 0, tafel, befehle: [befehl1], t: gleicheSekunde },
+            { art: "wb_befehl", plan: planId, punkt: 0, zeile: 0, tafel, befehle: [befehl2], t: gleicheSekunde },
+          ];
+        }
+        return [];
+      };
+
+      expect(wb.length).toBeGreaterThan(0);
+      await act(async () => {
+        wb.forEach((f) => f());
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        wb.forEach((f) => f());
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(bruecke.befehl).toHaveBeenCalledTimes(2);
+      expect(bruecke.befehl).toHaveBeenNthCalledWith(1, befehl1);
+      expect(bruecke.befehl).toHaveBeenNthCalledWith(2, befehl2);
+    } finally {
+      act(() => root.unmount());
+      ziel.remove();
+      vi.mocked(listen).mockImplementation(async () => () => {});
+      abspiel.leere();
+      chat.setze({ satz: null, angehalten: false, spielt: null, halt: false, seitenast: null });
     }
   });
 });
