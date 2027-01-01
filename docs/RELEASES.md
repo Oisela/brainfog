@@ -31,6 +31,25 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.95 (2027-01-01)
+
+Sammel-Release mit Background-Prefetch für 0-ms-Übergänge bei „Weiter“ in Lektionen und Übungen, umfassender englischer Lokalisierung für Whiteboard, Cortex, Fächer, Prüfungen, Lernen & Wiederholen, Notizen, LaTeX, Stimme/Live, Sync, Medien, Dateien, Gehirn, Tutor-Werkstatt, Bau, Inspektor und Bühne, Hauptskriptum-Auswahl in der Planungs-Dateiansicht, synchronem Lösungsblatt-Zeiger und korrigiertem „Weiter“ bei VollBeispiel/Rückwärts-Ausblenden, gehärteten Didaktik-Gates (`FormelGate`, `MasteryBand`, Analogie-Gate), entschlacktem `tutor_uebung` sowie neuen Multi-Turn- und Paritäts-Canaries samt CI-/Lokal-Gate (Linux und Windows). Enthält alle 12 PRs seit `v0.8.94` (`#1380`, `#1382`–`#1391`, `#1393`).
+
+### Neu & Verbessert
+- **Englische Oberflächensprache (`#1384`, `#1385`, `#1387`, `#1393`):** Englische Lokalisierung für Whiteboard-Fläche, Werkzeuge, Stift, Messen, Abdecken sowie Lektions- und Übungsfenster (`#1384`), Cortex-Detail, Fächer, Prüfungen, Lernen & Wiederholen (`#1385`), Notizen, Schreiben/LaTeX, Stimme/Live, Sync, Medien & Dateien (`#1387`) sowie Gehirn, Tutor-Werkstatt, Bau, Inspektor & Bühne (`#1393`).
+- **Tutor-Entschlackung (`#1388`):** `tutor_uebung` verschlankt, Übungs-Turn-Boilerplate zusammengeführt und tote Symbole entfernt.
+
+### Performance
+- **Background-Prefetch (`#1383`):** Lädt den nächsten Lektions- oder Übungsschritt im Hintergrund vor, sodass „Weiter“ ohne Wartezeit (0 ms) weitergeht.
+
+### Behoben
+- **Übungs-Fortschritt & Lösungsblatt-Zeiger (`#1386`, `#1390`):** „Weiter“ überspringt bei VollBeispiel und Rückwärts-Ausblenden keine offenen Schritte mehr (`#1386`), und der Lösungsblatt-Zeiger bleibt bei „Weiter“ zuverlässig synchron (`#1390`).
+- **Planungs-Dateiansicht & Hauptskriptum (`#1380`):** Hauptskriptum in der Planungs-Dateiansicht direkt wählbar und an `planAuftrag` übergeben.
+- **Didaktik-Gates (`#1382`):** `FormelGate`, `MasteryBand` und Analogie-Gate gehärtet.
+
+### Tests & CI
+- **Didaktik-Canaries & Gate (`#1389`, `#1391`):** Live-Tutor Multi-Turn-Canaries D2 und Abo-PC1-Parität D3 ergänzt (`#1389`) sowie CI- und Lokal-Gate `scripts/didaktik-canaries.sh` eingerichtet (`#1391`).
+
 ## v0.8.94 (2027-01-01)
 
 Sammel-Release mit der Neugestaltung von Whiteboard und Übungen (einheitliche Top-Leiste, ein Kachel-Menü, schlanker Tutor-Chat, 2-Spalten-Split mit anpinnbarer Theorie & Schreib-/Lösungsblatt, Unter-Whiteboards pro Aufgabe und semantische Kachel-Farben über alle 8 Themen), spürbar schnellerem Tutor und stabiler Kontextsuche (Fastpath ohne passives Bild-Upgrade, gecachtes Skript-TOC, <10-ms-Pre-Retrieval und cache-stabiles Such-/Lese-Tool-Budget), gestapelten Mehrfach-Zwischenfragen mit Seitenast-Rücksprung-UI, durchgängigen Erklär-Befehlen bei Zwischenfragen, neuem In-App-System-Prüfstand in der Werkstatt sowie Didaktik-Guardrails im Streaming mit gedeckelter Nachbesserung (Linux und Windows). Enthält alle 10 PRs seit `v0.8.93` (`#1367`, `#1370`–`#1378`).

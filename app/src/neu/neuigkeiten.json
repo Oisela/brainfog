@@ -1,4 +1,52 @@
 {
+  "0.8.95": [
+    {
+      "id": "tutor-prefetch-weiter-0895",
+      "titel": "Sofortiges „Weiter“: Hintergrund-Vorabruf für Lektionen & Übungen",
+      "titel_en": "Instant Next: background prefetch for lessons & exercises",
+      "kurz": "Der nächste Schritt lädt im Hintergrund vor – für sofortige Übergänge bei „Weiter“.",
+      "kurz_en": "The next step prefetches in the background for instant transitions on Next.",
+      "satz": "Während du am aktuellen Lektions- oder Übungsschritt arbeitest, bereitet der Tutor den nächsten Schritt bereits im Hintergrund vor – ein Klick auf „Weiter“ springt dadurch ohne spürbare Wartezeit weiter.",
+      "satz_en": "While you work on the current lesson or exercise step, the tutor already prepares the next step in the background so clicking Next advances without noticeable wait time.",
+      "ziel": "tutor",
+      "probier": "Starte eine Lektion oder Übung und klicke nach dem aktuellen Schritt auf „Weiter“, um den sofortigen Übergang zu testen.",
+      "probier_en": "Start a lesson or exercise and click Next after finishing a step to experience the instant transition.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "englische-oberflaeche-komplett-0895",
+      "titel": "Englische Oberfläche für Whiteboard, Cortex, Notizen, Stimme & Werkstatt",
+      "titel_en": "English interface across whiteboard, Cortex, notes, voice & workshop",
+      "kurz": "Whiteboard, Cortex, Notizen, Stimme, Dateien & Werkstatt jetzt auf Englisch nutzbar.",
+      "kurz_en": "Whiteboard, Cortex, notes, voice, files & workshop now localized in English.",
+      "satz": "Whiteboard-Werkzeuge (inklusive Stift, Messen, Abdecken sowie Lektions- und Übungsfenster), Cortex-Detail, Fächer, Prüfungen, Lernen & Wiederholen, Notizen, LaTeX, Stimme/Live, Sync, Dateien, Gehirn, Tutor-Werkstatt, Bau und Inspektor sind jetzt durchgängig auf Englisch lokalisiert.",
+      "satz_en": "Whiteboard tools (including pen, measure, cover mode, and lesson/exercise windows), Cortex detail, subjects, exams, learn & review, notes, LaTeX, voice/live, sync, files, brain, tutor workshop, build view, and inspector are now consistently localized in English.",
+      "ziel": "einstellungen/sprache",
+      "probier": "Wechsle unter Einstellungen › Sprache auf Englisch und stöbere durch Whiteboard, Cortex und Notizen.",
+      "probier_en": "Switch to English in Settings › Language and explore the whiteboard, Cortex, and notes.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "uebung-weiter-loesungsblatt-0895",
+      "titel": "Behoben: „Weiter“ in Übungen & synchroner Lösungsblatt-Zeiger",
+      "titel_en": "Fixed: Exercise Next stepping & synchronized solution-sheet pointer",
+      "satz": "Bei Vollbeispielen und beim Rückwärts-Ausblenden überspringt „Weiter“ keine offenen Schritte mehr, und der Zeiger im Lösungsblatt bleibt bei jedem „Weiter“ sauber synchron.",
+      "satz_en": "In worked examples and backward fading, clicking Next no longer skips open steps, and the solution-sheet pointer stays cleanly in sync on every step.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "plan-hauptskriptum-didaktik-gates-0895",
+      "titel": "Behoben: Hauptskriptum in der Planung & gehärtete Didaktik-Gates",
+      "titel_en": "Fixed: Primary script selection in planning & hardened didactics gates",
+      "satz": "Du kannst in der Dateiansicht des Plan-Assistenten jetzt direkt dein Hauptskriptum wählen, sodass es zuverlässig in den Lernplan einfließt; außerdem greifen die Didaktik-Prüfungen für Formeln, Mastery-Stufen und Analogien deutlich verlässlicher.",
+      "satz_en": "You can now select your primary script directly in the Plan Assistant's file view so it reliably guides your study plan; didactics checks for formulas, mastery bands, and analogies are also significantly more reliable.",
+      "ziel": "heute",
+      "art": "bug"
+    }
+  ],
   "0.8.94": [
     {
       "id": "brett-split-unterboards-farben-0894",
