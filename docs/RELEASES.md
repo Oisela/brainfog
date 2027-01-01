@@ -31,6 +31,18 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.97 (2027-01-01)
+
+Sammel-Release mit Mini-Browser als Whiteboard-Kachel über Tauri Multi-Webview (Windows WebView2 & Linux WebKitGTK), vollständigem Stift-Stack im Live-Blick-Schreibblatt (Handballenerkennung, Druckempfindlichkeit, Coalesced Events & Windows-Ink-Radierer), A/B-Training mit Verständnis-Check und G2/G3-Auswertung in der Lektionsvorbereitung, kompaktem Vorwissen-Check im Freien Tutor, zweisprachigem In-App-Rundgang und interaktivem Lektion-Tutorial über die `?`-Hilfe sowie optionalem öffentlichem GitHub-Issue-Versandweg im Feedback (Linux und Windows). Enthält alle 6 PRs seit `v0.8.96` (`#1408`–`#1413`).
+
+### Neu & Verbessert
+- **Mini-Browser auf dem Whiteboard (`#1410`):** Webseiten lassen sich direkt als Whiteboard-Kachel über Tauri Multi-Webview einbetten, inklusive Unterstützung für Windows WebView2 und Linux WebKitGTK.
+- **Stift-Stack im Live-Blick (`#1411`):** Das Schreibblatt im Live-Blick nutzt den vollständigen Stift-Stack mit Palm Rejection, Druckempfindlichkeit, Coalesced Events und Windows-Ink-Radierer.
+- **A/B-Training mit Verständnis-Check (`#1408`):** Ergänzt Prüffrage, Lösungs-Check, Vorwissen-Häkchen und Lücken-Tags samt G2/G3-Auswertung in der Lektionsvorbereitung.
+- **Vorwissen-Check im Freien Tutor (`#1409`):** Zeigt oben im Steckplatz eine kurze Stichprobe und zwei Grundvoraussetzungen für den passenden Einstieg.
+- **In-App-Rundgang & Lektion-Tutorial (`#1412`):** 4-Schritte-Rundgang und 3-Schritte-Lektion-Tutorial auf Deutsch und Englisch, jederzeit über die `?`-Hilfe abrufbar.
+- **Öffentlicher GitHub-Issue-Versand bei Opt-in (`#1413`):** Optionaler Versandweg im Feedback mit klarem Hinweis und sauberer Trennung zwischen externem Versand und privaten Notizen.
+
 ## v0.8.96 (2027-01-01)
 
 Sammel-Release mit vollständiger englischer Lokalisierung aller Einstellungsseiten, Dialoge und Hauptansichten, einheitlichen `.auswahl`-Segmenten im Probeprüfungs-Startdialog, deduplizierten Gehirn-Sprüngen und aufgeräumter Tutor-Werkstatt-Kopfzeile, bereinigtem Lektions- und Tutor-Verhalten (kein nachträglicher Vorwissen-Zettel bei fertigen Lektionen, bündiges Leisten-Layout, entwirrte Denkfrage, keine internen Vorbereitungs-Prompts im Live-Chat-Verlauf, höheres G3-Stil-Budget), verbesserter Glasbox-Protokollierung (HTTP-Ausgabe-/Thinking-Tokens, `aktive_ansicht` im JSONL-Spiegel, Trennung paralleler KI-Läufe per `lauf_id`) sowie erweitertem UI-Audit mit Matrix-Runner und Flake-Fix (Linux und Windows). Enthält alle 13 PRs seit `v0.8.95` (`#1381`, `#1395`–`#1406`).
