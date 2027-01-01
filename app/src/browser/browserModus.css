@@ -1,0 +1,120 @@
+/* Compact header bar and configuration popover for browser/Tailscale mode (DESIGN.md). */
+
+.browser-banner {
+  position: relative;
+  z-index: var(--z-leiste);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  padding: var(--s1) var(--s4);
+  background: var(--sheet);
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--ink);
+}
+
+.browser-banner-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.browser-banner-status {
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  font-weight: 500;
+}
+
+.browser-banner-version {
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.browser-banner-hinweis {
+  color: var(--muted);
+  min-width: 0;
+}
+
+.browser-banner-aktionen {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: none;
+}
+
+.browser-banner-knopf {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+}
+
+.browser-popover {
+  position: absolute;
+  top: calc(100% + var(--s1));
+  right: 0;
+  z-index: var(--z-schwebend);
+  width: min(92vw, 340px);
+  padding: var(--s3);
+  gap: var(--s3);
+  scrollbar-gutter: auto;
+}
+
+.browser-popover-feld {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.browser-popover-feld > label {
+  font-size: var(--t-xs);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.browser-popover-feld > input {
+  width: 100%;
+  min-width: 0;
+  font-size: var(--t-xs);
+  min-height: var(--knopf-h-klein);
+}
+
+.browser-popover-hinweis {
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+}
+
+.browser-popover-fehler {
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--bad);
+}
+
+.browser-popover-ok {
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--ok);
+}
+
+.browser-popover-fuss {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+
+.browser-popover-fuss > button {
+  min-height: var(--knopf-h-klein);
+  font-size: var(--t-xs);
+}
