@@ -8,14 +8,15 @@ use std::path::Path;
 
 use lern_core::verbindungen::modellcache::{LiveModell, ModellCache};
 use lern_core::verbindungen::{
-    Alt, Tutor, Verbindung, Verbindungen, ART_ABO, ART_API, ART_ELEVENLABS, ART_GOOGLE_API,
-    ART_OPENAI_ABO, ART_OPENAI_API, ART_OPENROUTER, OPENAI_ABO_KONTO,
+    Alt, Tutor, Verbindung, Verbindungen, ART_ABO, ART_API, ART_EIGENER_SERVER, ART_ELEVENLABS,
+    ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API, ART_OPENROUTER, OPENAI_ABO_KONTO,
 };
 use lern_ki_http::{
-    anmeldung_vorbereiten, code_tauschen, gueltiges_token, Anbieter, ChatGptToken, Client,
-    ElevenLabs, ElevenLabsKonfig, Gemini, GeminiKonfig, HttpFehler, Konfig, Modellwahl, OpenAi,
-    OpenAiKonfig, ANMELDUNG_TIMEOUT, AUFWAENDE, AUTH_BASIS_URL, ERST_CLIENT_ID, GEMINI_MODELLE,
-    LEHR_AUFWAND, LIVE_ARTEN, MODELLE, NEU_ANMELDEN, OHNE_KEY, OPENAI_MODELLE, OPENROUTER_MODELLE,
+    adresse_pruefen, anmeldung_vorbereiten, code_tauschen, gueltiges_token, server_modelle,
+    Anbieter, ChatGptToken, Client, ElevenLabs, ElevenLabsKonfig, Gemini, GeminiKonfig, HttpFehler,
+    Konfig, Modellwahl, OpenAi, OpenAiKonfig, ANMELDUNG_TIMEOUT, AUFWAENDE, AUTH_BASIS_URL,
+    ERST_CLIENT_ID, GEMINI_MODELLE, LEHR_AUFWAND, LIVE_ARTEN, MODELLE, NEU_ANMELDEN, OHNE_KEY,
+    OPENAI_MODELLE, OPENROUTER_MODELLE,
 };
 use serde::{Deserialize, Serialize};
 use tauri_plugin_opener::OpenerExt;
@@ -43,6 +44,14 @@ impl ArtWahl {
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         let live = self.live.iter().map(|m| m.id.as_str());
         self.modelle.iter().map(|m| m.id).chain(live)
+    }
+
+    /// Whether its connections can answer (the voice cannot).
+    fn gehirn(&self) -> bool {
+        lern_core::verbindungen::ist_gehirn(
+            self.art,
+            &self.modelle.iter().map(|m| m.id).collect::<Vec<_>>(),
+        )
     }
 }
 
@@ -129,6 +138,12 @@ fn arten_mit(cache: &ModellCache) -> Vec<ArtWahl> {
             OPENROUTER_MODELLE,
             ART_OPENROUTER,
         ),
+        art(
+            ART_EIGENER_SERVER,
+            "Eigener Server (Ollama, OpenAI-kompatibel)",
+            &[],
+            ART_EIGENER_SERVER,
+        ),
         art(ART_ELEVENLABS, "ElevenLabs (Stimme)", &[], ART_ELEVENLABS),
     ];
     if MIT_ABO {
@@ -161,6 +176,9 @@ pub const FREI_AUFWAENDE: &[&str] = &[FREI_AUFWAND_AUTO, "low", "medium", "high"
 
 fn pruefe(v: &Verbindungen) -> Result<(), String> {
     mit_arten(|a| v.pruefe(a))?;
+    for s in v.verbindungen.iter().filter(|s| s.ist_eigener_server()) {
+        adresse_pruefen(s.adresse(), s.schluessel.is_some())?;
+    }
     if let Some(a) = &v.tutoren.frei_aufwand {
         if !FREI_AUFWAENDE.contains(&a.as_str()) {
             return Err("Diese Denkstufe gibt es nicht.".into());
@@ -246,7 +264,7 @@ fn modelle_in(liste: &[ArtWahl], v: &Verbindung) -> Vec<FreiModell> {
     let Some(a) = liste.iter().find(|a| a.art == v.art) else {
         return Vec::new();
     };
-    if a.modelle.is_empty() {
+    if !a.gehirn() {
         return Vec::new();
     }
     let kostenpflichtig = v.kostet();
@@ -276,6 +294,9 @@ fn modelle_in(liste: &[ArtWahl], v: &Verbindung) -> Vec<FreiModell> {
             .collect();
     }
     let mut out: Vec<FreiModell> = a.modelle.iter().map(|m| bau(m.id, m.name, false)).collect();
+    if v.ist_eigener_server() {
+        out.extend(v.modelle.auswahl.iter().map(|m| bau(m, m, false)));
+    }
     out.extend(a.live.iter().map(|m| bau(&m.id, &m.name, false)));
     for id in [&v.modelle.normal, &v.modelle.schnell] {
         let id = id.trim();
@@ -509,10 +530,7 @@ fn fuer_in(alle: &Verbindungen, tutor: Tutor) -> Result<Verbindung, String> {
 }
 
 fn pruefe_gebaut(v: Verbindung) -> Result<Verbindung, String> {
-    if !arten()
-        .iter()
-        .any(|a| a.art == v.art && !a.modelle.is_empty())
-    {
+    if !arten().iter().any(|a| a.art == v.art && a.gehirn()) {
         return Err(format!(
             "„{}“: Diese Art von Verbindung gibt es in dieser Fassung der App nicht. Wähle eine andere unter Einstellungen › Verbindungen.",
             v.name
@@ -706,11 +724,44 @@ pub(crate) fn motor_aus_geheimnis(
             drop(k);
             Ok(Motor::OpenAi(client))
         }
+        ART_EIGENER_SERVER => {
+            let k = geheimnis.ok_or(OHNE_KEY)?;
+            let client = OpenAi::eigener_server(v.adresse(), &k, modell, max_tokens)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()))
+                .mit_wiretap(crate::inspektor::http_wiretap());
+            drop(k);
+            Ok(Motor::OpenAi(client))
+        }
         _ => Err(format!(
             "„{}“: Diese Art von Verbindung gibt es in dieser Fassung der App nicht. Wähle eine andere unter Einstellungen › Verbindungen.",
             v.name
         )),
     }
+}
+
+/// The client of an own server with its key, if it has one.
+pub(crate) async fn eigener_client(
+    v: &Verbindung,
+    modell: String,
+    max_tokens: u32,
+    retry: bool,
+) -> Result<OpenAi, String> {
+    let k = key(v, retry).await?.ok_or(OHNE_KEY)?;
+    Ok(OpenAi::eigener_server(v.adresse(), &k, modell, max_tokens)
+        .map_err(|e| e.to_string())?
+        .mit_verbindung(Some(v.id.clone())))
+}
+
+/// Whether an own server of this device offers `modell`.
+pub fn eigener_server_hat(ordner: &Path, modell: &str) -> bool {
+    lade_aus(ordner).is_ok_and(|alle| {
+        alle.verbindungen
+            .iter()
+            .filter(|v| v.ist_eigener_server())
+            .flat_map(modelle_fuer_verbindung)
+            .any(|m| m.modell == modell)
+    })
 }
 
 /// Builds the provider engine for one call on connection `v`, reading its key or OAuth token.
@@ -727,7 +778,9 @@ pub async fn motor_fuer_daten(
     let geheimnis = match v.art.as_str() {
         ART_ABO => None,
         ART_OPENAI_ABO => Some(chatgpt_token(retry).await?),
-        ART_API | ART_OPENAI_API | ART_GOOGLE_API | ART_OPENROUTER => key(v, retry).await?,
+        ART_API | ART_OPENAI_API | ART_GOOGLE_API | ART_OPENROUTER | ART_EIGENER_SERVER => {
+            key(v, retry).await?
+        }
         _ => None,
     };
     motor_aus_geheimnis(
@@ -775,16 +828,14 @@ pub fn fuer_id(app: &tauri::AppHandle, id: &str) -> Result<Verbindung, String> {
 pub fn standard_verbindung_aus(ordner: &Path, tutor: Tutor) -> Result<Verbindung, String> {
     let alle = lade_aus(ordner)?;
     let v = alle.fuer_oder_standard(tutor)?;
-    if !arten()
-        .iter()
-        .any(|a| a.art == v.art && !a.modelle.is_empty())
-    {
+    if !arten().iter().any(|a| a.art == v.art && a.gehirn()) {
         return Err(format!(
             "„{}“: Diese Art von Verbindung gibt es in dieser Fassung der App nicht. Wähle eine andere unter Einstellungen › Verbindungen.",
             v.name
         ));
     }
-    if v.schluessel.is_some() && !key_may_exist(v) {
+    // His own server never hands over to a provider by itself.
+    if v.schluessel.is_some() && !key_may_exist(v) && !v.ist_eigener_server() {
         if let Some(legacy) = alle.verbindungen.iter().find(|c| {
             c.id != v.id
                 && c.schluessel.as_deref() == Some(lern_core::verbindungen::STANDARD_KONTO)
@@ -870,18 +921,21 @@ pub fn modell_name(v: &Verbindung, modell: &str) -> String {
     format!("{m} · {}", v.name)
 }
 
-/// The key of an API connection; `None` for one without a key.
+/// The key of an API connection; `None` for one without a key. An own server set up without one
+/// answers with an empty key: nothing is missing there.
 pub async fn key(v: &Verbindung, retry: bool) -> Result<Option<String>, String> {
     match v.schluessel.clone() {
+        None if v.ist_eigener_server() => Ok(Some(String::new())),
         Some(k) => blockierend(move || key_lesen_aus(&k, retry)).await,
         None => Ok(None),
     }
 }
 
 pub fn key_may_exist(v: &Verbindung) -> bool {
-    v.schluessel
-        .as_deref()
-        .is_some_and(|account| known_key(account) != Some(false))
+    match v.schluessel.as_deref() {
+        Some(account) => known_key(account) != Some(false),
+        None => v.ist_eigener_server(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -898,6 +952,18 @@ pub struct VerbindungenStand {
     pub abo_angemeldet: bool,
     /// Unix seconds of the newest fetched model list; `None`: built-in lists only (FB3010).
     pub modelle_abgerufen: Option<i64>,
+    /// Own servers reached over plain `http` outside the home network.
+    pub server_offen: Vec<String>,
+}
+
+fn server_offen_aus(daten: &Verbindungen) -> Vec<String> {
+    daten
+        .verbindungen
+        .iter()
+        .filter(|v| v.ist_eigener_server())
+        .filter(|v| adresse_pruefen(v.adresse(), false).is_ok_and(|a| a.offen))
+        .map(|v| v.id.clone())
+        .collect()
 }
 
 /// Only asked when there is a subscription connection: it starts a process.
@@ -949,6 +1015,7 @@ pub async fn verbindungen_lesen(
                     kaputt: Some(e.to_string()),
                     abo_angemeldet: false,
                     modelle_abgerufen: live_zuletzt(),
+                    server_offen: Vec::new(),
                 })
             }
             Err(e) => return Err(e.to_string()),
@@ -956,6 +1023,7 @@ pub async fn verbindungen_lesen(
         let schluessel_da = schluessel_da_aus(&daten, known_key);
         Ok(VerbindungenStand {
             abo_angemeldet: abo_angemeldet(&daten).await,
+            server_offen: server_offen_aus(&daten),
             daten,
             arten: arten(),
             schluessel_da,
@@ -1225,6 +1293,77 @@ where
     .await
 }
 
+/// What "Verbindung prüfen" found out about an own server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ServerBefund {
+    /// The address as it is stored.
+    pub adresse: String,
+    pub modelle: Vec<String>,
+    /// Plain `http` outside the home network: everything sent there can be read on the way.
+    pub offen: bool,
+}
+
+/// Asks an own server for its models. `v`: the stored connection; its key counts only for the
+/// very address it was stored for.
+async fn server_pruefen_mit<L, LFut>(
+    adresse: &str,
+    neuer_key: Option<String>,
+    v: Option<Verbindung>,
+    lese_key: L,
+) -> Result<ServerBefund, String>
+where
+    L: FnOnce(Verbindung) -> LFut,
+    LFut: std::future::Future<Output = Result<Option<String>, String>>,
+{
+    let neuer_key = neuer_key
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty());
+    let ziel = adresse_pruefen(adresse, neuer_key.is_some())?;
+    let k = match (neuer_key, v) {
+        (Some(k), _) => k,
+        (None, Some(v))
+            if v.schluessel.is_some()
+                && adresse_pruefen(v.adresse(), true).is_ok_and(|a| a.url == ziel.url) =>
+        {
+            lese_key(v).await?.ok_or(OHNE_KEY)?
+        }
+        _ => String::new(),
+    };
+    let modelle = server_modelle(&ziel.url, &k)
+        .await
+        .map_err(|e| fehler_ohne_key(e.to_string(), &k))?;
+    Ok(ServerBefund {
+        adresse: ziel.url,
+        modelle,
+        offen: ziel.offen,
+    })
+}
+
+/// "Verbindung prüfen" of an own server, stored (`id`) or still being typed in. Stores nothing.
+#[tauri::command]
+pub async fn verbindung_server_pruefen(
+    app: tauri::AppHandle,
+    adresse: String,
+    key: Option<String>,
+    id: Option<String>,
+) -> Result<ServerBefund, String> {
+    let sprache = crate::sprache_von(&app);
+    crate::lokal_async(sprache, async {
+        let v = match id {
+            Some(id) => lade_aus(&daten_ordner(&app)?)?
+                .verbindungen
+                .into_iter()
+                .find(|v| v.id == id && v.ist_eigener_server()),
+            None => None,
+        };
+        server_pruefen_mit(&adresse, key, v, |v| async move {
+            crate::verbindungen::key(&v, true).await
+        })
+        .await
+    })
+    .await
+}
+
 /// "Verbindung testen": whether this connection would answer now, in one sentence. Costs nothing:
 /// the API is asked for its models, the subscription only for the sign-in of `claude`.
 #[tauri::command]
@@ -1247,6 +1386,17 @@ pub async fn verbindung_testen(app: tauri::AppHandle, id: String) -> Result<Stri
                     },
                 )
                 .await
+            }
+            ART_EIGENER_SERVER => {
+                let adresse = v.adresse().to_string();
+                server_pruefen_mit(
+                    &adresse,
+                    None,
+                    Some(v),
+                    |v| async move { key(&v, true).await },
+                )
+                .await
+                .map(|_| "Der Server antwortet.".into())
             }
             ART_OPENAI_ABO => {
                 let token = chatgpt_token(true).await?;
@@ -1298,6 +1448,12 @@ pub async fn verbindungen_neu_anlegen(
     )
 }
 
+/// What must hold before `nachher` replaces `vorher`.
+fn speichern_pruefen(vorher: &Verbindungen, nachher: &Verbindungen) -> Result<(), String> {
+    pruefe(nachher)?;
+    mit_arten(|a| vorher.pruefe_loeschen(nachher, a))
+}
+
 /// Stores the settings at once. A connection that went takes its own key along, never the one the
 /// rest of the app reads.
 #[tauri::command]
@@ -1307,9 +1463,13 @@ pub async fn verbindungen_speichern(
 ) -> Result<(), String> {
     let sprache = crate::sprache_von(&app);
     crate::lokal_async(sprache, async {
-        pruefe(&daten)?;
         let ordner = daten_ordner(&app)?;
         let vorher = lade_aus(&ordner)?;
+        speichern_pruefen(&vorher, &daten)?;
+        // Before the new address is stored: the key must never reach another server.
+        for alt in adresse_gewechselt(&vorher, &daten) {
+            blockierend(move || key_entfernen_aus(&alt)).await?;
+        }
         daten.speichere(&ordner).map_err(|e| e.to_string())?;
         for weg in weg_ohne_standard(&vorher, &daten) {
             blockierend(move || key_entfernen_aus(&weg)).await?;
@@ -1317,6 +1477,22 @@ pub async fn verbindungen_speichern(
         Ok(())
     })
     .await
+}
+
+/// Keychain entries of own servers that get another address: the key was given for the old one.
+fn adresse_gewechselt(vorher: &Verbindungen, nachher: &Verbindungen) -> Vec<String> {
+    vorher
+        .verbindungen
+        .iter()
+        .filter(|v| v.ist_eigener_server())
+        .filter(|v| {
+            nachher
+                .verbindungen
+                .iter()
+                .any(|n| n.id == v.id && n.adresse() != v.adresse())
+        })
+        .filter_map(|v| v.schluessel.clone())
+        .collect()
 }
 
 /// Keychain entries of connections that are gone, except the shared one.
@@ -1638,7 +1814,7 @@ mod tests {
         let mut v = Verbindungen::aus_alt(&Alt::default(), true);
         v.tutoren.frei = Some("abo".into());
         assert_eq!(pruefe(&v).is_ok(), MIT_ABO);
-        assert_eq!(arten().len(), if MIT_ABO { 7 } else { 6 });
+        assert_eq!(arten().len(), if MIT_ABO { 8 } else { 7 });
     }
 
     #[test]
@@ -2661,5 +2837,226 @@ mod tests {
         assert_eq!(abruf.abgerufen, None);
         assert!(!abruf.geaendert);
         assert!(abruf.fehler.is_empty());
+    }
+
+    fn heim(adresse: &str, schluessel: bool) -> Verbindung {
+        let mut v: Verbindung = serde_json::from_value(serde_json::json!({
+            "id": "heim", "name": "Ollama", "art": ART_EIGENER_SERVER, "adresse": adresse,
+            "modelle": {"normal": "qwen3:8b", "schnell": "llama3.2:3b",
+                "auswahl": ["qwen3:8b", "llama3.2:3b"]},
+        }))
+        .unwrap();
+        if schluessel {
+            v.schluessel = Some(lern_core::verbindungen::eigener_server_konto_fuer("heim"));
+        }
+        v
+    }
+
+    fn mit_heim(adresse: &str, schluessel: bool) -> Verbindungen {
+        let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+        alle.verbindungen.push(heim(adresse, schluessel));
+        alle
+    }
+
+    #[test]
+    fn an_own_server_is_offered_everywhere_a_brain_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let alle = mit_heim("http://localhost:11434", false);
+        pruefe(&alle).unwrap();
+        alle.speichere(dir.path()).unwrap();
+        let wahl = frei_wahl_aus(dir.path()).unwrap();
+        let eigene: Vec<_> = wahl
+            .modelle
+            .iter()
+            .filter(|m| m.art == ART_EIGENER_SERVER)
+            .map(|m| (m.modell.as_str(), m.kostenpflichtig, m.veraltet))
+            .collect();
+        assert_eq!(
+            eigene,
+            [("qwen3:8b", false, false), ("llama3.2:3b", false, false)]
+        );
+        frei_waehlen_in(dir.path(), "heim", "qwen3:8b", "auto").unwrap();
+        vorbereiten_waehlen_in(dir.path(), "heim", "llama3.2:3b", "low").unwrap();
+        assert!(frei_waehlen_in(dir.path(), "heim", "gibt-es-nicht", "auto").is_err());
+        gefuehrt_einmal_aus(dir.path(), "heim", "qwen3:8b").unwrap();
+        assert!(eigener_server_hat(dir.path(), "qwen3:8b"));
+        for t in [Tutor::Frei, Tutor::Vorbereiten] {
+            let (bereit, _, kostet) = standard_verbindung_bereit_aus(dir.path(), t);
+            assert!(bereit && !kostet);
+        }
+        let v = fuer_aus(dir.path(), Tutor::Frei).unwrap();
+        let k = tauri::async_runtime::block_on(key(&v, false)).unwrap();
+        assert_eq!(k.as_deref(), Some(""), "no key is not a missing key");
+        assert_eq!(crate::tutor::gesendeter_aufwand(&v, "high"), "");
+        assert!(tauri::async_runtime::block_on(eigener_client(&v, "m".into(), 1, false)).is_ok());
+    }
+
+    #[test]
+    fn only_checked_addresses_are_stored_and_public_http_never_with_a_key() {
+        pruefe(&mit_heim("http://192.168.1.5:11434", true)).unwrap();
+        pruefe(&mit_heim("http://modelle.example.com", false)).unwrap();
+        for (adresse, schluessel) in [
+            ("http://modelle.example.com", true),
+            ("http://u:p@localhost:11434", false),
+            ("file:///etc/passwd", false),
+            ("", false),
+        ] {
+            assert!(pruefe(&mit_heim(adresse, schluessel)).is_err(), "{adresse}");
+        }
+        assert_eq!(
+            server_offen_aus(&mit_heim("http://modelle.example.com", false)),
+            ["heim"]
+        );
+        assert!(server_offen_aus(&mit_heim("http://nas:11434", false)).is_empty());
+    }
+
+    #[test]
+    fn the_stored_key_goes_only_to_its_own_address() {
+        let alt = mit_heim("http://nas:11434", true);
+        assert!(adresse_gewechselt(&alt, &alt).is_empty());
+        assert_eq!(
+            adresse_gewechselt(&alt, &mit_heim("http://anderer:11434", true)),
+            ["eigener-server-key-heim"]
+        );
+
+        // Another address is asked without touching the keychain at all.
+        tauri::async_runtime::block_on(async {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", l.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let mut kopf = Vec::new();
+                for _ in 0..2 {
+                    use std::io::{Read, Write};
+                    let (mut s, _) = l.accept().unwrap();
+                    let mut puffer = [0u8; 4096];
+                    let n = s.read(&mut puffer).unwrap();
+                    kopf.push(String::from_utf8_lossy(&puffer[..n]).to_lowercase());
+                    let b = r#"{"object":"list","data":[{"id":"m"}]}"#;
+                    write!(
+                        s,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+                        b.len()
+                    )
+                    .unwrap();
+                }
+                kopf
+            });
+            let fremd = server_pruefen_mit(
+                &url,
+                None,
+                Some(heim("http://nas:11434", true)),
+                |_| async { panic!("key read for another address") },
+            )
+            .await
+            .unwrap();
+            assert_eq!((fremd.modelle, fremd.offen), (vec!["m".to_string()], false));
+            server_pruefen_mit(
+                &format!("{url}/v1/"),
+                None,
+                Some(heim(&url, true)),
+                |_| async { Ok(Some("geheim-1".into())) },
+            )
+            .await
+            .unwrap();
+            let kopf = server.join().unwrap();
+            assert!(!kopf[0].contains("authorization"));
+            assert!(kopf[1].contains("authorization: bearer geheim-1"));
+        });
+    }
+
+    #[test]
+    fn nothing_meant_for_the_own_server_switches_to_a_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alle = mit_heim("http://localhost:11434", true);
+        alle.tutoren.frei = Some("heim".into());
+        alle.fallback.kostenpflichtig_erlauben = true;
+        alle.speichere(dir.path()).unwrap();
+        let erg = ausweichen_mit_kostenschutz_aus(
+            dir.path(),
+            &["heim"],
+            &Default::default(),
+            chrono::Local::now().fixed_offset(),
+            Default::default(),
+        );
+        assert_eq!((erg.verbindung, erg.kostenschutz), (None, None));
+        // Also without its key: the error is said, the standard key does not step in.
+        assert_eq!(
+            standard_verbindung_aus(dir.path(), Tutor::Frei).unwrap().id,
+            "heim"
+        );
+    }
+
+    #[test]
+    fn an_own_server_in_use_cannot_be_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alle = mit_heim("http://localhost:11434", false);
+        let speichern = |vorher: &Verbindungen, nachher: &Verbindungen| {
+            vorher.speichere(dir.path()).unwrap();
+            speichern_pruefen(vorher, nachher)?;
+            nachher.speichere(dir.path()).map_err(|e| e.to_string())
+        };
+        let ohne = |v: &Verbindungen| {
+            let mut n = v.clone();
+            n.verbindungen.retain(|x| x.id != "heim");
+            for t in [
+                &mut n.tutoren.frei,
+                &mut n.tutoren.vorbereiten,
+                &mut n.tutoren.gefuehrt,
+            ] {
+                if t.as_deref() == Some("heim") {
+                    *t = None;
+                }
+            }
+            n
+        };
+        for (frei, vorbereiten, gefuehrt, wo) in [
+            (
+                "heim",
+                None,
+                None,
+                "den freien Tutor, die Vorbereitung und den geführten Tutor",
+            ),
+            ("heim", Some("api"), Some("api"), "den freien Tutor"),
+            (
+                "heim",
+                None,
+                Some("api"),
+                "den freien Tutor und die Vorbereitung",
+            ),
+            ("api", Some("heim"), None, "die Vorbereitung"),
+            ("api", None, Some("heim"), "den geführten Tutor"),
+        ] {
+            alle.tutoren.frei = Some(frei.into());
+            alle.tutoren.vorbereiten = vorbereiten.map(Into::into);
+            alle.tutoren.gefuehrt = gefuehrt.map(Into::into);
+            let fehler = speichern(&alle, &ohne(&alle)).unwrap_err();
+            assert!(fehler.contains(&format!("für {wo}.")), "{fehler}");
+            // Nothing of it reaches the provider: the tasks still run on the own server.
+            for t in [Tutor::Frei, Tutor::Vorbereiten, Tutor::Gefuehrt] {
+                assert_eq!(
+                    standard_verbindung_aus(dir.path(), t).unwrap().id,
+                    alle.fuer(t).unwrap().id
+                );
+            }
+        }
+        // The same ID under another kind is a deletion, too.
+        let mut anders = alle.clone();
+        anders.verbindungen[1].art = ART_API.into();
+        assert!(speichern(&alle, &anders).is_err());
+
+        // Free again, it goes; and a provider's connection goes as before, in use or not.
+        alle.tutoren.gefuehrt = None;
+        speichern(&alle, &ohne(&alle)).unwrap();
+        let mut api_weg = alle.clone();
+        api_weg.verbindungen.retain(|v| v.id == "heim");
+        api_weg.tutoren.frei = Some("heim".into());
+        speichern(&alle, &api_weg).unwrap();
+        // The only brain left goes at once: there is nowhere its work could move to.
+        let leer = ohne(&api_weg);
+        assert!(leer.verbindungen.is_empty());
+        speichern(&api_weg, &leer).unwrap();
+        for t in [Tutor::Frei, Tutor::Vorbereiten, Tutor::Gefuehrt] {
+            assert!(standard_verbindung_aus(dir.path(), t).is_err());
+        }
     }
 }

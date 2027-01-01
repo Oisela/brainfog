@@ -17,7 +17,8 @@ use lern_core::dialog::{Ergebnis, WerkzeugAufruf, WerkzeugDef, Werkzeugkasten};
 use lern_core::ki::budgetstand;
 use lern_core::skills::{self, Klasse};
 use lern_core::verbindungen::{
-    Verbindung, ART_ABO, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API, ART_OPENROUTER,
+    Verbindung, ART_ABO, ART_EIGENER_SERVER, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API,
+    ART_OPENROUTER,
 };
 use lern_core::Vault;
 use lern_ki_http::{
@@ -203,6 +204,8 @@ pub fn prefetch_erlaubt(vault: &Vault, verbindung: &Verbindung) -> bool {
         // shortcut: ART_ABO runs MCP tools out-of-process without PufferKasten; enable once
         // abo_motor supports staged tool buffering without direct board writes.
         ART_ABO => false,
+        // An own server answers one request after the other: a guess would hold up the question.
+        ART_EIGENER_SERVER => false,
         _ => {
             let Ok(b) = budgetstand(vault) else {
                 return false;

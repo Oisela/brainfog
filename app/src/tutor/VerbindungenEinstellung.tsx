@@ -11,6 +11,7 @@ import { zeitraumText } from "./gefuehrt/BudgetLink";
 import type { Budgetstand } from "./typen";
 import { Modellwahl } from "./frei/modellwahl.platz";
 import { freiSteuerung } from "./frei/steuerung";
+import { EigenerServerFelder } from "./EigenerServer";
 import { VerbindungTesten } from "./VerbindungTesten";
 import {
   EMPFOHLEN_ABZEICHEN,
@@ -23,6 +24,8 @@ import {
   type EmpfohlenProfil,
 } from "./empfohleneProfile";
 import {
+  ART_EIGENER_SERVER,
+  istGehirn,
   istKostenpflichtig,
   neueVerbindung,
   nutzer,
@@ -63,6 +66,7 @@ const ART_NAMEN: Record<string, string> = {
   "google-api": "Gemini-API",
   openrouter: "OpenRouter",
   "claude-abo": "Claude-Abo",
+  [ART_EIGENER_SERVER]: "Eigener Server",
   elevenlabs: "ElevenLabs",
 };
 const ART_NAMEN_EN: Record<string, string> = {
@@ -72,6 +76,7 @@ const ART_NAMEN_EN: Record<string, string> = {
   "google-api": "Gemini API",
   openrouter: "OpenRouter",
   "claude-abo": "Claude Subscription",
+  [ART_EIGENER_SERVER]: "Own server",
   elevenlabs: "ElevenLabs",
 };
 const artName = (art: string, sprache: AppSprache = leseAppSprache()) =>
@@ -227,6 +232,17 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
     }
   }
 
+  /** An own server with a checked address; the shell drops the key of the address before. */
+  async function speichereServer(v: Verbindung, key: string): Promise<string | null> {
+    const fehler =
+      (await speichereOderFehler(
+        { ...daten, verbindungen: daten.verbindungen.map((x) => (x.id === v.id ? v : x)) },
+        `v-${v.id}`,
+      )) ?? (key ? await schluessel(v.id, key) : null);
+    await api.lesen().then((s) => aktivRef.current && setStand(s), () => {});
+    return fehler;
+  }
+
   async function grenze(id: string, usd: number | null) {
     try {
       setBudget(await api.grenzeSetzen(id, usd));
@@ -267,9 +283,10 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
   const artVon = (v: Verbindung) => arten.find((a) => a.art === v.art) ?? null;
   const gehirne = daten.verbindungen.filter((v) => {
     const a = artVon(v);
-    return !a || a.modelle.length > 0;
+    return !a || istGehirn(a);
   });
-  const aboOptionen = gehirne.filter((v) => !istKostenpflichtig(v));
+  const eigeneOptionen = gehirne.filter((v) => v.art === ART_EIGENER_SERVER);
+  const aboOptionen = gehirne.filter((v) => !istKostenpflichtig(v) && v.art !== ART_EIGENER_SERVER);
   const apiOptionen = gehirne.filter((v) => istKostenpflichtig(v));
   const verbindungsOption = (v: Verbindung) => (
     <option key={v.id} value={v.id} disabled={!artVon(v)}>
@@ -280,6 +297,9 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
     <>
       {aboOptionen.length > 0 && <optgroup label={t("Abo", "Subscription")}>{aboOptionen.map(verbindungsOption)}</optgroup>}
       {apiOptionen.length > 0 && <optgroup label="API">{apiOptionen.map(verbindungsOption)}</optgroup>}
+      {eigeneOptionen.length > 0 && (
+        <optgroup label={t("Eigener Server", "Own server")}>{eigeneOptionen.map(verbindungsOption)}</optgroup>
+      )}
     </>
   );
   const liveSignatur = arten
@@ -329,6 +349,8 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
                 offen={offen === v.id}
                 onOffen={() => setOffen(offen === v.id ? null : v.id)}
                 onAendere={aendere}
+                serverOffen={stand.server_offen?.includes(v.id) === true}
+                onServer={speichereServer}
                 onLoesche={() => {
                   setOffen(null);
                   void speichere(ohne(daten, v.id), "v-liste");
@@ -368,6 +390,7 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
               const keyFehler = await schluessel(v.id, key.trim());
               if (keyFehler) setZeile({ text: keyFehler, fehler: true });
             }
+            if (v.art === ART_EIGENER_SERVER) await api.lesen().then(setStand, () => {});
             setOffen(v.id);
             return true;
           }}
@@ -494,7 +517,7 @@ function ModelleAktualisieren({
         const mitPunkt = !text ? bleibt : `${/[.!?]$/.test(text) ? text : `${text}.`} ${bleibt}`;
         setMeldung({ text: mitPunkt, fehler: true });
       } else if (!r.geaendert) {
-        const hatAbo = aktuell.daten.verbindungen.some((v) => !istKostenpflichtig(v));
+        const hatAbo = aktuell.daten.verbindungen.some((v) => !istKostenpflichtig(v) && v.art !== ART_EIGENER_SERVER);
         setMeldung({
           text:
             hatAbo && r.abgerufen === null
@@ -792,6 +815,8 @@ function VerbindungZeile({
   offen,
   onOffen,
   onAendere,
+  serverOffen,
+  onServer,
   onLoesche,
   onSchluessel,
   onGetestet,
@@ -808,6 +833,8 @@ function VerbindungZeile({
   offen: boolean;
   onOffen: () => void;
   onAendere: (v: Verbindung) => void;
+  serverOffen: boolean;
+  onServer: (v: Verbindung, key: string) => Promise<string | null>;
   onLoesche: () => void;
   onSchluessel: (key: string | null) => Promise<string | null>;
   onGetestet: (gut: boolean) => void;
@@ -854,9 +881,10 @@ function VerbindungZeile({
 
   const eigene = budget?.budget_je_verbindung[v.id];
   // Costs per call: an LLM connection with a key. Subscriptions and ElevenLabs (voice budget under Sprache) have no LLM budget here.
-  const mitKiBudget = Boolean(v.schluessel) && v.art !== "elevenlabs";
+  const istServer = v.art === ART_EIGENER_SERVER;
+  const mitKiBudget = Boolean(v.schluessel) && v.art !== "elevenlabs" && !istServer;
   const ausgegeben = (budget?.ausgegeben_je_verbindung[v.id] ?? 0).toFixed(2);
-  const verbrauch = !v.schluessel
+  const verbrauch = !v.schluessel || istServer
     ? art && t("kein Budget nötig", "no budget needed")
     : !mitKiBudget
       ? undefined
@@ -877,9 +905,13 @@ function VerbindungZeile({
         }
       : art.art === "claude-abo" && !aboAngemeldet
         ? { klasse: "status-offen", wort: t("nicht angemeldet", "not signed in") }
-        : { klasse: "status-geloest", wort: t("bereit", "ready") };
+        : istServer
+          ? serverOffen
+            ? { klasse: "status-offen", wort: t("unverschlüsselt", "unencrypted") }
+            : { klasse: "status-geloest", wort: t("eingerichtet", "set up") }
+          : { klasse: "status-geloest", wort: t("bereit", "ready") };
 
-  const hatModelle = art ? art.modelle.length > 0 : Boolean(v.modelle.normal || v.modelle.schnell);
+  const hatModelle = art ? istGehirn(art) : Boolean(v.modelle.normal || v.modelle.schnell);
   const empfohlen = art ? profilFuerArt(art) : undefined;
   const istEmpfohlen = empfohlen !== undefined && passendesProfil(v)?.id === empfohlen.id;
 
@@ -928,6 +960,17 @@ function VerbindungZeile({
               modelle={v.modelle}
               onAendere={(modelle) => onAendere({ ...v, modelle })}
             />
+          ) : art && istServer ? (
+            <EigenerServerFelder
+              idPrefix={p}
+              v={v}
+              gespeichert
+              offen={serverOffen}
+              api={api}
+              onGeprueft={onServer}
+              onModelle={(modelle) => onAendere({ ...v, modelle })}
+              onKeyEntfernen={() => void onServer({ ...v, schluessel: undefined }, "")}
+            />
           ) : art && art.modelle.length > 0 ? (
             <>
               <label htmlFor={`${p}-normal`}>{t("Modell normal", "Standard model")}</label>
@@ -955,7 +998,7 @@ function VerbindungZeile({
               )}
             </>
           ) : null}
-          {v.schluessel && (
+          {v.schluessel && !istServer && (
             <>
               <label htmlFor={`${p}-key`}>{t("Schlüssel", "Key")}</label>
               <form
@@ -1037,14 +1080,14 @@ function VerbindungZeile({
               </span>
             </>
           )}
-          {art && (
+          {art && !istServer && (
             <>
               <span className="vdetail-etikett">{t("Test", "Test")}</span>
               <VerbindungTesten api={api} id={v.id} onGeprueft={onGetestet} />
             </>
           )}
           <p className="voll vdetail-fuss">
-            {istStandard ? (
+            {istStandard && !istServer ? (
               <Hilfe
                 name={t("Standard-API-Verbindung", "Default API connection")}
                 text={t(
@@ -1061,7 +1104,14 @@ function VerbindungZeile({
                     ? t("Mit ihrem Schlüssel löschen?", "Delete along with its key?")
                     : t("Wirklich löschen?", "Really delete?")}
                 </span>
-                <button type="button" onClick={onLoesche}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    // The shell may refuse; the row then stays and must ask again next time.
+                    setFrage(false);
+                    onLoesche();
+                  }}
+                >
                   {t("Löschen", "Delete")}
                 </button>
                 <button
@@ -1268,7 +1318,8 @@ function NeueVerbindung({
     }, 0);
   };
   const istOpenRouter = art.art === "openrouter";
-  const modelleGueltig = !istOpenRouter || (Boolean(entwurf.modelle.normal.trim()) && Boolean(entwurf.modelle.schnell.trim()));
+  const istServer = art.art === ART_EIGENER_SERVER;
+  const modelleGueltig = !(istOpenRouter || istServer) || (Boolean(entwurf.modelle.normal.trim()) && Boolean(entwurf.modelle.schnell.trim()));
   return (
     <form
       className="vdetail vneu"
@@ -1308,6 +1359,18 @@ function NeueVerbindung({
           art={art}
           modelle={entwurf.modelle}
           onAendere={(modelle) => setEntwurf({ ...entwurf, modelle })}
+        />
+      ) : istServer ? (
+        <EigenerServerFelder
+          idPrefix="vneu"
+          v={entwurf}
+          api={api}
+          onGeprueft={(v, k) => {
+            setEntwurf((e) => ({ ...v, name: e?.name ?? v.name }));
+            setKey(k);
+          }}
+          onModelle={(modelle) => setEntwurf({ ...entwurf, modelle })}
+          onUngeprueft={() => setEntwurf({ ...entwurf, modelle: { normal: "", schnell: "" } })}
         />
       ) : art.modelle.length > 0 ? (
         <>
@@ -1354,7 +1417,7 @@ function NeueVerbindung({
           </div>
         </>
       )}
-      {entwurf.schluessel && !istOpenRouter && (
+      {entwurf.schluessel && !istOpenRouter && !istServer && (
         <p className="voll gedaempft klein">
           {t(
             "Den Schlüssel hinterlegst du danach in der Zeile der Verbindung.",

@@ -2089,6 +2089,11 @@ impl Werkzeugkasten for TutorKasten {
         let vorher = self.vorhaben.len();
         let mut kacheln = 0;
         let ergebnis = pruefe_nicht_stumm(self.w.vault()).and_then(|()| match gegeben {
+            // What a small model wrote as broken JSON arrives as plain text.
+            Some(_) if a.eingabe.is_string() => Err(
+                "Fehler: Die Eingabe ist kein gültiges JSON-Objekt. Ruf das Werkzeug noch einmal mit gültigem JSON auf."
+                    .into(),
+            ),
             Some(w) => self
                 .pruefe_such_budget(&a.name)
                 .and_then(|()| fremde_felder(&a.name, &w.def().schema, &a.eingabe))

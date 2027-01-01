@@ -228,6 +228,7 @@ async fn free_tutor_with_chatgpt_abo_sends_bearer_token_and_writes_no_expenses()
             max_tokens: FREI_MAX_TOKENS,
             abo: true,
             aufwand: None,
+            chat: false,
         },
     )
     .unwrap();

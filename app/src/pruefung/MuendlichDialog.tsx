@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { chatgptStand } from "../api";
 import { Dialog } from "../design/Dialog";
-import { tauriVerbindungenApi, type VerbindungenStand } from "../tutor/verbindungen";
+import { ART_EIGENER_SERVER, istGehirn, tauriVerbindungenApi, type VerbindungenStand } from "../tutor/verbindungen";
 import type { MuendlichKonfig, MuendlichProtokoll, PrueferStil } from "./api";
 import { MuendlichProtokollAnsicht } from "./MuendlichProtokoll";
 import { MuendlichSitzung, type MuendlichAbschluss } from "./MuendlichSitzung";
@@ -24,7 +24,7 @@ export function hatKiZugang(
   if (!id) return false;
   const verbindung = stand.daten.verbindungen.find((v) => v.id === id);
   if (!verbindung) return false;
-  const artVerfuegbar = stand.arten.some((a) => a.art === verbindung.art && a.modelle.length > 0);
+  const artVerfuegbar = stand.arten.some((a) => a.art === verbindung.art && istGehirn(a));
   if (!artVerfuegbar) return false;
   if (verbindung.art === "claude-abo") {
     return Boolean(stand.abo_angemeldet);
@@ -32,6 +32,7 @@ export function hatKiZugang(
   if (verbindung.art === "openai-abo") {
     return chatgptAngemeldet !== false;
   }
+  if (verbindung.art === ART_EIGENER_SERVER && !verbindung.schluessel) return true;
   // `known_key()` only reflects the in-memory keyring cache (empty after restart),
   // so only explicitly missing keys (`false`) lock the start button.
   return Boolean(verbindung.schluessel) && stand.schluessel_da[verbindung.id] !== false;

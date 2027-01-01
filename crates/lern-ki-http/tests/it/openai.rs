@@ -260,6 +260,7 @@ async fn openai_responses_runs_free_tutor_whiteboard_and_logs_gpt_cost() {
         max_tokens: FREI_MAX_TOKENS,
         abo: false,
         aufwand: None,
+        chat: false,
     };
     let client = OpenAi::neu(SCHLUESSEL, konfig)
         .unwrap()
@@ -420,6 +421,7 @@ async fn connection_budget_blocks_openai_before_any_http_request() {
         max_tokens: FREI_MAX_TOKENS,
         abo: false,
         aufwand: None,
+        chat: false,
     };
     let client = OpenAi::neu(SCHLUESSEL, konfig)
         .unwrap()

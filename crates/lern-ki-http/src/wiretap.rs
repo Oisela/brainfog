@@ -129,6 +129,10 @@ impl AntwortSammler {
         }
     }
 
+    fn enthaelt(&self, text: &str) -> bool {
+        self.buf.windows(text.len()).any(|w| w == text.as_bytes())
+    }
+
     pub(crate) fn fertig(self) -> (Option<Bytes>, bool) {
         let body = (!self.buf.is_empty()).then(|| Bytes::from(self.buf));
         (body, self.gekappt)
@@ -181,6 +185,8 @@ pub(crate) struct WiretapLauf<'a> {
     request_body: Bytes,
     start: Instant,
     erstes_wort_ms: Option<u64>,
+    /// Key of the call; an answer that quotes it is left out of the capture.
+    geheim: &'a str,
 }
 
 impl<'a> WiretapLauf<'a> {
@@ -199,7 +205,14 @@ impl<'a> WiretapLauf<'a> {
             request_body,
             start: Instant::now(),
             erstes_wort_ms: None,
+            geheim: "",
         }
+    }
+
+    /// For servers that may quote the key and whose keys have no known form to redact by.
+    pub(crate) fn mit_geheimnis(mut self, key: &'a str) -> Self {
+        self.geheim = key;
+        self
     }
 
     pub(crate) fn elapsed(&self) -> std::time::Duration {
@@ -239,6 +252,14 @@ impl<'a> WiretapLauf<'a> {
         antwort: Option<AntwortSammler>,
         fehler: Option<String>,
     ) {
+        let (antwort, fehler) = if self.geheim.is_empty() {
+            (antwort, fehler)
+        } else {
+            (
+                antwort.filter(|a| !a.enthaelt(self.geheim)),
+                fehler.map(|f| f.replace(self.geheim, "[Schlüssel ausgeblendet]")),
+            )
+        };
         melde_http_wire(
             self.wiretap,
             self.anbieter,
@@ -437,6 +458,7 @@ mod tests {
                 modell: "gpt-test".into(),
                 max_tokens: 64,
                 abo: false,
+                chat: false,
                 aufwand: None,
             },
         )
@@ -580,6 +602,7 @@ mod tests {
                 modell: "gpt-test".into(),
                 max_tokens: 64,
                 abo: false,
+                chat: false,
                 aufwand: None,
             },
         )

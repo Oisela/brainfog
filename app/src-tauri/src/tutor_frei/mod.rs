@@ -34,7 +34,8 @@ use crate::{aktueller_vault, AppState};
 #[cfg(feature = "abo-motor")]
 use lern_core::verbindungen::ART_ABO;
 use lern_core::verbindungen::{
-    Tutor, Verbindung, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API, ART_OPENROUTER,
+    Tutor, Verbindung, ART_EIGENER_SERVER, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API,
+    ART_OPENROUTER,
 };
 
 mod fallback;
@@ -583,7 +584,14 @@ pub async fn tutor_frei_stand(
         }
         #[cfg(feature = "abo-motor")]
         Ok(v) if v.art == ART_ABO => crate::abo_motor::stand(&tutor, vault.as_ref()),
-        Ok(v) if v.art == ART_OPENAI_ABO => openai_abo_stand(&tutor, vault.as_ref(), v),
+        Ok(v) if v.art == ART_OPENAI_ABO => {
+            let da = verbindungen::chatgpt_may_be_signed_in();
+            stand_ohne_kosten(&tutor, vault.as_ref(), v, da, NEU_ANMELDEN)
+        }
+        Ok(v) if v.art == ART_EIGENER_SERVER => {
+            let da = verbindungen::key_may_exist(v);
+            stand_ohne_kosten(&tutor, vault.as_ref(), v, da, OHNE_KEY)
+        }
         Ok(v) => tutor.panel.stand(
             vault.as_ref(),
             verbindungen::key_may_exist(v),
@@ -611,15 +619,21 @@ pub async fn tutor_frei_stand(
     })
 }
 
-fn openai_abo_stand(tutor: &TutorState, vault: Option<&Vault>, v: &Verbindung) -> PanelStand {
-    let da = verbindungen::chatgpt_may_be_signed_in();
+/// State of a connection without cost per call; `fehlt` is the reason while `da` is false.
+fn stand_ohne_kosten(
+    tutor: &TutorState,
+    vault: Option<&Vault>,
+    v: &Verbindung,
+    da: bool,
+    fehlt: &str,
+) -> PanelStand {
     let mut stand = tutor
         .panel
         .stand(vault, da, None, &v.modelle.schnell, FREI_MAX_TOKENS);
     if vault.is_some() {
         stand.budget = None;
         if !da {
-            stand.grund = Some(NEU_ANMELDEN.to_string());
+            stand.grund = Some(fehlt.to_string());
         } else if stand.grund.as_deref() == Some(OHNE_BUDGET) {
             stand.bereit = true;
             stand.grund = None;
@@ -1545,6 +1559,8 @@ fn baue_openai_client(
             ..OpenAiKonfig::openrouter(modell.to_string())
         };
         OpenAi::openrouter(geheimnis, konfig)
+    } else if v.art == ART_EIGENER_SERVER {
+        OpenAi::eigener_server(v.adresse(), geheimnis, modell, max_tokens)
     } else {
         let konfig = OpenAiKonfig {
             modell: modell.to_string(),
@@ -1704,6 +1720,8 @@ async fn runde_frei(
         &frage,
         kontext.explizite_bilder,
     );
+    // Own servers get no effort, so neither the answer nor the log may name one.
+    let aufwand = crate::tutor::gesendeter_aufwand(&v, &aufwand).to_string();
     let _ = kanal.send(TutorStueck {
         modell: Some(verbindungen::modell_name(&v, &modell)),
         ..TutorStueck::default()
@@ -1842,7 +1860,7 @@ async fn runde_frei(
         denker_bau,
     };
     match v.art.as_str() {
-        ART_OPENAI_ABO | ART_OPENAI_API | ART_OPENROUTER => {
+        ART_OPENAI_ABO | ART_OPENAI_API | ART_OPENROUTER | ART_EIGENER_SERVER => {
             let client = baue_openai_client(
                 &v,
                 &geheimnis,

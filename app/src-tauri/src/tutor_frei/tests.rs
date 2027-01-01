@@ -1599,6 +1599,83 @@ fn explicit_model_pick_is_respected_and_falls_back_cleanly_on_limit_or_outage() 
     assert!(!s2.gesperrt("api-zwei", jetzt));
 }
 
+/// An own server that cannot answer is only one link of the chain; chosen itself, it is the whole chain.
+#[test]
+fn an_own_server_that_cannot_answer_hands_back_to_the_next_provider_only_as_a_fallback() {
+    use lern_core::limit::{FallbackKosten, Sperren};
+    use lern_core::verbindungen::{Alt, Verbindungen};
+
+    const VOR_TEXT: [&str; 5] = [
+        "Dein eigener Modell-Server ist nicht erreichbar. Läuft er, und stimmt die Adresse unter Einstellungen › Verbindungen?",
+        "Dein eigener Modell-Server hat die Anfrage abgelehnt: exceeds the available context size",
+        "Dein eigener Modell-Server ist nicht richtig eingerichtet: Der API-Schlüssel enthält ungültige Zeichen.",
+        "Die Antwort brach ab: Dein eigener Modell-Server hatte noch nichts geschrieben (out of memory)",
+        "Zu viele Anfragen. Versuch es später noch einmal.",
+    ];
+    const MIT_TEXT: &str = "Die Antwort brach ab: Dein eigener Modell-Server war mitten in der Antwort (500 timed out)";
+    let dir = tempfile::tempdir().unwrap();
+    let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+    for (id, art) in [("chatgpt", "openai-abo"), ("heim", "eigener-server")] {
+        let mut v = alle.verbindungen[0].clone();
+        (v.id, v.name, v.art) = (id.into(), id.into(), art.into());
+        v.schluessel = None;
+        alle.verbindungen.push(v);
+    }
+    alle.fallback.kostenpflichtig_erlauben = true;
+    let jetzt = Local::now().fixed_offset();
+    let bei = |ersatz: Option<&Ersatz>, fehler: &str, s: &mut Sperren, v: &mut Vec<String>| {
+        let kosten = FallbackKosten::default();
+        bei_limit_in(
+            dir.path(),
+            Zweck::Gespraech,
+            None,
+            ersatz,
+            fehler,
+            s,
+            jetzt,
+            kosten,
+            v,
+        )
+        .0
+    };
+
+    alle.tutoren.frei = Some("chatgpt".into());
+    alle.speichere(dir.path()).unwrap();
+    for (fehler, weiter) in VOR_TEXT
+        .iter()
+        .map(|f| (*f, Some("api")))
+        .chain([(MIT_TEXT, None)])
+    {
+        let (mut s, mut versucht) = (Sperren::default(), Vec::new());
+        let heim = bei(None, "Zu viele Anfragen.", &mut s, &mut versucht).unwrap();
+        assert_eq!(heim.id, "heim");
+        let api = bei(Some(&heim), fehler, &mut s, &mut versucht);
+        assert_eq!(api.as_ref().map(|e| e.id.as_str()), weiter, "{fehler}");
+        assert_eq!(s.gesperrt("heim", jetzt), weiter.is_some(), "{fehler}");
+    }
+
+    alle.tutoren.frei = Some("heim".into());
+    alle.speichere(dir.path()).unwrap();
+    for fehler in VOR_TEXT.into_iter().chain([MIT_TEXT]) {
+        let (mut s, mut versucht) = (Sperren::default(), Vec::new());
+        assert_eq!(bei(None, fehler, &mut s, &mut versucht), None, "{fehler}");
+        // Nor on the next question, while the outage is still remembered.
+        assert_eq!(
+            vorab_ausweichen_in(
+                dir.path(),
+                Zweck::Gespraech,
+                None,
+                &s,
+                jetzt,
+                FallbackKosten::default(),
+                &mut Vec::new()
+            ),
+            None,
+            "{fehler}"
+        );
+    }
+}
+
 /// 3026: when the fallback fails too, the message names the reason of the chosen connection
 /// and the one of every fallback, never a key; a cut-off stays the plain cut-off.
 #[test]

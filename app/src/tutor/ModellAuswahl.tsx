@@ -1,4 +1,5 @@
-import { istKostenpflichtig, openrouterAuswahl, type VerbindungenStand } from "./verbindungen";
+import { leseAppSprache, uebersetze } from "../einstellungen/appSprache";
+import { ART_EIGENER_SERVER, istGehirn, istKostenpflichtig, openrouterAuswahl, type VerbindungenStand } from "./verbindungen";
 
 /** Mirrors `verbindungen.rs::FreiModell`: a model on a connection with grouping metadata. */
 export interface FreiModell {
@@ -21,7 +22,7 @@ export interface FreiModell {
 export interface ModellGruppe {
   key: string;
   label: string;
-  /** 0 = Abo, 1 = API, 2 = unknown. */
+  /** 0 = Abo, 1 = API, 2 = own server or unknown. */
   rang: number;
   modelle: FreiModell[];
 }
@@ -46,7 +47,7 @@ export function modelleAusVerbindungen(stand: Pick<VerbindungenStand, "daten" | 
   const { daten, arten } = stand;
   return daten.verbindungen.flatMap((v) => {
     const a = arten.find((x) => x.art === v.art);
-    if (!a || a.modelle.length === 0) return [];
+    if (!a || !istGehirn(a)) return [];
     const kostenpflichtig = istKostenpflichtig(v);
     const bau = (id: string, modellName: string, veraltet = false): FreiModell => ({
       verbindung: v.id,
@@ -64,7 +65,8 @@ export function modelleAusVerbindungen(stand: Pick<VerbindungenStand, "daten" | 
         return bau(id, label, false);
       });
     }
-    const out: FreiModell[] = [...a.modelle, ...(a.live ?? [])].map((m) => bau(m.id, m.name, false));
+    const eigene = v.art === ART_EIGENER_SERVER ? (v.modelle.auswahl ?? []).map((id) => ({ id, name: id })) : [];
+    const out: FreiModell[] = [...a.modelle, ...(a.live ?? []), ...eigene].map((m) => bau(m.id, m.name, false));
     for (const id of [v.modelle.normal, v.modelle.schnell]) {
       const t = typeof id === "string" ? id.trim() : "";
       if (t && !out.some((m) => m.modell === t)) out.push(bau(t, t, true));
@@ -76,6 +78,11 @@ export function modelleAusVerbindungen(stand: Pick<VerbindungenStand, "daten" | 
 function gruppenLabel(m: FreiModell): { key: string; label: string; rang: number } | null {
   const hatMeta = m.verbindung_name !== undefined || m.art !== undefined || m.kostenpflichtig !== undefined;
   if (!hatMeta) return null;
+  if (m.art === ART_EIGENER_SERVER) {
+    const name = m.verbindung_name?.trim() || m.verbindung;
+    const art = uebersetze(leseAppSprache(), "Eigener Server", "Own server");
+    return { key: `2:${m.verbindung}`, label: name.startsWith(art) ? name : `${art} · ${name}`, rang: 2 };
+  }
   const rang = m.kostenpflichtig === false ? 0 : m.kostenpflichtig === true ? 1 : 2;
   const artGruppe = m.kostenpflichtig === false ? "Abo" : m.kostenpflichtig === true ? "API" : "";
   const vName = m.verbindung_name?.trim() || m.verbindung;

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Duration, FixedOffset, TimeZone, Utc};
 
-use crate::verbindungen::{Verbindung, Verbindungen};
+use crate::verbindungen::{ist_gehirn, Verbindung, Verbindungen};
 
 /// How long a connection is skipped when the provider does not say when its limit ends.
 pub const STANDARD_SPERRE_MIN: i64 = 30;
@@ -77,6 +77,19 @@ pub fn ist_ausfall(meldung: &str) -> bool {
             "nichts gesagt und wurde beendet",
             "anbieter nicht erreichbar",
             "timed out",
+            // An own server (`lern_ki_http::eigener_server`) joins the fallback order by itself, so
+            // one that cannot answer must not end the chain of a provider. That includes a refused
+            // request: a small context or missing vision is the limit of its model, not of the next.
+            "eigener modell-server ist nicht erreichbar",
+            "eigener modell-server hat nicht rechtzeitig geantwortet",
+            "eigener modell-server hat den zugriff abgelehnt",
+            "eigener modell-server leitet auf eine andere adresse um",
+            "eigener modell-server meldet einen fehler",
+            "eigener modell-server hat die anfrage abgelehnt",
+            "eigener modell-server ist nicht richtig eingerichtet",
+            "eigener modell-server hatte noch nichts geschrieben",
+            "kann auf deinem server keine werkzeuge aufrufen",
+            "gibt es auf deinem server nicht",
         ]
         .iter()
         .any(|s| k.contains(s))
@@ -85,7 +98,11 @@ pub fn ist_ausfall(meldung: &str) -> bool {
 /// Reason to fall back to the next connection, or `None` for errors that belong to the request or
 /// credentials rather than the provider's availability.
 pub fn ausweich_grund(meldung: &str) -> Option<AusweichGrund> {
-    if ist_limit(meldung) {
+    // Words of his own server are on the screen already: a second answer must not follow them,
+    // whatever error the server quotes.
+    if meldung.contains("eigener Modell-Server war mitten in der Antwort") {
+        None
+    } else if ist_limit(meldung) {
         Some(AusweichGrund::Limit)
     } else if ist_ausfall(meldung) {
         Some(AusweichGrund::Ausfall)
@@ -234,6 +251,16 @@ impl Verbindungen {
         geordnet
     }
 
+    /// What was meant for the learner's own server never goes on to a provider by itself. `nicht`
+    /// starts with the connection that was chosen; later ones are fallbacks already.
+    fn bleibt_beim_eigenen_server(&self, nicht: &[&str]) -> bool {
+        nicht.first().is_some_and(|id| {
+            self.verbindungen
+                .iter()
+                .any(|v| v.id == *id && v.ist_eigener_server())
+        })
+    }
+
     /// The next connection to try when the one in use hit its limit: the first in the fallback
     /// order that is not in `nicht`, not skipped, and one this build can run as a brain
     /// (`arten` as in [`Verbindungen::pruefe`]; a kind without models, like ElevenLabs, never).
@@ -247,10 +274,13 @@ impl Verbindungen {
         if !self.fallback.aktiv {
             return None;
         }
+        if self.bleibt_beim_eigenen_server(nicht) {
+            return None;
+        }
         self.fallback_kandidaten().into_iter().find(|v| {
             !nicht.contains(&v.id.as_str())
                 && !sperren.gesperrt(&v.id, jetzt)
-                && arten.iter().any(|(a, m)| *a == v.art && !m.is_empty())
+                && arten.iter().any(|(a, m)| *a == v.art && ist_gehirn(a, m))
         })
     }
 
@@ -265,14 +295,14 @@ impl Verbindungen {
         arten: &[(&str, &[&str])],
         kosten: FallbackKosten,
     ) -> AusweichWahl<'_> {
-        if !self.fallback.aktiv {
+        if !self.fallback.aktiv || self.bleibt_beim_eigenen_server(nicht) {
             return AusweichWahl::Keine;
         }
         let mut blockiert: Option<KostenschutzSperre> = None;
         for v in self.fallback_kandidaten() {
             if nicht.contains(&v.id.as_str())
                 || sperren.gesperrt(&v.id, jetzt)
-                || !arten.iter().any(|(a, m)| *a == v.art && !m.is_empty())
+                || !arten.iter().any(|(a, m)| *a == v.art && ist_gehirn(a, m))
             {
                 continue;
             }
@@ -310,6 +340,25 @@ mod tests {
             schluessel: None,
             rest: Default::default(),
         }
+    }
+
+    #[test]
+    fn nothing_meant_for_the_own_server_goes_on_to_a_provider() {
+        use crate::verbindungen::{ART_ABO, ART_EIGENER_SERVER};
+        let mut alle = Verbindungen::aus_alt(&Default::default(), false);
+        alle.verbindungen = vec![v("heim", ART_EIGENER_SERVER), v("abo", ART_ABO)];
+        let arten: &[(&str, &[&str])] = &[(ART_EIGENER_SERVER, &[]), (ART_ABO, &["m"])];
+        let (s, jetzt) = (Sperren::default(), t("2026-12-01T10:00:00+01:00"));
+        let wahl = |nicht: &[&str]| {
+            alle.ausweichen_mit_kostenschutz(nicht, &s, jetzt, arten, FallbackKosten::default())
+        };
+        assert_eq!(wahl(&["heim"]), AusweichWahl::Keine);
+        assert!(alle.ausweichen(&["heim"], &s, jetzt, arten).is_none());
+        // The other way round stays an ordinary, announced fallback.
+        assert_eq!(
+            wahl(&["abo"]),
+            AusweichWahl::Verbindung(&alle.verbindungen[0])
+        );
     }
 
     #[test]

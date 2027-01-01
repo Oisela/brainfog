@@ -15,8 +15,8 @@ use lern_core::tutor_eval::benchmark::{
     BenchmarkAufwand, BenchmarkBericht, BenchmarkMessung, ModellPaar, PhysikGoldZug,
 };
 use lern_core::verbindungen::{
-    Tutor, Verbindung, ART_ABO, ART_API, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API,
-    ART_OPENROUTER,
+    Tutor, Verbindung, ART_ABO, ART_API, ART_EIGENER_SERVER, ART_GOOGLE_API, ART_OPENAI_ABO,
+    ART_OPENAI_API, ART_OPENROUTER,
 };
 use lern_core::Vault;
 use lern_ki_http::{
@@ -670,7 +670,8 @@ fn verbindung_finden_aus(daten: &Path, verbindung_id: &str) -> Result<Verbindung
 
 fn pruefe_hirn_verbindung(v: &Verbindung) -> Result<(), String> {
     match v.art.as_str() {
-        ART_API | ART_OPENAI_API | ART_OPENAI_ABO | ART_GOOGLE_API | ART_OPENROUTER => Ok(()),
+        ART_API | ART_OPENAI_API | ART_OPENAI_ABO | ART_GOOGLE_API | ART_OPENROUTER
+        | ART_EIGENER_SERVER => Ok(()),
         #[cfg(feature = "abo-motor")]
         ART_ABO => Ok(()),
         #[cfg(not(feature = "abo-motor"))]
@@ -804,6 +805,9 @@ async fn baue_hirn_client(
                     .mit_verbindung(Some(v.id.clone())),
             ))
         }
+        ART_EIGENER_SERVER => Ok(HirnClient::OpenAi(
+            verbindungen::eigener_client(v, modell, max_tokens, false).await?,
+        )),
         ART_GOOGLE_API => {
             let key = verbindungen::key(v, false).await?.ok_or(OHNE_KEY)?;
             let konfig = GeminiKonfig {
@@ -934,7 +938,12 @@ fn router_bereit(
 ) -> Option<lern_core::verbindungen::Verbindungen> {
     vault?;
     let alle = verbindungen::lade_aus(daten?).ok()?;
-    if !alle.decision_router_erlaubt() {
+    // The router asks Gemini: what the free tutor gets on his own server must not go there.
+    if !alle.decision_router_erlaubt()
+        || alle
+            .fuer(Tutor::Frei)
+            .is_ok_and(Verbindung::ist_eigener_server)
+    {
         return None;
     }
     let hat_google_key = alle
@@ -2196,6 +2205,19 @@ mod tests {
         alle.decision_router = Some(true);
         alle.speichere(dir.path()).unwrap();
         assert!(router_bereit(Some(dir.path()), Some(&vault)).is_some());
+
+        // The question of a tutor on an own server must not go to Gemini on the side.
+        alle.verbindungen.push(lern_core::verbindungen::Verbindung {
+            id: "heim".into(),
+            name: "Ollama".into(),
+            art: ART_EIGENER_SERVER.into(),
+            modelle: Default::default(),
+            schluessel: None,
+            rest: Default::default(),
+        });
+        alle.tutoren.frei = Some("heim".into());
+        alle.speichere(dir.path()).unwrap();
+        assert!(router_bereit(Some(dir.path()), Some(&vault)).is_none());
     }
 
     #[cfg(unix)]
