@@ -705,6 +705,20 @@ pub fn verdicts_aus_didaktik_guardrail(
                     nachher: None,
                 });
             }
+            GuardrailBefund::BlockierteAnalogie { grund } => {
+                out.push(SteuerungsVerdict {
+                    quelle: SteuerungsQuelle::DidaktikPhasenGate,
+                    aktion: SteuerungsAktion::Block,
+                    regel: "didaktik:blockierte_analogie".to_string(),
+                    begruendung: format!(
+                        "Phase {}/5: Blockierte Analogie ({grund}).",
+                        state.phase.nummer()
+                    ),
+                    ziel: None,
+                    vorher: None,
+                    nachher: None,
+                });
+            }
             GuardrailBefund::WortBudgetKnapp { .. }
             | GuardrailBefund::PseudofrageGefunden { .. } => {}
         }

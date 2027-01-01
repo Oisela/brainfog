@@ -594,6 +594,9 @@ pub struct Runde {
     pub max_suche: Option<usize>,
     /// Pure search/read tool calls executed so far in this turn (Karte 3343).
     pub suche_aufrufe: usize,
+    /// Deterministic formula gate from `didaktik_policy` (Karte 3330): when `Some(Locked)`,
+    /// formula/calculation board tiles and formula-bearing `zeige_tafel` calls are rejected.
+    pub formel_gate: Option<lern_core::didaktik_policy::FormelGate>,
 }
 
 /// The tools of one turn.
@@ -731,6 +734,57 @@ impl TutorKasten {
     pub fn mit_max_suche(mut self, max_suche: Option<usize>) -> Self {
         self.runde.max_suche = max_suche;
         self
+    }
+
+    /// Enforces the didactic [`FormelGate`] on whiteboard and board-table tools (Karte 3330).
+    pub fn mit_formel_gate(mut self, gate: Option<lern_core::didaktik_policy::FormelGate>) -> Self {
+        self.runde.formel_gate = gate;
+        self
+    }
+
+    fn pruefe_formel_gate(&self, name: &str, e: &Value) -> ToolResult<()> {
+        if self.runde.formel_gate != Some(lern_core::didaktik_policy::FormelGate::Locked) {
+            return Ok(());
+        }
+        let ist_gesperrte_art = |v: &Value| {
+            v.as_str().map(str::trim).is_some_and(|a| {
+                a.eq_ignore_ascii_case("formel") || a.eq_ignore_ascii_case("rechnung")
+            })
+        };
+        match name {
+            "brett_lege" | "brett_block" => {
+                let block_gesperrt =
+                    ist_gesperrte_art(&e["art"]) || ist_gesperrte_art(&e["block"]["art"]);
+                let element_gesperrt = ["elemente", "aendere"].iter().any(|feld| {
+                    e[*feld]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|item| ist_gesperrte_art(&item["art"]))
+                });
+                if block_gesperrt || element_gesperrt {
+                    return Err(
+                        "Fehler: Das Formel-Gate ist noch gesperrt: Kacheln oder Blöcke der Art `formel` oder `rechnung` sind vor dem qualitativen Verständnis nicht erlaubt. Nutze stattdessen qualitative Text- oder Skizzen-Kacheln."
+                            .into(),
+                    );
+                }
+            }
+            "zeige_tafel" => {
+                for feld in ["inhalt", "markdown"] {
+                    if let Some(text) = e[feld].as_str() {
+                        let treffer = lern_core::didaktik_policy::finde_formelbloecke(text);
+                        if !treffer.is_empty() {
+                            return Err(format!(
+                                "Fehler: Das Formel-Gate ist noch gesperrt: `zeige_tafel` darf noch keine Gleichungen oder Formelblöcke zeigen ({}). Zeige stattdessen eine qualitative Skizze oder Erklärung.",
+                                treffer.join(", ")
+                            ));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     fn pruefe_such_budget(&self, name: &str) -> ToolResult<()> {
@@ -2038,6 +2092,7 @@ impl Werkzeugkasten for TutorKasten {
             Some(w) => self
                 .pruefe_such_budget(&a.name)
                 .and_then(|()| fremde_felder(&a.name, &w.def().schema, &a.eingabe))
+                .and_then(|()| self.pruefe_formel_gate(&a.name, &a.eingabe))
                 .and_then(|()| self.art_des_auftrags(&a.name, &a.eingabe))
                 .and_then(|()| self.begleitet(a))
                 .and_then(|(eingabe, neu)| {

@@ -6779,3 +6779,120 @@ fn idx06_tutor_kasten_enforces_cache_stable_search_budget() {
     }
     assert_eq!(k_frei.runde().suche_aufrufe, 3);
 }
+
+#[test]
+fn bf_t25_formel_gate_blocks_formula_tools_and_allows_qualitative_tiles() {
+    use lern_core::didaktik_policy::FormelGate;
+
+    let (_d, w) = beispiel();
+    let v = w.vault();
+    v.set_device("pc").unwrap();
+    optik_skript_anlegen(v);
+
+    let mut locked = kasten(&w, FREI).mit_formel_gate(Some(FormelGate::Locked));
+
+    // `zeige_tafel` with equation markdown is rejected while locked.
+    let tafel_formel = rufe(
+        &mut locked,
+        "zeige_tafel",
+        json!({"titel": "Kraftgesetz", "markdown": "$$F = m \\cdot a$$"}),
+    );
+    assert!(
+        tafel_formel.fehler && tafel_formel.text.contains("Formel-Gate"),
+        "formula zeige_tafel must be rejected: {}",
+        tafel_formel.text
+    );
+
+    // Qualitative `zeige_tafel` (text/sketch without equations) passes while locked.
+    let tafel_quali = rufe(
+        &mut locked,
+        "zeige_tafel",
+        json!({"titel": "Kraftwirkung", "markdown": "Je größer die Kraft auf denselben Körper, desto stärker ändert sich seine Bewegung."}),
+    );
+    assert!(
+        !tafel_quali.fehler,
+        "qualitative zeige_tafel must pass: {}",
+        tafel_quali.text
+    );
+
+    // `brett_block` with `art: "formel"` (or element `art: "formel"` / `"rechnung"`) is rejected.
+    let block_formel = rufe(
+        &mut locked,
+        "brett_block",
+        block("$$F = m \\cdot a$$", "Das Kraftgesetz."),
+    );
+    assert!(
+        block_formel.fehler && block_formel.text.contains("Formel-Gate"),
+        "formula brett_block must be rejected: {}",
+        block_formel.text
+    );
+
+    let block_art_formel = rufe(
+        &mut locked,
+        "brett_block",
+        json!({
+            "thema": "Mechanik",
+            "art": "formel",
+            "elemente": [{"id": "t1", "art": "text", "titel": "Idee", "text": "Qualitativ"}],
+            "schritte": [{"kacheln": ["t1"], "satz": "Wir schauen qualitativ."}]
+        }),
+    );
+    assert!(
+        block_art_formel.fehler && block_art_formel.text.contains("Formel-Gate"),
+        "brett_block(art: formel) must be rejected: {}",
+        block_art_formel.text
+    );
+
+    // `brett_lege` with `art: "rechnung"` is rejected while locked.
+    let lege_rechnung = rufe(
+        &mut locked,
+        "brett_lege",
+        json!({
+            "thema": "Mechanik",
+            "elemente": [{"art": "rechnung", "titel": "Umformung", "text": "a = F/m"}]
+        }),
+    );
+    assert!(
+        lege_rechnung.fehler && lege_rechnung.text.contains("Formel-Gate"),
+        "rechnung brett_lege must be rejected: {}",
+        lege_rechnung.text
+    );
+
+    // Qualitative `brett_lege` (`art: "text"`) passes while locked.
+    let lege_text = rufe(
+        &mut locked,
+        "brett_lege",
+        json!({
+            "lektion": LEKTION,
+            "elemente": [{"art": "text", "x": 0, "y": 0, "titel": "Wirkmodell", "text": "Mehr Schub beschleunigt stärker."}]
+        }),
+    );
+    assert!(
+        !lege_text.fehler,
+        "qualitative brett_lege must pass: {}",
+        lege_text.text
+    );
+
+    // With `FormelGate::Unlocked`, both `zeige_tafel` and `brett_block` pass.
+    let mut unlocked = kasten(&w, FREI).mit_formel_gate(Some(FormelGate::Unlocked));
+    let tafel_frei = rufe(
+        &mut unlocked,
+        "zeige_tafel",
+        json!({"titel": "Kraftgesetz", "markdown": "$$F = m \\cdot a$$"}),
+    );
+    assert!(
+        !tafel_frei.fehler,
+        "unlocked zeige_tafel must pass: {}",
+        tafel_frei.text
+    );
+    let block_frei = rufe(
+        &mut unlocked,
+        "brett_block",
+        block("$\\frac{Q}{\\varepsilon_0}$", "Wir starten bei Gauß."),
+    );
+    assert!(
+        !block_frei.fehler,
+        "unlocked brett_block must pass: {}",
+        block_frei.text
+    );
+}
