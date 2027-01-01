@@ -23,6 +23,7 @@ mod benchmark;
 mod blatt;
 mod chatgpt_anmeldung;
 pub mod decision_router;
+mod eigener_server;
 mod einordnen;
 mod elevenlabs;
 mod frei;
@@ -63,6 +64,7 @@ pub use decision_router::{
     DecisionRouterKonfig, DecisionTransport, DecisionTransportFehler, GeminiDecisionTransport,
     TransportAntwort, AUSGABEN_ZWECK,
 };
+pub use eigener_server::{adresse_pruefen, chat_aus, server_modelle, ChatSammler, Serveradresse};
 pub use einordnen::{einordnen_anfrage, einordnen_vorschlagen, Eingeordnet, EINORDNEN_MAX_TOKENS};
 pub use elevenlabs::{
     gehoert_aus, scribe_datei_kosten_usd, scribe_keyterms, scribe_kosten_usd, stimme_fuer,
@@ -584,7 +586,13 @@ pub(crate) fn http_client_mit(
     basis_url: &str,
     lesen: Duration,
 ) -> Result<reqwest::Client, HttpFehler> {
-    let ohne_proxy = ist_loopback(basis_url);
+    http_client_proxy(lesen, ist_loopback(basis_url))
+}
+
+pub(crate) fn http_client_proxy(
+    lesen: Duration,
+    ohne_proxy: bool,
+) -> Result<reqwest::Client, HttpFehler> {
     let cache = HTTP_CLIENTS.get_or_init(|| Mutex::new(HashMap::new()));
     cached_http_client(cache, (lesen, ohne_proxy), || {
         build_http_client(lesen, ohne_proxy)

@@ -1,6 +1,7 @@
 mod abruf;
 mod bau;
 mod chatgpt_abo;
+mod eigener_server;
 mod einordnen;
 mod frei;
 mod frei_laenge;

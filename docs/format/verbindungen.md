@@ -47,6 +47,7 @@ Je Verbindung:
   - `google-api`: Gemini über `generateContent` mit einem eigenen Schlüssel, vorerst nur für den freien Tutor. Kostet je Aufruf, KI-Budget gilt. Nur mit einem Schlüssel aus einem Projekt mit Abrechnung nutzen, denn in der kostenlosen Stufe nutzt Google die Eingaben für seine Produkte.
   - `openrouter`: OpenRouter über die OpenAI-kompatible Responses API (`https://openrouter.ai/api/v1`, `store: false`) mit einem eigenen Schlüssel. Kostet je Aufruf, KI-Budget gilt.
   - `claude-abo`: das lokale `claude` (Claude Code) mit seiner Anmeldung, nur in einer App mit dem Feature `abo-motor` (das Linux-Release seit v0.6.0, `scripts/release-lokal.sh`). Kostet je Aufruf nichts, kein Budget.
+  - `eigener-server` (additiv): ein eigener Modell-Server auf diesem Rechner, im Heimnetz oder entfernt (Ollama, LM Studio, llama.cpp, vLLM) über die OpenAI-kompatible Schnittstelle. Kostet je Aufruf nichts, kein Budget. Siehe „Eigener Modell-Server“.
   - `elevenlabs` (0.6.5): Ohr und Stimme, kein Gehirn. ElevenLabs Scribe Echtzeit (Spracherkennung) und Eleven v4 Turbo (Stimme: Deutsch Helmut Stieglbauer, Englisch Michael C. Vincent) mit einem eigenen Schlüssel. Kein Tutor darf sie nennen; sie steht nicht in der Wahl des Gehirns. Kosten zählen getrennt vom Budget des Gehirns. `modelle` ist bedeutungslos.
 - **`modelle`**: welches Modell wofür. `normal` nimmt der Tutor zum Vorbereiten (Lektion und Übung, 0.8 S2), `schnell` fürs Gespräch; eine neue geführte Sitzung bietet weiter `normal` (vorgewählt) und `schnell` an. Optionales `auswahl` (bei `openrouter`): eigene Liste gültiger Modell-IDs; ist sie gesetzt, zeigen die Modell-Auswahlen nur diese Modelle (plus aktives `normal`/`schnell`) statt aller eingebauten Vorschläge. Gültig sind die Modelle der Art (für `anthropic-api` und `claude-abo`: `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`; für `openai-api` und `openai-abo`: `gpt-6.1-sol`, `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6-astra`; für `google-api`: `gemini-4-argon`, `gemini-3.8-flash`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-helium`, `gemini-3.5-flash-lite`; für `openrouter`: jede freie Modell-ID, die `openrouter_modell_gueltig` erfüllt — nicht leer, höchstens 128 Zeichen, nur ASCII-Buchstaben, Ziffern und `/`, `-`, `_`, `.`, `:`, kein führender oder abschließender Slash und kein `//`, z. B. `anthropic/claude-sonnet-4`).
 - **`schluessel`** (`anthropic-api`, `openai-api`, `google-api`, `openrouter` und `elevenlabs`): Konto im Schlüsselbund. Die erste `anthropic-api`-Verbindung nutzt `anthropic-api-key`, den Eintrag, den Korrektur, KI-Probeprüfung, Blatt-Lesen und das Lektions-Panel weiter nehmen; die Oberfläche nennt sie **Standard-API-Verbindung**, dort setzt man diesen Schlüssel (ein eigenes Feld „KI-Schlüssel“ gibt es nicht mehr), und sie lässt sich nicht löschen. Weitere `anthropic-api`-Verbindungen bekommen `anthropic-api-key-<id>` über `konto_fuer`; jede `openai-api`-Verbindung bekommt `openai-api-key-<id>` über `openai_konto_fuer`, jede `google-api`-Verbindung bekommt `google-api-key-<id>` über `google_konto_fuer`, jede `openrouter`-Verbindung bekommt `openrouter-api-key-<id>` über `openrouter_konto_fuer` und jede `elevenlabs`-Verbindung bekommt `elevenlabs-api-key-<id>` über `elevenlabs_konto_fuer` (nie `anthropic-api-key` oder `anthropic-api-key-<id>`). Gibt es keine `anthropic-api`-Verbindung mit `anthropic-api-key` mehr, bekommt die nächste neue `anthropic-api`-Verbindung ihn. Löschen einer Verbindung entfernt ihren Eintrag, nie `anthropic-api-key`. `openai-abo` trägt kein `schluessel`-Feld; alle `openai-abo`-Verbindungen teilen sich im Schlüsselbund (Dienst `lernplattform`, Konto `openai-abo-token`) einen JSON-Eintrag mit Refresh-Token, `client_id` und (falls bekannt) `email`. Das Zugangs-Token bleibt nur im Speicher, weil ein JWT allein über die 1280 Zeichen kommen kann, die der Windows-Schlüsselbund erlaubt; nach jedem Start wird es einmal erneuert.
@@ -70,6 +71,27 @@ Auf oberster Ebene (additiv):
 **Limit (0.8.22, AW1):** Meldet eine Verbindung ein Limit (Abo leer, Quote, 429; erkannt im Code in `lern_core::limit`), probiert der freie Tutor (Gespräch und Vorbereitung) dieselbe Runde auf der nächsten Verbindung in der Reihenfolge dieser Datei, die ein Gehirn ist, und sagt es in der Hinweiszeile („Weiter mit …“). Die leere Verbindung wird übersprungen, bis ihr Limit endet (die Zeit der Meldung, sonst 30 Minuten); das merkt sich die App nur, solange sie läuft, nichts davon steht in der Datei. Andere Fehler wechseln nie. Geführter Tutor und Live wechseln noch nicht.
 
 Nennt ein Tutor keine oder eine nicht vorhandene Verbindung, sagt er ruhig: „Für diesen Tutor ist keine Verbindung eingestellt …“ und bleibt grau.
+
+## Eigener Modell-Server
+
+```json
+{
+  "adresse": "http://localhost:11434",
+  "art": "eigener-server",
+  "id": "heim",
+  "modelle": { "auswahl": ["qwen3:8b", "llama3.2:3b"], "normal": "qwen3:8b", "schnell": "llama3.2:3b" },
+  "name": "Ollama",
+  "schluessel": "eigener-server-key-heim"
+}
+```
+
+- **`adresse`** (Pflicht): `http` oder `https`, Host, Port, optional ein Pfad; ohne das `/v1` am Ende (die App schneidet es ab). Keine Zugangsdaten, keine Parameter. `localhost` und private Netze (auch Namen ohne Punkt, `.local`, Tailscale) sind der Normalfall. Öffentliche Adressen über `http` gehen nur ohne Schlüssel, und die Einstellungen warnen dauerhaft. Gesetzt wird sie nur in den Einstellungen, nie aus Inhalten des Vaults oder eines Modells.
+- **`schluessel`** (optional): Konto `eigener-server-key-<id>` (`eigener_server_konto_fuer`), nur wenn der Server einen Schlüssel verlangt. Ändert sich die Adresse, löscht die App den alten Eintrag vor dem Speichern: Ein Schlüssel gilt nur für den Server, für den er eingegeben wurde. Umleitungen folgt die App nie.
+- **`modelle.auswahl`**: die Sprachmodelle, die der Server bei „Verbindung prüfen“ genannt hat (`GET /v1/models`, ohne Einbettungsmodelle). `normal` und `schnell` sind daraus; es gibt keine eingebaute Liste. Modell-IDs sind frei (höchstens 256 Zeichen, keine Steuerzeichen). Eine ID, die der Server nicht mehr nennt, bleibt als „nicht mehr auf dem Server“ stehen.
+- Gefragt wird `POST /v1/chat/completions` als Strom. Die Denkstufe wird nicht gesendet. Meldet der Server Token, zählen sie mit 0 €.
+- **Kein Ausweichen:** Fällt der Server aus, sagt die App das. Was für ihn bestimmt war, geht weder über den Limit-Wechsel noch über den Decision-Router oder die Standard-API-Verbindung an einen Anbieter. Wird die Verbindung gelöscht, bleiben ihre Tutoren ohne Verbindung, bis eine gewählt ist. Umgekehrt darf der Limit-Wechsel von einem Anbieter zum eigenen Server gehen.
+
+Ältere Fassungen der App behandeln die Art wie jede unbekannte: Die Verbindung bleibt stehen, ist dort aber nicht wählbar.
 
 ## Aktuelle Modelllisten (0.8.89, #3010)
 

@@ -6,6 +6,7 @@ use lern_core::korrektur::FOTO_TOKENS;
 use serde_json::{json, Value};
 
 use crate::anbieter::Anbieter;
+use crate::eigener_server::{chat_aus, http_client_eigen, serverfehler, ChatSammler};
 use crate::gefuehrt::Modellwahl;
 use crate::sse::{SseLeser, Vorab, Zaehler, VORAB_WERKZEUG};
 use crate::{geheime_kopfzeile, http_client, netzfehler, nur_ok, HttpFehler, STANDARD_MAX_TOKENS};
@@ -87,6 +88,8 @@ pub struct OpenAiKonfig {
     pub abo: bool,
     /// `reasoning.effort` (`low`, `medium`, `high`); `None` leaves it to the model (0.7, K8).
     pub aufwand: Option<String>,
+    /// The learner's own server: `/v1/chat/completions` instead of `/v1/responses`, no cost.
+    pub chat: bool,
 }
 
 impl Default for OpenAiKonfig {
@@ -97,6 +100,7 @@ impl Default for OpenAiKonfig {
             max_tokens: STANDARD_MAX_TOKENS,
             abo: false,
             aufwand: None,
+            chat: false,
         }
     }
 }
@@ -159,6 +163,28 @@ impl OpenAi {
         Ok(client)
     }
 
+    /// The learner's own server at a checked address; `api_key` may be empty.
+    pub fn eigener_server(
+        adresse: &str,
+        api_key: &str,
+        modell: impl Into<String>,
+        max_tokens: u32,
+    ) -> Result<Self, HttpFehler> {
+        let adresse = crate::adresse_pruefen(adresse, !api_key.is_empty())
+            .map_err(HttpFehler::Einrichtung)?;
+        let konfig = OpenAiKonfig {
+            basis_url: adresse.url,
+            modell: modell.into(),
+            max_tokens,
+            chat: true,
+            ..OpenAiKonfig::default()
+        };
+        let http = http_client_eigen(&konfig.basis_url)?;
+        let mut client = Self::neu(api_key, konfig)?;
+        client.http = http;
+        Ok(client)
+    }
+
     /// Builds an endpoint URL without duplicating `/v1` when `basis_url` already ends with `/v1`
     /// (as in `https://openrouter.ai/api/v1`).
     fn endpunkt(&self, pfad: &str) -> String {
@@ -213,6 +239,9 @@ impl OpenAi {
 
     /// Like [`body`], overriding `reasoning.effort` when `aufwand` is valid.
     pub fn body_mit_aufwand(&self, bitte: &Bitte, aufwand: Option<&str>) -> Value {
+        if self.konfig.chat {
+            return chat_aus(bitte, &self.konfig.modell, self.konfig.max_tokens);
+        }
         let mut body = bitte_aus(bitte, &self.konfig.modell, self.konfig.max_tokens);
         if self.konfig.abo {
             if let Some(obj) = body.as_object_mut() {
@@ -278,50 +307,73 @@ impl OpenAi {
         aufwand: Option<&str>,
         text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Zug, HttpFehler> {
-        let url = self.endpunkt("responses");
+        let (pfad, anbieter) = match (self.konfig.chat, self.openrouter) {
+            (true, _) => ("chat/completions", "eigener-server"),
+            (false, true) => ("responses", "openrouter"),
+            (false, false) => ("responses", "openai"),
+        };
+        let url = self.endpunkt(pfad);
         let body = self.body_mit_aufwand(bitte, aufwand);
         let request_bytes = crate::wiretap::serialisiere_einmal(&body);
-        let anbieter = if self.openrouter {
-            "openrouter"
-        } else {
-            "openai"
-        };
         let lauf = crate::wiretap::WiretapLauf::start(
             self.wiretap.as_ref(),
             anbieter,
             &self.konfig.modell,
             &url,
             request_bytes.clone(),
-        );
-        let req = self
+        )
+        .mit_geheimnis(if self.konfig.chat { &self.api_key } else { "" });
+        let mut req = self
             .http
             .post(&url)
-            .header("authorization", self.auth_header()?)
             .header("content-type", "application/json")
             .body(request_bytes);
-        let antwort = match self
-            .mit_anbieter_headern(req)
-            .send()
+        if !self.api_key.is_empty() {
+            req = req.header("authorization", self.auth_header()?);
+        }
+        let eigen = |e| {
+            if self.konfig.chat {
+                let mit_werkzeugen = body.get("tools").is_some();
+                serverfehler(e, &self.konfig.modell, mit_werkzeugen, &self.api_key)
+            } else {
+                e
+            }
+        };
+        // While an own server loads its model nothing streams yet; the beat keeps the watchers of
+        // a stalled turn calm until `SERVER_STILLE` ends the wait.
+        let puls = self.lebenszeichen.as_ref().filter(|_| self.konfig.chat);
+        let antwort = match mit_puls(self.mit_anbieter_headern(req).send(), puls)
             .await
             .map_err(netzfehler)
         {
             Ok(a) => a,
             Err(e) => {
+                let e = eigen(e);
                 lauf.abschliessen(None, None, Some(e.to_string()));
                 return Err(e);
             }
         };
 
-        let (mut antwort, status, mut lauf) = lauf.pruefe_antwort(antwort).await?;
+        let (mut antwort, status, mut lauf) = lauf.pruefe_antwort(antwort).await.map_err(eigen)?;
         if let Some(l) = &self.lebenszeichen {
             l();
         }
-        let mut sammler = OpenAiSammler::neu(&self.konfig.modell, self.konfig.max_tokens)
-            .mit_vorab(self.vorab.clone())
-            .mit_lebenszeichen(self.lebenszeichen.clone());
+        let mut sammler = if self.konfig.chat {
+            StromSammler::Chat(
+                ChatSammler::neu(self.konfig.max_tokens)
+                    .mit_vorab(self.vorab.clone())
+                    .mit_lebenszeichen(self.lebenszeichen.clone()),
+            )
+        } else {
+            StromSammler::Responses(
+                OpenAiSammler::neu(&self.konfig.modell, self.konfig.max_tokens)
+                    .mit_vorab(self.vorab.clone())
+                    .mit_lebenszeichen(self.lebenszeichen.clone()),
+            )
+        };
         let mut wire_antwort = lauf.antwort_sammler();
         let ergebnis = loop {
-            match antwort.chunk().await {
+            match mit_puls(antwort.chunk(), puls).await {
                 Ok(Some(stueck)) => {
                     if let Some(buf) = wire_antwort.as_mut() {
                         buf.push(&stueck);
@@ -339,13 +391,60 @@ impl OpenAi {
                 Ok(None) => break sammler.ende(),
                 Err(e) => break Err(sammler.abbruch(&e.without_url().to_string())),
             }
-        };
+        }
+        .map_err(eigen);
         lauf.abschliessen(
             Some(status),
             wire_antwort,
             ergebnis.as_ref().err().map(ToString::to_string),
         );
         ergebnis
+    }
+}
+
+/// Waits for `f` and gives a sign of life every few seconds meanwhile.
+async fn mit_puls<T>(f: impl Future<Output = T>, puls: Option<&crate::sse::Lebenszeichen>) -> T {
+    const TAKT: std::time::Duration = std::time::Duration::from_secs(10);
+    let Some(puls) = puls else { return f.await };
+    let mut f = std::pin::pin!(f);
+    loop {
+        match tokio::time::timeout(TAKT, &mut f).await {
+            Ok(r) => return r,
+            Err(_) => puls(),
+        }
+    }
+}
+
+/// The stream of whichever API the connection speaks.
+enum StromSammler {
+    Responses(OpenAiSammler),
+    Chat(ChatSammler),
+}
+
+impl StromSammler {
+    fn stueck(
+        &mut self,
+        bytes: &[u8],
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(), HttpFehler> {
+        match self {
+            StromSammler::Responses(s) => s.stueck(bytes, text),
+            StromSammler::Chat(s) => s.stueck(bytes, text),
+        }
+    }
+
+    fn abbruch(&self, meldung: &str) -> HttpFehler {
+        match self {
+            StromSammler::Responses(s) => s.abbruch(meldung),
+            StromSammler::Chat(s) => s.abbruch(meldung),
+        }
+    }
+
+    fn ende(self) -> Result<Zug, HttpFehler> {
+        match self {
+            StromSammler::Responses(s) => s.ende(),
+            StromSammler::Chat(s) => s.ende(),
+        }
     }
 }
 
@@ -404,7 +503,7 @@ impl Anbieter for OpenAi {
     }
 
     fn kostet(&self) -> bool {
-        !self.konfig.abo
+        !self.konfig.abo && !self.konfig.chat
     }
 
     fn sende_bitte(

@@ -24,12 +24,15 @@ pub const ART_OPENROUTER: &str = "openrouter";
 pub const ART_ABO: &str = "claude-abo";
 /// Ear and voice (ElevenLabs Scribe and voice), never a brain: no tutor may name it.
 pub const ART_ELEVENLABS: &str = "elevenlabs";
+/// The learner's own model server (Ollama, LM Studio, vLLM …) behind an OpenAI-compatible API.
+pub const ART_EIGENER_SERVER: &str = "eigener-server";
 /// The keychain entry the rest of the app (corrections, generated exams, …) reads as well.
 pub const STANDARD_KONTO: &str = "anthropic-api-key";
 pub const OPENAI_KONTO: &str = "openai-api-key";
 pub const GOOGLE_KONTO: &str = "google-api-key";
 pub const OPENROUTER_KONTO: &str = "openrouter-api-key";
 pub const ELEVENLABS_KONTO: &str = "elevenlabs-api-key";
+pub const EIGENER_SERVER_KONTO: &str = "eigener-server-key";
 /// Shared OAuth token entry in the system keychain for all ChatGPT subscription connections.
 pub const OPENAI_ABO_KONTO: &str = "openai-abo-token";
 
@@ -81,9 +84,40 @@ pub struct Verbindung {
 
 impl Verbindung {
     /// Whether calls on this connection cost money per call (API keys), as opposed to flat-rate
-    /// subscriptions (`claude-abo`, `openai-abo`).
+    /// subscriptions (`claude-abo`, `openai-abo`) and the learner's own server.
     pub fn kostet(&self) -> bool {
-        !matches!(self.art.as_str(), ART_ABO | ART_OPENAI_ABO)
+        !matches!(
+            self.art.as_str(),
+            ART_ABO | ART_OPENAI_ABO | ART_EIGENER_SERVER
+        )
+    }
+
+    pub fn ist_eigener_server(&self) -> bool {
+        self.art == ART_EIGENER_SERVER
+    }
+
+    /// Address of the own model server (`adresse`); empty for every other kind.
+    pub fn adresse(&self) -> &str {
+        self.rest
+            .get("adresse")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    }
+
+    /// Whether `modell` may be picked on this connection: the own server and OpenRouter keep their
+    /// list themselves, all others offer `modelle`, the list of their kind.
+    fn kennt_modell(&self, modell: &str, modelle: &[&str]) -> bool {
+        match self.art.as_str() {
+            ART_OPENROUTER => openrouter_modell_gueltig(modell),
+            ART_EIGENER_SERVER => {
+                eigenes_modell_gueltig(modell)
+                    && (self.modelle.auswahl.iter().any(|m| m == modell)
+                        || [&self.modelle.normal, &self.modelle.schnell]
+                            .iter()
+                            .any(|m| *m == modell))
+            }
+            _ => modelle.contains(&modell),
+        }
     }
 
     /// Effective OpenRouter model list: explicit `modelle.auswahl` (when set) plus active
@@ -217,6 +251,12 @@ fn verbindung(id: &str, name: &str, art: &str, normal: &str, schnell: &str) -> V
     }
 }
 
+/// Whether connections of `art` can answer as a brain: kinds with a built-in model list, and the
+/// own server, whose models are only known per connection.
+pub fn ist_gehirn(art: &str, modelle: &[&str]) -> bool {
+    !modelle.is_empty() || art == ART_EIGENER_SERVER
+}
+
 impl Verbindungen {
     /// The settings as they were, as connections. `mit_abo`: the app has the subscription engine.
     /// Nothing that held is lost: the key stays where it was, each tutor keeps its way.
@@ -324,6 +364,14 @@ impl Verbindungen {
                     {
                         return Err(format!("„{}“: {OPENROUTER_MODELL_FEHLER}", v.name));
                     }
+                } else if v.ist_eigener_server() {
+                    if ![&v.modelle.normal, &v.modelle.schnell]
+                        .into_iter()
+                        .chain(&v.modelle.auswahl)
+                        .all(|m| eigenes_modell_gueltig(m))
+                    {
+                        return Err(format!("„{}“: Prüfe zuerst die Verbindung und wähle ein Modell deines Servers.", v.name));
+                    }
                 } else if !modelle.is_empty()
                     && ![&v.modelle.normal, &v.modelle.schnell]
                         .iter()
@@ -345,6 +393,8 @@ impl Verbindungen {
                     ART_API | ART_OPENAI_API | ART_GOOGLE_API | ART_OPENROUTER | ART_ELEVENLABS,
                     None,
                 ) => false,
+                // The key is optional there; a server at home often has none.
+                (ART_EIGENER_SERVER, k) => k.is_none_or(|k| k == eigener_server_konto_fuer(&v.id)),
                 (ART_ABO | ART_OPENAI_ABO, None) => true,
                 (ART_ABO | ART_OPENAI_ABO, Some(_)) => false,
                 // Unknown kinds from a later version keep whatever keychain entry they carry.
@@ -366,7 +416,7 @@ impl Verbindungen {
         .flatten()
         {
             let v = self.verbindungen.iter().find(|v| &v.id == t);
-            if !v.is_some_and(|v| arten.iter().any(|(a, m)| *a == v.art && !m.is_empty())) {
+            if !v.is_some_and(|v| arten.iter().any(|(a, m)| *a == v.art && ist_gehirn(a, m))) {
                 return Err("Ein Tutor nennt eine Verbindung, die es nicht gibt.".into());
             }
         }
@@ -437,15 +487,15 @@ impl Verbindungen {
         let modelle = arten
             .iter()
             .find(|(a, _)| *a == v.art)
+            .filter(|(a, m)| ist_gehirn(a, m))
             .map(|(_, m)| *m)
-            .filter(|m| !m.is_empty())
             .ok_or("Mit dieser Verbindung kann der Tutor nicht antworten.")?;
-        if v.art == ART_OPENROUTER {
-            if !openrouter_modell_gueltig(modell) {
-                return Err(OPENROUTER_MODELL_FEHLER.into());
+        if !v.kennt_modell(modell, modelle) {
+            return Err(match v.art.as_str() {
+                ART_OPENROUTER => OPENROUTER_MODELL_FEHLER,
+                _ => "Dieses Modell gibt es für diese Verbindung nicht.",
             }
-        } else if !modelle.contains(&modell) {
-            return Err("Dieses Modell gibt es für diese Verbindung nicht.".into());
+            .into());
         }
         Ok(v)
     }
@@ -558,6 +608,17 @@ pub fn openrouter_modell_gueltig(modell: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b':'))
 }
 
+/// The keychain entry of an own model server, kept separate from the providers' keys.
+pub fn eigener_server_konto_fuer(id: &str) -> String {
+    format!("{EIGENER_SERVER_KONTO}-{id}")
+}
+
+/// A model ID as an own server names it. Free-form (`llama3.2:3b`, `hf.co/x/y:Q4`, a file path):
+/// it only ever goes back to that server, in a JSON body.
+pub fn eigenes_modell_gueltig(modell: &str) -> bool {
+    !modell.trim().is_empty() && modell.len() <= 256 && !modell.chars().any(char::is_control)
+}
+
 /// The keychain entry of an ElevenLabs connection, kept separate from the brains' keys.
 pub fn elevenlabs_konto_fuer(id: &str) -> String {
     format!("{ELEVENLABS_KONTO}-{id}")
@@ -582,6 +643,45 @@ mod tests {
             rest: BTreeMap::new(),
         });
         v
+    }
+
+    #[test]
+    fn an_own_server_offers_only_its_own_models_and_needs_no_key() {
+        let arten: &[(&str, &[&str])] = &[(ART_API, &[OPUS, SONNET]), (ART_EIGENER_SERVER, &[])];
+        let mut v = Verbindungen::aus_alt(&Alt::default(), false);
+        let roh = serde_json::json!({
+            "id": "heim", "name": "Ollama", "art": ART_EIGENER_SERVER,
+            "adresse": "http://localhost:11434",
+            "modelle": {"normal": "llama3.2:3b", "schnell": "llama3.2:3b",
+                "auswahl": ["llama3.2:3b", "qwen3:8b"]},
+        });
+        v.verbindungen.push(serde_json::from_value(roh).unwrap());
+        v.pruefe(arten).unwrap();
+        let heim = &v.verbindungen[1];
+        assert_eq!(heim.adresse(), "http://localhost:11434");
+        assert!(!heim.kostet());
+
+        v.waehle_frei("heim", "qwen3:8b", "low", arten, AUFWAENDE)
+            .unwrap();
+        assert_eq!(v.fuer(Tutor::Frei).unwrap().modelle.schnell, "qwen3:8b");
+        assert!(v
+            .waehle_frei("heim", OPUS, "low", arten, AUFWAENDE)
+            .is_err());
+        v.pruefe(arten).unwrap();
+
+        // The address is in the file of this device and survives a write.
+        let ordner = tempfile::tempdir().unwrap();
+        v.speichere(ordner.path()).unwrap();
+        assert_eq!(Verbindungen::lade(ordner.path()).unwrap().unwrap(), v);
+
+        // Only its own keychain entry, never the one of a provider.
+        v.verbindungen[1].schluessel = Some(eigener_server_konto_fuer("heim"));
+        v.pruefe(arten).unwrap();
+        v.verbindungen[1].schluessel = Some(STANDARD_KONTO.into());
+        assert!(v.pruefe(arten).is_err());
+        v.verbindungen[1].schluessel = None;
+        v.verbindungen[1].modelle.normal = String::new();
+        assert!(v.pruefe(arten).is_err());
     }
 
     #[test]
