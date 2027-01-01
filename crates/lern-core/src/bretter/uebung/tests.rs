@@ -5908,8 +5908,13 @@ fn backward_fading_persists_on_vault_sheet_and_progresses_across_exercises() {
         schritt_verdeckt(&b1.kopf.id),
         vec![false, false, false, false]
     );
-    // Enter part 1a and mark it read/finished: must log wb_ansatz `gezeigt` so it counts as `mit_hilfe`.
+    // Enter part 1a, walk through its open steps, then finish it: must log wb_ansatz `gezeigt` so it counts as `mit_hilfe`.
     weiter(&v, &b1.kopf.id, um()).unwrap();
+    let b1_schritte = weiter(&v, &b1.kopf.id, um()).unwrap();
+    assert!(
+        b1_schritte.contains("brett_block") && b1_schritte.contains("zeiger"),
+        "VollBeispiel Weiter must walk through 1a with synchronized pointer: {b1_schritte}"
+    );
     weiter(&v, &b1.kopf.id, um()).unwrap();
     let log1 = protokoll::lesen(&v, Some(&b1.kopf.id)).unwrap();
     let a1 = log1.iter().find(|e| e["art"] == "wb_ansatz").unwrap();
@@ -6336,4 +6341,133 @@ fn vorbereiten_with_theory_first_omits_vorlagen_block_and_raw_html() {
     }
     let ohne = vorbereiten(&v, &wunsch(&blatt, true, false)).unwrap();
     assert!(!ohne.auftrag.contains("# Vorlagen der Erklärkachel"));
+}
+
+/// Karte 3443: uncovering lines on a prepared solution sheet via `weiter` (and its prefetch
+/// preview) instructs the tutor to emit a `brett_block` with `kachel`, exact 0-based `zeile`
+/// indices, and `zeiger` `farbe` so the sheet highlights in sync with the explanation.
+#[test]
+fn weiter_on_prepared_sheet_includes_brett_block_pointer_sync() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, false, false);
+    let p = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+
+    // Enter 1a.
+    weiter(&v, &b.kopf.id, um()).unwrap();
+    // Preview of next Weiter must also carry the synchronized pointer order.
+    let (_, vorschau) = naechster_auftrag_vorschau(&v, &b.kopf.id)
+        .unwrap()
+        .expect("preview expected");
+    assert!(
+        vorschau.contains("brett_block")
+            && vorschau.contains("`kachel`")
+            && vorschau.contains("`zeiger` `farbe`"),
+        "preview missing pointer sync: {vorschau}"
+    );
+    // Actual Weiter uncovers the next stage and instructs the same pointer block.
+    let auftrag = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(
+        auftrag.contains("brett_block")
+            && auftrag.contains("`kachel`")
+            && auftrag.contains("`zeile`")
+            && auftrag.contains("`zeiger` `farbe`"),
+        "weiter order missing pointer sync: {auftrag}"
+    );
+}
+
+/// Karte 3444 + 3443: in `VollBeispiel`, covered script formulas in `Gegeben` are uncovered on the
+/// first content `Weiter`, and the following `Weiter` must walk through 1a's open `Schritt` lines
+/// with `brett_block` pointers instead of skipping straight from `Gegeben` to 1b.
+#[test]
+fn voll_beispiel_with_script_given_walks_through_1a_steps_before_1b() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let antwort = r#"Thema: neu
+Titel: Feldkorrelationen
+1. Aufgabe 1: Quantisierte Felder
+   - a) Feldoperatoren und Korrelation
+   - b) Kohärenter Zustand
+Aufgabe 1: Angaben aus dem Blatt; Theorie: Kap. 2; Merkmal: Operatoren; Falle: Ordnung; Feynman: Erzeuger | Vernichter
+
+```loesung
+{
+  "sprache": "de",
+  "abschnitte": [
+    {
+      "aufgabe": "1",
+      "art": "gegeben",
+      "zeilen": [
+        {"art": "formel", "formel": "$\\hat{E}^{(+)} \\propto \\hat{a}$", "schicht": "ansatz", "skript": {"quelle": "T3/skript.pdf", "seite": 12}},
+        {"art": "formel", "formel": "$\\hat{E}^{(-)} \\propto \\hat{a}^\\dagger$", "schicht": "ansatz", "skript": {"quelle": "T3/skript.pdf", "seite": 12}}
+      ]
+    },
+    {
+      "aufgabe": "1",
+      "teil": "a",
+      "art": "schritt",
+      "titel": "Normalordnung",
+      "zeilen": [
+        {"art": "formel", "formel": "$G^{(2)} = \\langle \\hat{a}^\\dagger \\hat{a}^\\dagger \\hat{a} \\hat{a} \\rangle$", "schicht": "ansatz"},
+        {"art": "ergebnis", "formel": "$g^{(2)}(0) = 0$", "schicht": "ergebnis", "stufe": "schluss"}
+      ]
+    },
+    {
+      "aufgabe": "1",
+      "teil": "b",
+      "art": "schritt",
+      "titel": "Kohärenter Zustand",
+      "zeilen": [
+        {"art": "formel", "formel": "$\\hat{a}|\\alpha\\rangle = \\alpha|\\alpha\\rangle$", "schicht": "ansatz"},
+        {"art": "ergebnis", "formel": "$g^{(2)}(\\tau) = 1$", "schicht": "ergebnis", "stufe": "schluss"}
+      ]
+    }
+  ]
+}
+```
+"#;
+    let p = plan_fuer(&v, &w, antwort).unwrap();
+    let b = beginne(&v, &w, &p, um()).unwrap();
+
+    // Click 1: enters 1a.
+    let c1 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(c1.contains("a)"), "click 1 should introduce 1a: {c1}");
+    assert_eq!(
+        plan::lauf(&v, &b.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(0)))
+    );
+
+    // Click 2: uncovers the 2 script `Gegeben` lines (indices 0, 1) with pointer sync; stays on 1a.
+    let c2 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(
+        c2.contains("brett_block") && c2.contains("0, 1") && c2.contains("`zeiger` `farbe`"),
+        "click 2 should point to Gegeben lines 0, 1: {c2}"
+    );
+    assert_eq!(
+        plan::lauf(&v, &b.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(0)))
+    );
+
+    // Click 3: must NOT skip to 1b — walks through 1a's open `Schritt` lines (indices 2, 3) with pointers.
+    let c3 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(
+        c3.contains("brett_block") && c3.contains("2, 3") && c3.contains("G^{(2)}"),
+        "click 3 must walk through 1a step lines 2, 3 instead of skipping to 1b: {c3}"
+    );
+    assert_eq!(
+        plan::lauf(&v, &b.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(0)))
+    );
+
+    // Click 4: now 1a is done and advances cleanly to 1b without asking "Wie fängst du an?" on an open VollBeispiel.
+    let c4 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert!(c4.contains("b)"), "click 4 should advance to 1b: {c4}");
+    assert!(
+        !c4.contains("Wie fängst du an?"),
+        "open VollBeispiel 1b must not ask blank-slate approach question: {c4}"
+    );
+    assert_eq!(
+        plan::lauf(&v, &b.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(1)))
+    );
 }
