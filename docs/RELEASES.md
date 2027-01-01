@@ -31,6 +31,21 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.96 (2027-01-01)
+
+Sammel-Release mit vollständiger englischer Lokalisierung aller Einstellungsseiten, Dialoge und Hauptansichten, einheitlichen `.auswahl`-Segmenten im Probeprüfungs-Startdialog, deduplizierten Gehirn-Sprüngen und aufgeräumter Tutor-Werkstatt-Kopfzeile, bereinigtem Lektions- und Tutor-Verhalten (kein nachträglicher Vorwissen-Zettel bei fertigen Lektionen, bündiges Leisten-Layout, entwirrte Denkfrage, keine internen Vorbereitungs-Prompts im Live-Chat-Verlauf, höheres G3-Stil-Budget), verbesserter Glasbox-Protokollierung (HTTP-Ausgabe-/Thinking-Tokens, `aktive_ansicht` im JSONL-Spiegel, Trennung paralleler KI-Läufe per `lauf_id`) sowie erweitertem UI-Audit mit Matrix-Runner und Flake-Fix (Linux und Windows). Enthält alle 13 PRs seit `v0.8.95` (`#1381`, `#1395`–`#1406`).
+
+### Neu & Verbessert
+- **Englische Oberflächensprache komplett (`#1397`, `#1401`):** Restliche Einstellungsseiten (`#1401`) sowie Dialoge und Hauptansichten in Feedback, Cortex, Fächern und Heute (`#1397`) vollständig auf Englisch lokalisiert.
+- **Probeprüfung, Gehirn & Tutor-Werkstatt (`#1396`, `#1398`):** `ProbeStartDialog` auf die `.auswahl`-Segmente aus `DESIGN.md` umgestellt (`#1396`), doppelte Gehirn-Sprünge dedupliziert und die Kopfzeile der Tutor-Werkstatt bereinigt (`#1398`).
+
+### Behoben
+- **Tutor & Lektionen (`#1400`, `#1403`, `#1404`, `#1406`):** Kein nachträglicher Vorwissen-Zettel mehr bei fertigen Lektionen samt bündigem Leisten-Layout (`#1406`), Denkfrage entwirrt (Label, nach Satz, Kachel 1, „Weiß ich nicht“, `#1404`), interne Vorbereitungs-Prompts aus dem Live-Chat-Verlauf ferngehalten (`#1403`) und das G3-Stil-Budget `MAX_SCHICHT2_ZEICHEN` von 2500 auf 5000 angehoben (`#1400`).
+- **Glasbox & Parallele KI-Läufe (`#1399`, `#1402`, `#1405`):** HTTP-Ausgabe-/Thinking-Tokens und `aktive_ansicht` im JSONL-Spiegel befüllt (`#1399`) sowie parallele KI-Läufe per `lauf_id` am Assembler-Bericht getrennt (`#1402`, Test-Nachzug `#1405`).
+
+### Tests & CI
+- **UI-Audit, Matrix-Runner & Stabilität (`#1381`, `#1395`):** UI-Audit um Geometrie-Gründe, Sprach-/AT-03-Gates und Matrix-Runner erweitert (`#1381`) sowie ULID-Kollision in der Foto-Log-Assertion behoben (`#1395`).
+
 ## v0.8.95 (2027-01-01)
 
 Sammel-Release mit Background-Prefetch für 0-ms-Übergänge bei „Weiter“ in Lektionen und Übungen, umfassender englischer Lokalisierung für Whiteboard, Cortex, Fächer, Prüfungen, Lernen & Wiederholen, Notizen, LaTeX, Stimme/Live, Sync, Medien, Dateien, Gehirn, Tutor-Werkstatt, Bau, Inspektor und Bühne, Hauptskriptum-Auswahl in der Planungs-Dateiansicht, synchronem Lösungsblatt-Zeiger und korrigiertem „Weiter“ bei VollBeispiel/Rückwärts-Ausblenden, gehärteten Didaktik-Gates (`FormelGate`, `MasteryBand`, Analogie-Gate), entschlacktem `tutor_uebung` sowie neuen Multi-Turn- und Paritäts-Canaries samt CI-/Lokal-Gate (Linux und Windows). Enthält alle 12 PRs seit `v0.8.94` (`#1380`, `#1382`–`#1391`, `#1393`).
