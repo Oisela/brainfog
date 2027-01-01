@@ -48,7 +48,7 @@ import { TESTVAULT_TAG_EVENT } from "./TestvaultRahmen";
 import { RundgangDialog } from "../einfuehrung/RundgangDialog";
 import { TastaturHilfe } from "../tastatur/TastaturHilfe";
 import { Befehlspalette } from "./Befehlspalette";
-import { standardBefehle, type BefehlEintrag } from "./befehlspalette";
+import { standardBefehle, type BefehlEintrag } from "./befehlspalette.logik";
 import { aktionFuer, istImeKomposition, wendeAn, type ShellZustand } from "./tastatur";
 
 interface Props {

@@ -7,7 +7,7 @@ import {
   gruppenTitel,
   sucheBefehle,
   type BefehlEintrag,
-} from "./befehlspalette";
+} from "./befehlspalette.logik";
 import { aktionFuer, istImeKomposition } from "./tastatur";
 import "./befehlspalette.css";
 
@@ -50,12 +50,17 @@ function BefehlspaletteInhalt({
   const [wahl, setWahl] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
   const eingabeRef = useRef<HTMLInputElement>(null);
+  const aktivRef = useRef<HTMLLIElement | null>(null);
   const listeId = useId();
 
   const treffer = useMemo(() => sucheBefehle(befehle, suche, sprache), [befehle, suche, sprache]);
   const anzahl = treffer.length;
   const aktuell = anzahl > 0 ? Math.min(wahl, anzahl - 1) : 0;
   const sucht = suche.trim() !== "";
+
+  useEffect(() => {
+    aktivRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [aktuell, anzahl]);
 
   // Toggle closed on Ctrl+K / Cmd+K while this dialog is topmost.
   useEffect(() => {
@@ -141,6 +146,7 @@ function BefehlspaletteInhalt({
                   </li>
                 )}
                 <li
+                  ref={i === aktuell ? aktivRef : undefined}
                   id={optionId(i)}
                   className="befehlspalette-eintrag"
                   role="option"

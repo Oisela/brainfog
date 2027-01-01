@@ -59,6 +59,7 @@ const BESCHREIBUNG_EN: Record<string, string> = {
   "global:Strg+Alt+M": "Live View: Toggle microphone",
   "global:Alt+↑/↓": "Jump back/forward in stage history",
   "global:Strg+O": "Open notes quick switcher",
+  "global:Strg+K": "Open command palette (quick jump)",
   "global:Strg+Umschalt+F": "Toggle focus mode",
   "global:Strg+Umschalt+M": "Open feedback dialog",
   "global:Esc": "Close dialog/focus mode/view or go back",

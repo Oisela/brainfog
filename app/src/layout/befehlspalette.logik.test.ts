@@ -5,7 +5,7 @@ import {
   standardBefehle,
   sucheBefehle,
   type BefehlEintrag,
-} from "./befehlspalette";
+} from "./befehlspalette.logik";
 
 describe("standardBefehle", () => {
   it("lists all seven standard views and only enabled actions", () => {
@@ -23,12 +23,10 @@ describe("standardBefehle", () => {
     const mitAktionen = standardBefehle({
       fokus: true,
       feedback: true,
-      tastaturHilfe: true,
       rundgang: true,
     });
     expect(mitAktionen.map((b) => b.id)).toContain("aktion:fokus");
     expect(mitAktionen.map((b) => b.id)).toContain("aktion:feedback");
-    expect(mitAktionen.map((b) => b.id)).toContain("hilfe:tastatur");
     expect(mitAktionen.map((b) => b.id)).toContain("hilfe:rundgang");
   });
 
@@ -45,7 +43,7 @@ describe("standardBefehle", () => {
 });
 
 describe("sucheBefehle", () => {
-  const befehle = standardBefehle({ fokus: true, feedback: true, tastaturHilfe: true, rundgang: true });
+  const befehle = standardBefehle({ fokus: true, feedback: true, rundgang: true });
 
   it("returns all commands in original order for an empty or whitespace query", () => {
     expect(sucheBefehle(befehle, "", "de").map((b) => b.id)).toEqual(befehle.map((b) => b.id));
@@ -58,7 +56,7 @@ describe("sucheBefehle", () => {
     expect(sucheBefehle(befehle, "uber", "de").map((b) => b.id)).toContain("ansicht:heute");
     expect(sucheBefehle(befehle, "brain", "de").map((b) => b.id)).toContain("ansicht:gehirn");
     expect(sucheBefehle(befehle, "settings", "de").map((b) => b.id)).toContain("ansicht:einstellungen");
-    expect(sucheBefehle(befehle, "kurzel", "de").map((b) => b.id)).toContain("hilfe:tastatur");
+    expect(sucheBefehle(befehle, "einfuhrung", "de").map((b) => b.id)).toContain("hilfe:rundgang");
   });
 
   it("ranks prefix matches ahead of substring matches", () => {

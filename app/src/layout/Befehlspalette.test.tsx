@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setzeAppSprache } from "../einstellungen/appSprache";
 import { Befehlspalette } from "./Befehlspalette";
-import { standardBefehle, type BefehlEintrag } from "./befehlspalette";
+import { standardBefehle, type BefehlEintrag } from "./befehlspalette.logik";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

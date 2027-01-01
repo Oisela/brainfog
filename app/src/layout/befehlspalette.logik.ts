@@ -13,7 +13,6 @@ export interface BefehlEintrag {
 
 export interface StandardBefehleOptionen {
   fokus?: boolean;
-  tastaturHilfe?: boolean;
   rundgang?: boolean;
   feedback?: boolean;
 }
@@ -98,16 +97,6 @@ export function standardBefehle(optionen: StandardBefehleOptionen = {}): BefehlE
       gruppe: "aktion",
       stichworte: ["mitteilung", "fehler", "bug", "meldung", "problem", "report"],
       kuerzel: "Strg+Umschalt+M",
-    });
-  }
-  if (optionen.tastaturHilfe) {
-    liste.push({
-      id: "hilfe:tastatur",
-      titelDe: "Tastaturhilfe öffnen",
-      titelEn: "Open keyboard shortcuts",
-      gruppe: "hilfe",
-      stichworte: ["kürzel", "tasten", "shortcuts", "keys", "help"],
-      kuerzel: "?",
     });
   }
   if (optionen.rundgang) {
