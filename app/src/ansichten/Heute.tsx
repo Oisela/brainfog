@@ -106,7 +106,10 @@ function VergessenKnopf({
   }, [abend, vaultRoot]);
   if (!aktiv || !abend || vergessen <= 0) return null;
   const holeVergessenes = () =>
-    void freiSteuerung.frage(VERGESSEN_FRAGE, { ansicht: "heute", fach: null, blatt: null, brett: null, datei: null, stift: null });
+    void freiSteuerung.frage(
+      uebersetze(sprache, VERGESSEN_FRAGE, "5 minutes: bring back what I forgot."),
+      { ansicht: "heute", fach: null, blatt: null, brett: null, datei: null, stift: null },
+    );
   return (
     <button type="button" className="heute-schluss-knopf" data-testid="vergessenes-holen" onClick={holeVergessenes}>
       {uebersetze(

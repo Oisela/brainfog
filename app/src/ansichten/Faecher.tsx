@@ -88,7 +88,7 @@ import {
   wirkungSatz,
 } from "./faecher-darstellung";
 import { VorlesungAufnehmen } from "../vorlesung/VorlesungAufnehmen";
-import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
+import { appLocale, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { fachFarbe } from "./faecherHelfer";
 import "./faecher.css";
 
@@ -1159,7 +1159,7 @@ async function ladeOrdnerCortexe(): Promise<OrdnerCortex[]> {
       }));
     }),
   );
-  return gruppen.flat().sort((a, b) => a.ordner.localeCompare(b.ordner, "de"));
+  return gruppen.flat().sort((a, b) => a.ordner.localeCompare(b.ordner, appLocale()));
 }
 
 interface FaecherCacheEintrag {

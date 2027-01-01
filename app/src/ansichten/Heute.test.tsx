@@ -691,6 +691,23 @@ describe("Heute: Vergessenes holen am Abend (KW14b)", () => {
     frage.mockRestore();
   });
 
+  it("sends the English evening prompt when UI language is EN", async () => {
+    um(19);
+    setzeAppSprache("en");
+    try {
+      basisZustand();
+      await zeige();
+      expect(knopf()?.textContent).toBe("Refresh forgotten (3 topics)");
+      const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+      await act(async () => knopf()!.click());
+      expect(frage).toHaveBeenCalledTimes(1);
+      expect(frage.mock.calls[0][0]).toBe("5 minutes: bring back what I forgot.");
+      frage.mockRestore();
+    } finally {
+      setzeAppSprache("de");
+    }
+  });
+
   it("names the count the core gives, and is not there when it has nothing (FX1, B5)", async () => {
     um(19);
     basisZustand();

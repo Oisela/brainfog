@@ -3,6 +3,7 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FachZeile } from "../api";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 import { CortexUebersicht, type OrdnerCortex } from "./CortexUebersicht";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -406,5 +407,30 @@ describe("CortexUebersicht: Live-Suche & Status-Filter", () => {
 
     await tippe(suche, "ell");
     expect(zeilenNamen()).toEqual(["Akt"]);
+  });
+
+  it("renders file/files count for folder Cortexe in EN", async () => {
+    const mehrOrdner: OrdnerCortex[] = [
+      ORDNER[0],
+      {
+        id: "ordner:mechanik",
+        vaultId: "v1",
+        ordner: "Mechanik",
+        dateien: [
+          { kennung: "m1", pfad: "Mechanik/A.pdf", art: "skript", cortex: "Mechanik", herkunft: null, da: true },
+          { kennung: "m2", pfad: "Mechanik/B.pdf", art: "skript", cortex: "Mechanik", herkunft: null, da: true },
+        ],
+      },
+    ];
+    setzeAppSprache("en");
+    try {
+      await zeige(
+        <CortexUebersicht faecher={[]} alle={[]} ordnerCortexe={mehrOrdner} onOeffne={() => {}} onGeaendert={() => {}} />,
+      );
+      expect(wurzel.textContent).toContain("Cortex · 1 file");
+      expect(wurzel.textContent).toContain("Cortex · 2 files");
+    } finally {
+      setzeAppSprache("de");
+    }
   });
 });

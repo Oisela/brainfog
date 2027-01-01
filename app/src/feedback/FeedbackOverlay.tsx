@@ -141,13 +141,18 @@ export async function baueAnhang(
   aufnahme: Aufnahme | null,
   markierungen: readonly Markierung[],
   markiere: typeof markiertesBild = markiertesBild,
+  sprache: AppSprache = leseAppSprache(),
 ): Promise<FeedbackAnhang> {
   // `lage` is the app's own bookkeeping, not part of the file format.
   const anhang: FeedbackAnhang = { markierungen: markierungen.map(({ lage: _lage, ...m }) => m) };
   if (art) anhang.art = art;
   if (!mitBild) return anhang;
   if (!aufnahme?.bild) {
-    anhang.screenshot_hinweis = `Kein Screenshot: ${aufnahme?.fehler ?? "nicht aufgenommen"}.`;
+    anhang.screenshot_hinweis = uebersetze(
+      sprache,
+      `Kein Screenshot: ${aufnahme?.fehler ?? "nicht aufgenommen"}.`,
+      `No screenshot: ${aufnahme?.fehler ?? "not captured"}.`,
+    );
     return anhang;
   }
   const { bild } = aufnahme;
@@ -268,7 +273,11 @@ export function FeedbackOverlay({
     const l = lage();
     return nimm.current().then(
       (b): Aufnahme => ({ bild: b, fehler: null, lage: l }),
-      (e: unknown): Aufnahme => ({ bild: null, fehler: e instanceof Error ? e.message : "Bild ließ sich nicht aufnehmen", lage: l }),
+      (e: unknown): Aufnahme => ({
+        bild: null,
+        fehler: e instanceof Error ? e.message : uebersetze(sprache, "Bild ließ sich nicht aufnehmen", "Could not capture image"),
+        lage: l,
+      }),
     );
   }
 
@@ -629,7 +638,7 @@ export function FeedbackOverlay({
     sendeKette.current = sendeKette.current.then(async () => {
       try {
         const jetzt = await bildP;
-        const anhang = await baueAnhang(entwurf.art, bildWunsch, jetzt, entwurf.markierungen);
+        const anhang = await baueAnhang(entwurf.art, bildWunsch, jetzt, entwurf.markierungen, markiertesBild, sprache);
         if (entwurf.istExtern) {
           anhang.extern = true;
           anhang.markierungen = anhang.markierungen.map(({ zitat: _zitat, beschriftung: _beschriftung, ...m }) => m);
@@ -640,7 +649,7 @@ export function FeedbackOverlay({
         const diagnoseAngehaengt = !entwurf.istExtern && entwurf.mitLog;
         const mitDiagnose = diagnoseAngehaengt && !!entwurf.absturzDiagnose;
         if (!kannFeedbackSenden(entwurf.text, entwurf.markierungen, false, mitBilddaten, mitDiagnose)) {
-          throw new Error(anhang.screenshot_hinweis || "Das Bild fehlt.");
+          throw new Error(anhang.screenshot_hinweis || uebersetze(sprache, "Das Bild fehlt.", "Image is missing."));
         }
         let volltext = feedbackText(entwurf.text, entwurf.markierungen, fehlerListe, info, kontextAbschnitt);
         if (diagnoseAngehaengt) {
