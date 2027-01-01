@@ -224,18 +224,8 @@ export const latexApi = {
     invoke<PlotAusfuehrungErgebnis>("latex_plot_ausfuehren", { projektPfad, specRelPfad, timeoutS: timeoutS ?? null }),
   plotProvenanceLesen: (projektPfad: string, plotName: string) =>
     invoke<PlotProvenance>("latex_plot_provenance_lesen", { projektPfad, plotName }),
-  datenVorschau: (
-    projektPfad: string,
-    relPfad: string,
-    blatt?: string | null,
-    importOptionen?: ImportOptionen | null,
-  ) =>
-    invoke<DatenVorschau>("latex_daten_vorschau", {
-      projektPfad,
-      relPfad,
-      blatt: blatt ?? null,
-      ...(importOptionen ? { importOptionen } : {}),
-    }),
+  datenVorschau: (projektPfad: string, relPfad: string, blatt?: string | null) =>
+    invoke<DatenVorschau>("latex_daten_vorschau", { projektPfad, relPfad, blatt: blatt ?? null }),
   plotSpecSpeichern: (projektPfad: string, specRelPfad: string, spec: PlotSpec) =>
     invoke<void>("latex_plot_spec_speichern", { projektPfad, specRelPfad, spec }),
   plotDateiLesen: (projektPfad: string, relPfad: string) =>

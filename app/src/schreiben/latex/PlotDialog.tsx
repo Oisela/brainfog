@@ -5,7 +5,6 @@ import type {
   AusgeschlossenerPunkt,
   DatenVorschau,
   FitModell,
-  ImportOptionen,
   LatexApi,
   PlotAusfuehrungErgebnis,
   PlotProvenance,
@@ -147,17 +146,12 @@ export function PlotDialog({
     };
   }, [projektOrdner, rohdatei, latex]);
 
-  // Fetch core preview on mount, sheet change, or (when raw text is unavailable) import override change.
-  const backendImport: ImportOptionen | null =
-    importGeaendert && rohText === null
-      ? { trenner, dezimal, ueberspringe_zeilen: kopfzeilen, blatt: blatt ?? undefined }
-      : null;
-
+  // Fetch core preview on mount or sheet change.
   useEffect(() => {
     let aktiv = true;
     setLaedtVorschau(true);
     setVorschauFehler(null);
-    const abruf = latex.datenVorschau?.(projektOrdner, rohdatei, blatt, backendImport);
+    const abruf = latex.datenVorschau?.(projektOrdner, rohdatei, blatt);
     if (!abruf) {
       setLaedtVorschau(false);
       setVorschauFehler(tr("Datenvorschau ist nicht verfügbar.", "Data preview is unavailable."));
@@ -184,14 +178,7 @@ export function PlotDialog({
     return () => {
       aktiv = false;
     };
-  }, [
-    projektOrdner,
-    rohdatei,
-    blatt,
-    backendImport?.trenner,
-    backendImport?.dezimal,
-    backendImport?.ueberspringe_zeilen,
-  ]);
+  }, [projektOrdner, rohdatei, blatt]);
 
   const vorschau = useMemo<DatenVorschau | null>(() => {
     if (importGeaendert && rohText !== null) {

@@ -1225,7 +1225,7 @@ describe("LatexArbeitsflaeche", () => {
     await act(async () => oeffnenBtn.click());
     await warte(20);
 
-    expect(api.datenVorschau).toHaveBeenCalledWith("C:/Users/demo/Pendel", "daten/b.csv", null, null);
+    expect(api.datenVorschau).toHaveBeenCalledWith("C:/Users/demo/Pendel", "daten/b.csv", null);
     expect(document.body.querySelector<HTMLSelectElement>("select[aria-label=\"Vorlage\"]")?.value).toBe("log_bode");
     expect(document.body.querySelector<HTMLSelectElement>("select[aria-label=\"Fit-Modell\"]")?.value).toBe("potenz");
   });

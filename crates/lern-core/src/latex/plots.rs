@@ -1087,6 +1087,106 @@ fn pruefe_spec_rel_pfad(spec_rel_pfad: &str) -> Result<(String, String)> {
     Ok((format!("{}/{}", segmente[0], segmente[1]), plot_name))
 }
 
+const MAX_PLOT_DATEI_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Validates and atomically writes `plots/<name>.plot.json` strictly inside `projekt_root`.
+pub fn plot_spec_speichern(
+    projekt_root: &Path,
+    spec_rel_pfad: &str,
+    spec: &PlotSpec,
+) -> Result<PathBuf> {
+    let projekt_canon = std::fs::canonicalize(projekt_root).map_err(io(projekt_root))?;
+    if !projekt_canon.is_dir() {
+        return Err(Error::Rejected("Projektpfad ist kein Ordner.".into()));
+    }
+    let (_, plot_name) = pruefe_spec_rel_pfad(spec_rel_pfad)?;
+    validiere_plot_spec(&projekt_canon, spec)?;
+    let ziel =
+        pruefe_ausgabe_pfad_sicher(&projekt_canon, "plots", &format!("{plot_name}.plot.json"))?;
+    crate::atomic::write_json(&ziel, spec)?;
+    Ok(ziel)
+}
+
+/// Reads a whitelisted plot-related text file strictly inside `projekt_root`:
+/// `daten/<...>.{csv,tsv,txt,dat}`, `plots/<name>.plot.json`, or `generiert/werte.tex`.
+pub fn plot_datei_lesen(projekt_root: &Path, rel_pfad: &str) -> Result<String> {
+    let projekt_canon = std::fs::canonicalize(projekt_root).map_err(io(projekt_root))?;
+    if !projekt_canon.is_dir() {
+        return Err(Error::Rejected("Projektpfad ist kein Ordner.".into()));
+    }
+    let roh = rel_pfad.trim();
+    if roh.is_empty() || roh.contains(['\0', '\n', '\r', '\\']) || roh.starts_with('/') {
+        return Err(Error::Rejected(format!(
+            "Ungültiger Plot-Dateipfad: {rel_pfad:?}"
+        )));
+    }
+
+    let kanon = if roh == "generiert/werte.tex" {
+        let pfad = pruefe_ausgabe_pfad_sicher(&projekt_canon, "generiert", "werte.tex")?;
+        let kanon = std::fs::canonicalize(&pfad).map_err(|_| {
+            Error::Rejected("Datei `generiert/werte.tex` wurde im Projekt nicht gefunden.".into())
+        })?;
+        if !kanon.starts_with(&projekt_canon) || !kanon.is_file() {
+            return Err(Error::Rejected(
+                "Datei `generiert/werte.tex` liegt außerhalb des Projekts.".into(),
+            ));
+        }
+        kanon
+    } else if roh
+        .split_once('/')
+        .is_some_and(|(ordner, _)| ordner.eq_ignore_ascii_case("plots"))
+    {
+        let (_, plot_name) = pruefe_spec_rel_pfad(roh)?;
+        let pfad =
+            pruefe_ausgabe_pfad_sicher(&projekt_canon, "plots", &format!("{plot_name}.plot.json"))?;
+        let kanon = std::fs::canonicalize(&pfad).map_err(|_| {
+            Error::Rejected(format!(
+                "Plot-Spec `plots/{plot_name}.plot.json` wurde nicht gefunden."
+            ))
+        })?;
+        if !kanon.starts_with(&projekt_canon) || !kanon.is_file() {
+            return Err(Error::Rejected(
+                "Plot-Spec liegt außerhalb des Projekts.".into(),
+            ));
+        }
+        kanon
+    } else {
+        let kanon = pruefe_daten_rel_pfad(&projekt_canon, roh)?;
+        let erlaubte_endung = kanon.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            e.eq_ignore_ascii_case("csv")
+                || e.eq_ignore_ascii_case("tsv")
+                || e.eq_ignore_ascii_case("txt")
+                || e.eq_ignore_ascii_case("dat")
+        });
+        if !erlaubte_endung {
+            return Err(Error::Rejected(format!(
+                "Dateiendung für Textvorschau nicht erlaubt (nur .csv, .tsv, .txt, .dat): {rel_pfad:?}"
+            )));
+        }
+        kanon
+    };
+
+    let meta = std::fs::metadata(&kanon).map_err(io(&kanon))?;
+    if meta.len() > MAX_PLOT_DATEI_BYTES {
+        return Err(Error::Rejected(format!(
+            "Datei {rel_pfad:?} überschreitet das Größenlimit ({MAX_PLOT_DATEI_BYTES} Bytes)."
+        )));
+    }
+    let datei = std::fs::File::open(&kanon).map_err(io(&kanon))?;
+    let mut bytes = Vec::with_capacity(meta.len().min(MAX_PLOT_DATEI_BYTES) as usize);
+    datei
+        .take(MAX_PLOT_DATEI_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(io(&kanon))?;
+    if bytes.len() as u64 > MAX_PLOT_DATEI_BYTES {
+        return Err(Error::Rejected(format!(
+            "Datei {rel_pfad:?} überschreitet das Größenlimit ({MAX_PLOT_DATEI_BYTES} Bytes)."
+        )));
+    }
+    let (text, _) = dekodiere_text(&bytes);
+    Ok(text)
+}
+
 /// Reads and parses `plots/<plot_name>.provenance.json` strictly within `projekt_root`.
 pub fn provenance_lesen(projekt_root: &Path, plot_name: &str) -> Result<PlotProvenance> {
     let name = pruefe_plot_name(plot_name)?;
@@ -2510,5 +2610,107 @@ EOF
         tb_leer.type_b[0].relativ = Some(0.0);
         tb_leer.type_b[0].absolut = None;
         assert!(validiere_plot_spec(root, &tb_leer).is_err());
+    }
+
+    #[test]
+    fn plot_spec_speichern_schreibt_atomar_und_lehnt_traversal_ab() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("daten")).unwrap();
+        std::fs::write(root.join("daten/pendel.csv"), "L,T2,dL,dT2\n1,4,0.01,0.1\n").unwrap();
+
+        let spec = beispiel_spec();
+        let ziel = plot_spec_speichern(root, "plots/pendel.plot.json", &spec).unwrap();
+        assert!(ziel.is_file());
+        let gelesen: PlotSpec =
+            serde_json::from_str(&std::fs::read_to_string(&ziel).unwrap()).unwrap();
+        assert_eq!(gelesen, spec);
+
+        for boese in [
+            "../evil.plot.json",
+            "daten/pendel.plot.json",
+            "plots/sub/a.plot.json",
+            "plots/pendel.json",
+            "/tmp/pendel.plot.json",
+            "plots/..plot.json",
+        ] {
+            assert!(
+                plot_spec_speichern(root, boese, &spec).is_err(),
+                "expected error for {boese}"
+            );
+        }
+
+        let mut ungueltig = spec;
+        ungueltig.rohdatei = "../geheim.csv".into();
+        assert!(plot_spec_speichern(root, "plots/kaputt.plot.json", &ungueltig).is_err());
+        assert!(!root.join("plots/kaputt.plot.json").exists());
+    }
+
+    #[test]
+    fn plot_datei_lesen_prueft_whitelist_und_lehnt_andere_pfade_ab() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("daten")).unwrap();
+        std::fs::create_dir_all(root.join("plots")).unwrap();
+        std::fs::create_dir_all(root.join("generiert")).unwrap();
+
+        let (latin1, _, _) = encoding_rs::WINDOWS_1252.encode("Gerät;U [V]\n0,1;1,5\n");
+        std::fs::write(root.join("daten/messung.csv"), latin1.as_ref()).unwrap();
+        std::fs::write(root.join("daten/labor.xlsx"), b"PK\x03\x04").unwrap();
+        std::fs::write(
+            root.join("plots/pendel.plot.json"),
+            r#"{"template":"xy_fit"}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("plots/pendel.pdf"), b"%PDF-1.4").unwrap();
+        std::fs::write(
+            root.join("generiert/werte.tex"),
+            "% AUTOGENERATED\n\\newcommand{\\PendelG}{\\SI{9.81(2)}{m/s^2}}\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("generiert/andere.tex"), "secret").unwrap();
+        std::fs::write(root.join("main.tex"), "\\documentclass{article}").unwrap();
+
+        let csv = plot_datei_lesen(root, "daten/messung.csv").unwrap();
+        assert!(csv.contains("Gerät;U [V]"));
+        assert!(plot_datei_lesen(root, "plots/pendel.plot.json")
+            .unwrap()
+            .contains("xy_fit"));
+        assert!(plot_datei_lesen(root, "generiert/werte.tex")
+            .unwrap()
+            .contains("PendelG"));
+
+        for verboten in [
+            "main.tex",
+            "daten/labor.xlsx",
+            "plots/pendel.pdf",
+            "generiert/andere.tex",
+            "../geheim.csv",
+            "/etc/passwd",
+        ] {
+            assert!(
+                plot_datei_lesen(root, verboten).is_err(),
+                "expected error for {verboten}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn plot_spec_speichern_und_datei_lesen_lehnen_symlinks_ab() {
+        let dir = TempDir::new().unwrap();
+        let aussen = TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("daten")).unwrap();
+        std::fs::create_dir_all(root.join("generiert")).unwrap();
+        std::fs::write(root.join("daten/pendel.csv"), "L,T2,dL,dT2\n1,4,0.01,0.1\n").unwrap();
+
+        std::os::unix::fs::symlink(aussen.path(), root.join("plots")).unwrap();
+        assert!(plot_spec_speichern(root, "plots/pendel.plot.json", &beispiel_spec()).is_err());
+
+        let geheim = aussen.path().join("werte.tex");
+        std::fs::write(&geheim, "secret").unwrap();
+        std::os::unix::fs::symlink(&geheim, root.join("generiert/werte.tex")).unwrap();
+        assert!(plot_datei_lesen(root, "generiert/werte.tex").is_err());
     }
 }

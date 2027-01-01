@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lern_core::latex::{
-    self, DatenVorschau, PlotAusfuehrungErgebnis, PlotProvenance, PythonRuntimeStatus,
+    self, DatenVorschau, PlotAusfuehrungErgebnis, PlotProvenance, PlotSpec, PythonRuntimeStatus,
     PLOT_STANDARD_TIMEOUT,
 };
 use lern_core::Vault;
@@ -128,4 +128,53 @@ pub async fn latex_daten_vorschau(
         )
     })
     .await
+}
+
+fn plot_spec_speichern_in(
+    vault: &Vault,
+    projekt_pfad: &Path,
+    spec_rel_pfad: &str,
+    spec: &PlotSpec,
+) -> Result<(), String> {
+    let projekt_root =
+        latex::pfad_sicher_im_vault(vault, projekt_pfad, true).map_err(|e| e.to_string())?;
+    latex::plot_spec_speichern(&projekt_root, spec_rel_pfad, spec).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Validates and atomically writes `plots/<name>.plot.json` strictly inside a vault-contained LaTeX project.
+#[tauri::command]
+pub async fn latex_plot_spec_speichern(
+    state: State<'_, AppState>,
+    projekt_pfad: String,
+    spec_rel_pfad: String,
+    spec: PlotSpec,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        plot_spec_speichern_in(&vault, Path::new(&projekt_pfad), &spec_rel_pfad, &spec)
+    })
+    .await
+}
+
+fn plot_datei_lesen_in(
+    vault: &Vault,
+    projekt_pfad: &Path,
+    rel_pfad: &str,
+) -> Result<String, String> {
+    let projekt_root =
+        latex::pfad_sicher_im_vault(vault, projekt_pfad, true).map_err(|e| e.to_string())?;
+    latex::plot_datei_lesen(&projekt_root, rel_pfad).map_err(|e| e.to_string())
+}
+
+/// Reads a whitelisted plot file (`daten/*.{csv,tsv,txt,dat}`, `plots/*.plot.json`, or
+/// `generiert/werte.tex`) strictly inside a vault-contained LaTeX project.
+#[tauri::command]
+pub async fn latex_plot_datei_lesen(
+    state: State<'_, AppState>,
+    projekt_pfad: String,
+    rel_pfad: String,
+) -> Result<String, String> {
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || plot_datei_lesen_in(&vault, Path::new(&projekt_pfad), &rel_pfad)).await
 }

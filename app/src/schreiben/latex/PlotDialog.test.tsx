@@ -128,7 +128,7 @@ describe("PlotDialog", () => {
     });
     await warte();
 
-    expect(api.datenVorschau).toHaveBeenCalledWith("/uni/Labor", "daten/pendel.csv", null, null);
+    expect(api.datenVorschau).toHaveBeenCalledWith("/uni/Labor", "daten/pendel.csv", null);
     const meta = document.body.querySelector("[data-testid='plot-meta-hinweis']")!;
     expect(meta.textContent).toContain("2 Kopfzeilen übersprungen");
 
