@@ -261,5 +261,48 @@ describe("kalibrierungStore", () => {
       daten: { version: 1, eintraege: [neu, alt] },
     });
   });
+
+  it("persists optional understanding-check fields in G2 and G3 entries", async () => {
+    const g2 = await speichereG2Kalibrierung({
+      vorlageKey: "herleitung-fluss",
+      titel: "Residuum",
+      gewinnerVariante: "B",
+      gewinnerTitel: "Ziel oben + 3 Schritte",
+      confidence: 60,
+      runde: 1,
+      codeFixNoetig: false,
+      feedback: "Schritt 2 verdeutlichen",
+      stammbaum: [],
+      gespeichertAm: "2026-12-30T10:00:00.000Z",
+      prueffrage: "Bestimme das Residuum am Pol 2. Ordnung",
+      verstaendnis: "teilweise",
+      wussteSchon: false,
+      luecken: ["rechenbruecke_fehlt", "grafik_unklar"],
+    });
+    expect(g2.daten.eintraege["herleitung-fluss"]?.verstaendnis).toBe("teilweise");
+    expect(g2.daten.eintraege["herleitung-fluss"]?.luecken).toEqual(["rechenbruecke_fehlt", "grafik_unklar"]);
+
+    tauriWindow.__TAURI_INTERNALS__ = {};
+    invokeMock
+      .mockResolvedValueOnce({ version: 1, eintraege: [] })
+      .mockResolvedValueOnce("cortex/g3-ab-praeferenzen.json");
+    const g3Eintrag = {
+      titel: "Herleitungen: Konkret zuerst",
+      text: "Erst m=2 zeigen",
+      variante: "A" as const,
+      modell: "claude",
+      confidence: 80,
+      feedback: "",
+      gespeichertAm: "2026-12-30T10:05:00.000Z",
+      prueffrage: "Berechne Res(e^z/(z-1)^2, 1)",
+      verstaendnis: "geloest" as const,
+      wussteSchon: true,
+    };
+    const res = await speicherePersoenlichAb(g3Eintrag);
+    expect(res.vaultGespeichert).toBe(true);
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "ab_persoenlich_speichern", {
+      daten: { version: 1, eintraege: [g3Eintrag] },
+    });
+  });
 });
 

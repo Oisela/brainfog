@@ -645,6 +645,10 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
                 feedback: info.feedback,
                 stammbaum: info.stammbaum ?? [],
                 gespeichertAm: new Date().toISOString(),
+                ...(info.prueffrage ? { prueffrage: info.prueffrage } : {}),
+                ...(info.verstaendnis ? { verstaendnis: info.verstaendnis } : {}),
+                ...(info.wussteSchon ? { wussteSchon: true } : {}),
+                ...(info.luecken && info.luecken.length > 0 ? { luecken: info.luecken } : {}),
               }).then(({ repoGespeichert }) => {
                 if (repoGespeichert) {
                   zeigeHinweis(

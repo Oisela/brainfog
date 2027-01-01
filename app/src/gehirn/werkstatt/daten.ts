@@ -162,11 +162,27 @@ export interface AbVariante {
   istSchlechtBeispiel?: boolean;
 }
 
+export type VerstaendnisStatus = "geloest" | "teilweise" | "nicht_geloest";
+
+export interface AbLueckeTag {
+  readonly id: string;
+  readonly de: string;
+  readonly en: string;
+}
+
+export const AB_LUECKEN_TAGS: readonly AbLueckeTag[] = [
+  { id: "rechenbruecke_fehlt", de: "Rechenbrücke fehlt", en: "Calculation bridge missing" },
+  { id: "symbol_ungenutzt", de: "Symbol ungenutzt", en: "Unused symbol" },
+  { id: "zu_viel_text", de: "Zu viel Text", en: "Too much text" },
+  { id: "grafik_unklar", de: "Grafik unklar", en: "Graphic unclear" },
+];
+
 export interface AbAdminFall {
   id: string;
   vorlageKey: string;
   titel: string;
   aufgabe: string;
+  prueffrage: string;
   kriterium: string;
   runden: AbVariante[][];
 }
@@ -177,6 +193,7 @@ export interface AbIndividuellFall {
   fach: string;
   ausloeser: string;
   frage: string;
+  prueffrage: string;
   regelBeiA: { titel: string; text: string; modus: Modus; fach: string | null };
   regelBeiB: { titel: string; text: string; modus: Modus; fach: string | null };
   runden: [AbVariante, AbVariante][];
@@ -1264,6 +1281,8 @@ export const AB_ADMIN_FAELLE: readonly AbAdminFall[] = [
     vorlageKey: "geometrie-schnitt",
     titel: "Grenzfläche & Brewster-Winkel (Standard-Vorlage)",
     aufgabe: "Zeige an einer Grenzfläche n₁ → n₂, warum beim Brewster-Winkel der reflektierte Strahl rein s-polarisiert ist.",
+    prueffrage:
+      "Berechne für Glas ($n_2 = 1{,}5$) aus Luft ($n_1 = 1{,}0$) den Brewster-Winkel $\\theta_B$ und begründe nur mit der Kachel, warum die $p$-Komponente verschwindet.",
     kriterium: "Prüfe: Spatial Contiguity (keine Legende), klarer 90°-Winkel, p-/s-Kodierung, max. 2 Regler.",
     runden: [
       [
@@ -1343,6 +1362,8 @@ export const AB_ADMIN_FAELLE: readonly AbAdminFall[] = [
     vorlageKey: "herleitung-fluss",
     titel: "Herleitung-Fluss: Residuum am Pol 2. Ordnung",
     aufgabe: "Zeige die Herleitung der Residuenformel für einen Pol m-ter Ordnung ohne den Lernenden mit Algebra zu erschlagen.",
+    prueffrage:
+      "Bestimme das Residuum von $f(z) = \\frac{e^z}{(z-1)^2}$ am Pol $z_0 = 1$ nur anhand der Schritte in der Kachel.",
     kriterium: "Prüfe: Zielformel als Anker, Farb-Brücke zwischen Termen, max. 4 Schritte, klares „Warum“.",
     runden: [
       [
@@ -1393,6 +1414,8 @@ export const AB_ADMIN_FAELLE: readonly AbAdminFall[] = [
     vorlageKey: "funktion-regler",
     titel: "Funktion mit Reglern (Standard-Vorlage · echte Varianten)",
     aufgabe: "Zeige $f(x) = A \\sin(\\omega x)$ so, dass Amplitude, Periode und Regler-Wirkung sofort ohne Legende erfassbar sind.",
+    prueffrage:
+      "Lies für $f(x) = 2\\sin(3x)$ Amplitude $A$ und Periode $T$ direkt ab und sage vorher, wie sich $T$ beim Verdoppeln von $\\omega$ ändert.",
     kriterium: "Prüfe: Direktbeschriftung an der Kurve, max. 2 Regler mit Einheit, Live-Kopplung beim Ziehen.",
     runden: [
       [
@@ -1463,6 +1486,8 @@ export const AB_INDIVIDUELL_FAELLE: readonly AbIndividuellFall[] = [
     fach: "analysis-3",
     ausloeser: "Der Cortex hat in den letzten 7 Tagen 3× Hänger bei mehrstufigen Herleitungen erkannt. 60-Sekunden-Kalibrierung:",
     frage: "Beide Mini-Lektionen erklären denselben Trick beim Residuensatz (1 Kachel + gesprochene Erklärung). Welche macht es dir schneller klar?",
+    prueffrage:
+      "Leite nur mit dieser Kachel her, warum beim Pol $m$-ter Ordnung $(m-1)$-mal abgeleitet und durch $(m-1)!$ geteilt wird, und berechne $\\text{Res}(\\frac{e^z}{(z-1)^2}, 1)$.",
     regelBeiA: {
       titel: "Herleitungen: Erst kleines Zahlen-/Term-Beispiel, dann allgemeine Formel",
       text: "Bei abstrakten Herleitungen zuerst an einem konkreten Beispiel (z. B. m = 2) die Idee zeigen, erst danach die allgemeine Formel für beliebiges m hinschreiben.",
@@ -2005,6 +2030,10 @@ export function holeOderGeneriereAdminFall(
     vorlageKey: vorlage.key,
     titel: sprache === "en" ? `${vorlage.titel} (Default Calibration)` : `${vorlage.titel} (Standard-Kalibrierung)`,
     aufgabe: vorlage.beispielAuftrag,
+    prueffrage:
+      sprache === "en"
+        ? `Solve using only this tile (without looking anything up): ${vorlage.beispielAuftrag}`
+        : `Löse nur anhand dieser Kachel (ohne Nachschlagen): ${vorlage.beispielAuftrag}`,
     kriterium:
       sprache === "en"
         ? `Check: ${vorlage.prinzipien.join(" · ")} · max. ${vorlage.reglerMax} sliders.`

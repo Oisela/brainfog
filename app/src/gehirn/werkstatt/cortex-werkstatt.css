@@ -3162,6 +3162,37 @@
   color: var(--muted);
 }
 
+.cw-ab-check {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px dashed var(--rule);
+}
+
+.cw-ab-check-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.cw-ab-vorwissen {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font-size: var(--t-xs);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.cw-ab-luecken {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+}
+
 /* Real Three.js 3D viewport + coupled KaTeX mathematics layout */
 .cw-3d-layout {
   display: grid;

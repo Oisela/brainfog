@@ -17,10 +17,12 @@ import {
 } from "./AdminRegieDaten";
 import {
   AB_INDIVIDUELL_FAELLE,
+  AB_LUECKEN_TAGS,
   holeOderGeneriereAdminFall,
   VORLAGEN_KATALOG,
   type DeltaBaustein,
   type Modus,
+  type VerstaendnisStatus,
   type VorlageGrundtyp,
 } from "./daten";
 import { EchteKachelVorschau, LiveKachelFrame } from "./EchteKachelVorschau";
@@ -132,6 +134,100 @@ function ConfidenceSlider({
   );
 }
 
+const VERSTAENDNIS_OPTIONEN: readonly { id: VerstaendnisStatus; de: string; en: string }[] = [
+  { id: "geloest", de: "Konnte ich damit lösen", en: "Solved with this tile" },
+  { id: "teilweise", de: "Teilweise — Schritt fehlt", en: "Partially — step missing" },
+  { id: "nicht_geloest", de: "Konnte ich nicht lösen", en: "Could not solve" },
+];
+
+function VerstaendnisCheck({
+  prueffrage,
+  status,
+  onStatus,
+  wussteSchon,
+  onWussteSchon,
+  luecken,
+  onToggleLuecke,
+  sprache,
+}: {
+  prueffrage: string;
+  status: VerstaendnisStatus | null;
+  onStatus: (s: VerstaendnisStatus) => void;
+  wussteSchon: boolean;
+  onWussteSchon: (v: boolean) => void;
+  luecken: string[];
+  onToggleLuecke: (id: string) => void;
+  sprache: AppSprache;
+}) {
+  const zeigeLuecken = status === "teilweise" || status === "nicht_geloest" || luecken.length > 0;
+  return (
+    <div className="cw-ab-check" data-testid="ab-verstaendnis-check">
+      <p className="cw-klein">
+        <strong>
+          {uebersetze(
+            sprache,
+            "Prüffrage (mit dieser Kachel lösbar?):",
+            "Check question (solvable with this tile?):",
+          )}
+        </strong>{" "}
+        <Text text={prueffrage} />
+      </p>
+      <div className="cw-ab-check-zeile">
+        <div
+          className="cw-tags"
+          role="group"
+          aria-label={uebersetze(sprache, "Lösungs-Check", "Solution check")}
+        >
+          {VERSTAENDNIS_OPTIONEN.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={status === opt.id}
+              className={`cw-mini-knopf${status === opt.id ? " aktiv" : ""}`}
+              onClick={() => onStatus(opt.id)}
+            >
+              {sprache === "en" ? opt.en : opt.de}
+            </button>
+          ))}
+        </div>
+        <label className="cw-ab-vorwissen">
+          <input
+            type="checkbox"
+            checked={wussteSchon}
+            onChange={(e) => onWussteSchon(e.target.checked)}
+          />
+          {uebersetze(sprache, "Wusste ich schon vorher", "Already knew this beforehand")}
+        </label>
+      </div>
+      {zeigeLuecken && (
+        <div
+          className="cw-ab-luecken"
+          role="group"
+          aria-label={uebersetze(sprache, "Lücken-Tags", "Gap tags")}
+        >
+          <span className="cw-klein cw-muted">
+            {uebersetze(sprache, "Was fehlte?", "What was missing?")}
+          </span>
+          {AB_LUECKEN_TAGS.map((tag) => {
+            const aktiv = luecken.includes(tag.id);
+            return (
+              <button
+                key={tag.id}
+                type="button"
+                aria-pressed={aktiv}
+                className={`cw-filter-chip${aktiv ? " aktiv" : ""}`}
+                onClick={() => onToggleLuecke(tag.id)}
+              >
+                {sprache === "en" ? tag.en : tag.de}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AbTrainingTab({
   startModus,
   modusFest = false,
@@ -162,6 +258,10 @@ export function AbTrainingTab({
     codeFixNoetig: boolean;
     feedback: string;
     stammbaum?: string[];
+    prueffrage?: string;
+    verstaendnis?: VerstaendnisStatus;
+    wussteSchon?: boolean;
+    luecken?: string[];
   }) => void;
   onIndividuellAbgeschlossen: (
     regel: Omit<DeltaBaustein, "id" | "hilfreich" | "geschadet" | "erstellt">,
@@ -257,6 +357,9 @@ export function AbTrainingTab({
   const [adminRunde, setAdminRunde] = useState(0);
   const [adminWahl, setAdminWahl] = useState<string | null>(null);
   const [adminFeedback, setAdminFeedback] = useState("");
+  const [adminVerstaendnis, setAdminVerstaendnis] = useState<VerstaendnisStatus | null>(null);
+  const [adminWussteSchon, setAdminWussteSchon] = useState(false);
+  const [adminLuecken, setAdminLuecken] = useState<string[]>([]);
   const [adminStatus, setAdminStatus] = useState<string | null>(null);
   const [adminFehler, setAdminFehler] = useState<string | null>(null);
   const [adminStammbaum, setAdminStammbaum] = useState<string[]>([]);
@@ -270,11 +373,29 @@ export function AbTrainingTab({
   const [indRunde, setIndRunde] = useState(0);
   const [indWahl, setIndWahl] = useState<"A" | "B" | null>(null);
   const [indFeedback, setIndFeedback] = useState("");
+  const [indVerstaendnis, setIndVerstaendnis] = useState<VerstaendnisStatus | null>(null);
+  const [indWussteSchon, setIndWussteSchon] = useState(false);
+  const [indLuecken, setIndLuecken] = useState<string[]>([]);
   const [indStatus, setIndStatus] = useState<string | null>(null);
   const [indFehler, setIndFehler] = useState<string | null>(null);
   const [indLaedt, setIndLaedt] = useState(false);
   const [indLivePaar, setIndLivePaar] = useState<[LiveAbVariante, LiveAbVariante] | null>(null);
   const [spieltId, setSpieltId] = useState<string | null>(null);
+
+  const toggleAdminLuecke = (id: string) =>
+    setAdminLuecken((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const resetAdminCheck = () => {
+    setAdminVerstaendnis(null);
+    setAdminWussteSchon(false);
+    setAdminLuecken([]);
+  };
+  const toggleIndLuecke = (id: string) =>
+    setIndLuecken((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const resetIndCheck = () => {
+    setIndVerstaendnis(null);
+    setIndWussteSchon(false);
+    setIndLuecken([]);
+  };
 
   const gefilterteVorlagen = useMemo(
     () => katalog.filter((v) => passtAbKategorie(v, abKategorie)),
@@ -301,6 +422,14 @@ export function AbTrainingTab({
   const aktAdminKey = adminBereich === "kacheln" ? adminFall.vorlageKey : aktRegieFall.key;
   const aktAdminTitel = adminBereich === "kacheln" ? adminFall.titel : aktRegieFall.titel;
   const aktAdminAufgabe = adminBereich === "kacheln" ? adminFall.aufgabe : aktRegieFall.aufgabe;
+  const aktAdminPrueffrage =
+    adminBereich === "kacheln"
+      ? adminFall.prueffrage
+      : uebersetze(
+          sprache,
+          `Prüfe direkt an diesem Ablauf: ${aktRegieFall.aufgabe}`,
+          `Check directly on this flow: ${aktRegieFall.aufgabe}`,
+        );
   const aktAdminKriterium = adminBereich === "kacheln" ? adminFall.kriterium : aktRegieFall.kriterium;
 
   // Reload any previously saved winning HTML template for this key from cortex/g2-vorlagen/<key>.html
@@ -368,6 +497,7 @@ export function AbTrainingTab({
     setAdminRunde(0);
     setAdminWahl(null);
     setAdminFeedback("");
+    resetAdminCheck();
     setAdminStatus(null);
     setAdminFehler(null);
     setAdminStammbaum([]);
@@ -382,6 +512,7 @@ export function AbTrainingTab({
     setAdminRunde(0);
     setAdminWahl(null);
     setAdminFeedback("");
+    resetAdminCheck();
     setAdminStatus(null);
     setAdminFehler(null);
     setAdminStammbaum([]);
@@ -396,6 +527,7 @@ export function AbTrainingTab({
     setAdminRunde(0);
     setAdminWahl(null);
     setAdminFeedback("");
+    resetAdminCheck();
     setAdminStatus(null);
     setAdminFehler(null);
     setAdminStammbaum([]);
@@ -418,6 +550,7 @@ export function AbTrainingTab({
     setAdminStammbaum(job.stammbaum);
     setAdminWahl(null);
     setAdminFeedback("");
+    resetAdminCheck();
     setAdminFehler(null);
     setRundeKomplett(false);
     setAdminStatus(
@@ -515,6 +648,10 @@ export function AbTrainingTab({
           bisherige_html: keinePasst ? null : bisherHtml,
           feedback: fbText,
           komplett_neu: keinePasst,
+          prueffrage: aktAdminPrueffrage,
+          verstaendnis: adminVerstaendnis,
+          wusste_schon: adminWussteSchon,
+          luecken: adminLuecken,
         },
         bereich: zielBereich,
         titel: zielTitel,
@@ -531,6 +668,7 @@ export function AbTrainingTab({
       setAdminRunde(0);
       setAdminWahl(null);
       setAdminFeedback("");
+      resetAdminCheck();
       setAdminStammbaum([]);
       setAdminLivePaar(null);
       const weiterHinweis = springeZurNaechstenOffenen(ueberspringe);
@@ -555,6 +693,7 @@ export function AbTrainingTab({
       setAdminRunde(adminRunde + 1);
       setAdminWahl(null);
       setAdminFeedback("");
+      resetAdminCheck();
       setAdminStatus(
         keinePasst
           ? sprache === "en"
@@ -580,6 +719,10 @@ export function AbTrainingTab({
       codeFixNoetig: true,
       feedback: fbText,
       stammbaum: adminStammbaum,
+      prueffrage: aktAdminPrueffrage,
+      verstaendnis: adminVerstaendnis ?? undefined,
+      wussteSchon: adminWussteSchon || undefined,
+      luecken: adminLuecken.length > 0 ? adminLuecken : undefined,
     });
     setAdminStatus(
       sprache === "en"
@@ -630,6 +773,10 @@ export function AbTrainingTab({
       codeFixNoetig: false,
       feedback: adminFeedback || (sprache === "en" ? `Winner: ${gewinnerTitel}` : `Gewinner: ${gewinnerTitel}`),
       stammbaum: adminStammbaum,
+      prueffrage: aktAdminPrueffrage,
+      verstaendnis: adminVerstaendnis ?? undefined,
+      wussteSchon: adminWussteSchon || undefined,
+      luecken: adminLuecken.length > 0 ? adminLuecken : undefined,
     });
 
     // Strictly finish ALL open items in the active queue before any template repeats;
@@ -642,6 +789,7 @@ export function AbTrainingTab({
     setAdminRunde(0);
     setAdminWahl(null);
     setAdminFeedback("");
+    resetAdminCheck();
     setAdminStammbaum([]);
     setAdminLivePaar(null);
 
@@ -712,6 +860,10 @@ export function AbTrainingTab({
       confidence: indConf,
       feedback: indFeedback.trim(),
       gespeichertAm: new Date().toISOString(),
+      prueffrage: indFall.prueffrage,
+      ...(indVerstaendnis ? { verstaendnis: indVerstaendnis } : {}),
+      ...(indWussteSchon ? { wussteSchon: true } : {}),
+      ...(indLuecken.length > 0 ? { luecken: indLuecken } : {}),
     });
     onIndividuellAbgeschlossen(
       {
@@ -777,11 +929,16 @@ export function AbTrainingTab({
             !keinePasst && indLivePaar && indWahl ? indLivePaar[indWahl === "A" ? 0 : 1].html : null,
           feedback: fbText,
           komplett_neu: keinePasst,
+          prueffrage: indFall.prueffrage,
+          verstaendnis: indVerstaendnis,
+          wusste_schon: indWussteSchon,
+          luecken: indLuecken,
         });
         setIndLivePaar([res.variante_a, res.variante_b]);
         setIndRunde(rundeNr);
         setIndWahl(null);
         setIndFeedback("");
+        resetIndCheck();
         setIndStatus(
           sprache === "en"
             ? `✓ Generated 2 new personal variants with ${res.modell}.`
@@ -1208,6 +1365,16 @@ export function AbTrainingTab({
                 <strong>{uebersetze(sprache, "Worauf achten:", "What to check:")}</strong> {aktAdminKriterium}
               </span>
             </div>
+            <VerstaendnisCheck
+              prueffrage={aktAdminPrueffrage}
+              status={adminVerstaendnis}
+              onStatus={setAdminVerstaendnis}
+              wussteSchon={adminWussteSchon}
+              onWussteSchon={setAdminWussteSchon}
+              luecken={adminLuecken}
+              onToggleLuecke={toggleAdminLuecke}
+              sprache={sprache}
+            />
           </div>
 
           {/* 2 große echte Kacheln nebeneinander — entweder Live-KI-HTML oder eingebaute Referenzkacheln */}
@@ -1460,6 +1627,16 @@ export function AbTrainingTab({
           <div className="cw-ab-auftrag-box">
             <strong>{indFall.thema}</strong>
             <p className="cw-klein">{indFall.frage}</p>
+            <VerstaendnisCheck
+              prueffrage={indFall.prueffrage}
+              status={indVerstaendnis}
+              onStatus={setIndVerstaendnis}
+              wussteSchon={indWussteSchon}
+              onWussteSchon={setIndWussteSchon}
+              luecken={indLuecken}
+              onToggleLuecke={toggleIndLuecke}
+              sprache={sprache}
+            />
           </div>
 
           {indLivePaar ? (

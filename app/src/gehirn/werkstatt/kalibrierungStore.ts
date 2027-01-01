@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { VORLAGE_GRUPPEN, type VorlageGrundtyp } from "./daten";
+import { VORLAGE_GRUPPEN, type VerstaendnisStatus, type VorlageGrundtyp } from "./daten";
+
+export type { VerstaendnisStatus };
 
 export interface G2KalibrierEintrag {
   vorlageKey: string;
@@ -16,6 +18,10 @@ export interface G2KalibrierEintrag {
   feedback: string;
   stammbaum: string[];
   gespeichertAm: string;
+  prueffrage?: string;
+  verstaendnis?: VerstaendnisStatus;
+  wussteSchon?: boolean;
+  luecken?: string[];
 }
 
 export interface VorlageWunsch {
@@ -54,6 +60,10 @@ export interface LiveAbAnfrage {
   bisherige_html?: string | null;
   feedback: string;
   komplett_neu: boolean;
+  prueffrage?: string;
+  verstaendnis?: VerstaendnisStatus | null;
+  wusste_schon?: boolean;
+  luecken?: string[];
 }
 
 export interface LiveAbAntwort {
@@ -78,6 +88,10 @@ export interface PersoenlichAbEintrag {
   confidence: number;
   feedback: string;
   gespeichertAm: string;
+  prueffrage?: string;
+  verstaendnis?: VerstaendnisStatus;
+  wussteSchon?: boolean;
+  luecken?: string[];
 }
 
 const STORAGE_KEY = "brainfog.g2.kalibrierung.v1";
