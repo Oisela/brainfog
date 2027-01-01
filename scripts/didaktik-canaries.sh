@@ -101,6 +101,11 @@ EOF
   echo "Selbsttest ok (N>0 bestehen, N==0 / ignored>0 / failed>0 / leer abgelehnt)."
 }
 
+if [ "$#" -gt 1 ]; then
+  echo "Zu viele Argumente (erlaubt: hoechstens eines von --kern-nur | --app-nur | --selbsttest)" >&2
+  exit 2
+fi
+
 modus="alle"
 case "${1:-}" in
   "") modus="alle" ;;
@@ -115,10 +120,6 @@ case "${1:-}" in
     exit 2
     ;;
 esac
-if [ "$#" -gt 1 ]; then
-  echo "Zu viele Argumente (erlaubt: hoechstens eines von --kern-nur | --app-nur | --selbsttest)" >&2
-  exit 2
-fi
 
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
