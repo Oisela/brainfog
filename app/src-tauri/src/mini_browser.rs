@@ -16,6 +16,10 @@ use tauri::webview::{DownloadEvent, NewWindowResponse, PermissionResponse, Webvi
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, State, Url, Webview, WebviewUrl};
 
 const PREFIX: &str = "mini-browser-";
+/// Every webview is built on this and only then sent to the page: Tauri lets the origin of the
+/// first address read the answers of `asset:` and `tauri:` (`window_origin`), which on Windows
+/// hang on this webview too. From here it is `http://about.localhost`, which no page can be.
+const START: &str = "about:blank";
 /// Title and selection as JSON; more is a page playing tricks.
 const MAX_ANTWORT_BYTES: usize = 64 * 1024;
 const LESE_JS: &str = "(() => { try { return [String(document.title).slice(0, 300), \
@@ -29,6 +33,8 @@ const LINK_JS: &str = "addEventListener('click', (e) => { \
 #[derive(Default)]
 pub struct MiniBrowserState {
     zaehler: AtomicU32,
+    /// Counts the loads of the app, so a page still opening for the one before is not kept.
+    app_geladen: AtomicU32,
     /// What the page wanted and did not get, until the tile asks (`mini_browser_stand`).
     hinweis: Mutex<Option<Hinweis>>,
 }
@@ -103,9 +109,12 @@ fn merke(app: &AppHandle, hinweis: Hinweis) {
 }
 
 /// Every navigation of the page, redirects included. No DNS here: this runs on the main thread.
-fn navigation(app: &AppHandle, url: &Url) -> bool {
-    let ok = navigation_erlaubt(url.as_str());
-    if !ok && matches!(url.scheme(), "http" | "https") {
+/// WebKitGTK also asks for frames, where `about:` is usual; WebView2 only for the page itself,
+/// which must not go back to the empty [`START`].
+fn navigation(app: &AppHandle, url: &Url, rahmen: bool) -> bool {
+    let web = matches!(url.scheme(), "http" | "https");
+    let ok = (web || rahmen) && navigation_erlaubt(url.as_str());
+    if !ok && web {
         merke(app, Hinweis::Blockiert);
     }
     ok
@@ -114,16 +123,17 @@ fn navigation(app: &AppHandle, url: &Url) -> bool {
 fn bauen(app: &AppHandle, label: &str, url: Url, lage: Lage) -> Result<(), String> {
     let (fuer_nav, fuer_neu, fuer_laden) = (app.clone(), app.clone(), app.clone());
     let eigenes = label.to_string();
-    let builder = WebviewBuilder::new(label, WebviewUrl::External(url))
+    let start = START.parse().map_err(|_| START.to_string())?;
+    let builder = WebviewBuilder::new(label, WebviewUrl::External(start))
         // Private session: no cookies left behind, and on Linux a web context of its own, without
         // the app's `tauri:`, `asset:` and `ipc:` protocols.
         .incognito(true)
         .disable_drag_drop_handler()
         .initialization_script(LINK_JS)
-        .on_navigation(move |url| navigation(&fuer_nav, url))
+        .on_navigation(move |url| navigation(&fuer_nav, url, cfg!(target_os = "linux")))
         // `window.open` stays in the tile as well.
         .on_new_window(move |url, _| {
-            if navigation(&fuer_neu, &url) {
+            if navigation(&fuer_neu, &url, false) {
                 let (app, label) = (fuer_neu.clone(), eigenes.clone());
                 // Not from inside the callback of the very webview that is to move on.
                 tauri::async_runtime::spawn(async move {
@@ -151,7 +161,8 @@ fn bauen(app: &AppHandle, label: &str, url: Url, lage: Lage) -> Result<(), Strin
         .map_err(|e| e.to_string())?;
     // The tile shows it once it lies still and nothing covers it.
     webview.hide().map_err(|e| e.to_string())?;
-    setze_lage(&webview, lage)
+    setze_lage(&webview, lage)?;
+    webview.navigate(url).map_err(|e| e.to_string())
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -203,8 +214,27 @@ fn setze_lage(webview: &Webview, lage: Lage) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Closes the page left by a tile or by a reload of the app; there is never more than one.
-pub(crate) fn alle_schliessen(app: &AppHandle) {
+/// A reload of the app unmounts no tile, so it would leave the live page behind.
+pub(crate) fn app_laedt(app: &AppHandle) {
+    let state = app.state::<MiniBrowserState>();
+    state.app_geladen.fetch_add(1, Ordering::SeqCst);
+    alle_schliessen(app);
+}
+
+/// With `unstable` Tauri builds the app's own webviews as children too, and wry tells only
+/// non-children that the window moved; WebView2 then opens its lists (`<select>`) at the old place.
+#[cfg(windows)]
+pub(crate) fn fenster_bewegt(fenster: &tauri::Window) {
+    for webview in fenster.webviews() {
+        let _ = webview.with_webview(|platform| {
+            // SAFETY: a plain COM call on a live controller, on the main thread it belongs to.
+            let _ = unsafe { platform.controller().NotifyParentWindowPositionChanged() };
+        });
+    }
+}
+
+/// There is never more than one page.
+fn alle_schliessen(app: &AppHandle) {
     for (label, webview) in app.webviews() {
         if label.starts_with(PREFIX) {
             let _ = webview.close();
@@ -220,6 +250,7 @@ pub async fn mini_browser_oeffnen(
     url: String,
     lage: Lage,
 ) -> Result<String, String> {
+    let geladen = state.app_geladen.load(Ordering::SeqCst);
     let url = adresse(&app, url).await?;
     alle_schliessen(&app);
     *state.hinweis.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -238,6 +269,10 @@ pub async fn mini_browser_oeffnen(
     // WebView2: never from the main thread, creating a webview waits for its events (wry#583).
     #[cfg(not(target_os = "linux"))]
     bauen(&app, &label, url, lage)?;
+    if state.app_geladen.load(Ordering::SeqCst) != geladen {
+        // The app reloaded meanwhile: nobody is left to close this page.
+        alle_schliessen(&app);
+    }
     Ok(label)
 }
 
@@ -336,7 +371,13 @@ pub async fn mini_browser_stand(
 pub async fn mini_browser_schliessen(app: AppHandle, label: String) -> Result<(), String> {
     // Already gone is what the tile wants.
     match finde(&app, &label) {
-        Ok(webview) => webview.close().map_err(|e| e.to_string()),
+        Ok(webview) => {
+            // A closed webview that had the focus leaves the app without keys on Windows.
+            if let Some(haupt) = app.get_webview("main") {
+                let _ = haupt.set_focus();
+            }
+            webview.close().map_err(|e| e.to_string())
+        }
         Err(_) => Ok(()),
     }
 }
@@ -344,6 +385,17 @@ pub async fn mini_browser_schliessen(app: AppHandle, label: String) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first address decides who may read `asset:` answers, so it is never the foreign page.
+    #[test]
+    fn page_is_built_on_an_address_without_host() {
+        let start: Url = START.parse().unwrap();
+        assert_eq!(start.scheme(), "about");
+        assert!(start.host().is_none());
+        // The origin Tauri makes of it on Windows is out of reach for the page.
+        assert!(!navigation_erlaubt("http://about.localhost/"));
+        assert!(!navigation_erlaubt("https://about.localhost/"));
+    }
 
     #[test]
     fn answer_of_the_page_is_untrusted_text() {

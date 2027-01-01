@@ -2633,6 +2633,10 @@ pub fn run() {
         .manage(AbwurfPfade::default())
         .manage(mini_browser::MiniBrowserState::default())
         .on_window_event(|window, event| {
+            #[cfg(windows)]
+            if let tauri::WindowEvent::Moved(_) = event {
+                mini_browser::fenster_bewegt(window);
+            }
             if let tauri::WindowEvent::Destroyed = event {
                 inspektor::glassbox::fenster_zerstoert(window.app_handle(), window.label());
             }
@@ -2661,10 +2665,9 @@ pub fn run() {
                 fenster = fenster.background_color(farbe);
             }
             let _window = fenster
-                // A reload of the app unmounts no tile, so it would leave the live page behind.
                 .on_page_load(|fenster, laden| {
                     if laden.event() == tauri::webview::PageLoadEvent::Started {
-                        mini_browser::alle_schliessen(fenster.app_handle());
+                        mini_browser::app_laedt(fenster.app_handle());
                     }
                 })
                 .on_web_resource_request(|anfrage, antwort| {
