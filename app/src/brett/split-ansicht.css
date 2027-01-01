@@ -19,17 +19,177 @@
   min-height: 0;
 }
 
-/* Pinned theory overlay inside the left column: clears .wb-kopf and .wb-werkzeuge. */
-.wb-split-theorie-pin {
+/* Left-side overlay stack (task sub-whiteboard breadcrumb + pinned theory): clears .wb-kopf and .wb-werkzeuge without overlapping each other. */
+.wb-links-stapel {
+  position: absolute;
+  top: calc(var(--s3) + var(--wb-kopf-h, var(--s8)) + var(--s2));
+  left: calc(var(--s4) + var(--knopf-h) + var(--s5));
+  right: var(--s3);
+  max-width: min(calc(100% - var(--s6)), 680px);
+  z-index: var(--z-leiste);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  pointer-events: none;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.brett.brett-split-aktiv > .wb-links-stapel {
+  position: static;
   grid-column: 1;
   grid-row: 1;
   align-self: start;
   justify-self: stretch;
-  z-index: var(--z-leiste);
+  max-width: none;
   margin-top: calc(var(--s3) + var(--wb-kopf-h, var(--s8)) + var(--s2));
   margin-left: calc(var(--s4) + var(--knopf-h) + var(--s5));
   margin-right: var(--s3);
-  max-height: 46%;
+  max-height: 48%;
+}
+
+/* Task sub-whiteboard breadcrumb & switcher bar (Karte 3507). */
+.wb-unterbrett-leiste {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1) var(--s2);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--kachel-akzent-aufgabe);
+  border-radius: var(--r-sm);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.wb-unterbrett-leiste.aktiv {
+  border-color: color-mix(in srgb, var(--kachel-akzent-aufgabe) 45%, var(--rule));
+  border-left: 3px solid var(--kachel-akzent-aufgabe);
+}
+
+.wb-unterbrett-etikett {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--kachel-akzent-aufgabe);
+  white-space: nowrap;
+}
+
+.wb-unterbrett-zurueck {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
+  min-width: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.wb-unterbrett-zurueck:hover {
+  background: var(--faint);
+  border-color: var(--rule-stark);
+}
+
+.wb-unterbrett-trenner {
+  color: var(--muted);
+  font-size: var(--t-xs);
+  user-select: none;
+}
+
+.wb-unterbrett-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border-radius: var(--r-xs);
+  background: var(--farbe-aufgabe-soft);
+  border: 1px solid color-mix(in srgb, var(--kachel-akzent-aufgabe) 45%, var(--rule));
+  color: var(--kachel-akzent-aufgabe);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-unterbrett-wechsel {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.wb-unterbrett-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--knopf-h-klein);
+  min-width: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.wb-unterbrett-chip:hover {
+  background: var(--farbe-aufgabe-soft);
+  border-color: color-mix(in srgb, var(--kachel-akzent-aufgabe) 55%, var(--rule));
+  color: var(--kachel-akzent-aufgabe);
+}
+
+.wb-unterbrett-theorie-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
+  min-width: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid color-mix(in srgb, var(--kachel-akzent-theorie) 45%, var(--rule));
+  border-radius: var(--r-xs);
+  background: var(--farbe-skript-soft);
+  color: var(--kachel-akzent-theorie);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-unterbrett-zurueck:focus-visible,
+.wb-unterbrett-chip:focus-visible,
+.wb-unterbrett-theorie-badge:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Pinned theory overlay inside the left column stack. */
+.wb-split-theorie-pin {
+  flex: 0 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--s2);
@@ -52,6 +212,7 @@
   align-items: center;
   gap: var(--s1);
   padding: var(--s1) var(--s2);
+  border-left: 3px solid var(--kachel-akzent-theorie);
 }
 
 .wb-split-theorie-etikett {
@@ -60,12 +221,13 @@
   gap: var(--s1);
   font-size: var(--t-xs);
   font-weight: 600;
-  color: var(--muted);
+  color: var(--kachel-akzent-theorie);
   white-space: nowrap;
 }
 
 .wb-split-theorie-chip {
   min-height: var(--knopf-h-klein);
+  min-width: var(--knopf-h-klein);
   padding: 0 var(--s2);
   border: 1px solid var(--rule);
   border-radius: var(--r-xs);
@@ -81,9 +243,9 @@
 }
 
 .wb-split-theorie-chip[aria-pressed="true"] {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: var(--farbe-skript-soft);
+  border-color: var(--kachel-akzent-theorie);
+  color: var(--kachel-akzent-theorie);
   font-weight: 600;
 }
 
@@ -100,7 +262,7 @@
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid var(--kachel-akzent-theorie);
 }
 
 .wb-split-theorie-karte-kopf {
@@ -341,7 +503,13 @@
     padding-top: 0;
   }
 
-  .wb-split-theorie-pin {
+  .wb-links-stapel {
+    left: var(--s3);
+    right: var(--s3);
+    max-width: calc(100% - 2 * var(--s3));
+  }
+
+  .brett.brett-split-aktiv > .wb-links-stapel {
     max-height: 55%;
     margin-left: var(--s3);
     margin-right: var(--s3);
@@ -349,6 +517,8 @@
 }
 
 :root[data-anim="aus"] .wb-split-theorie-chip,
-:root[data-anim="aus"] .wb-split-tab {
+:root[data-anim="aus"] .wb-split-tab,
+:root[data-anim="aus"] .wb-unterbrett-zurueck,
+:root[data-anim="aus"] .wb-unterbrett-chip {
   transition: none;
 }

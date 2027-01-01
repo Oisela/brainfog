@@ -13,6 +13,7 @@ import {
   splitAnsicht,
   waehleAktivesLoesungsblatt,
 } from "./splitAnsicht";
+import { unterbrettAnsicht } from "./unterbrettAnsicht";
 import {
   SchreibLeinwand,
   abonniereHandballen,
@@ -235,13 +236,17 @@ export function SplitArbeitsSpalte({ stand }: { stand: BrettStand }) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const split = useSyncExternalStore(splitAnsicht.abonniere, splitAnsicht.zustand);
+  const unterbrett = useSyncExternalStore(unterbrettAnsicht.abonniere, unterbrettAnsicht.zustand);
   const planStand = useSyncExternalStore(plan.abonniere, () => plan.stand(stand.id));
   const handballen = useSyncExternalStore(abonniereHandballen, handballenStand);
   const [blattWahlId, setBlattWahlId] = useState<string | null>(null);
 
+  const aktivAufgabeId =
+    unterbrett.brettId === stand.id && unterbrett.aufgabeId ? unterbrett.aufgabeId : null;
+
   const { alle: blaetter, aktiv: aktivesBlatt } = useMemo(
-    () => waehleAktivesLoesungsblatt(stand.elemente, planStand, blattWahlId),
-    [stand.elemente, planStand, blattWahlId],
+    () => waehleAktivesLoesungsblatt(stand.elemente, planStand, aktivAufgabeId ?? blattWahlId),
+    [stand.elemente, planStand, aktivAufgabeId, blattWahlId],
   );
   const aktuellNr = aktuelleAufgabeNr(planStand);
   const schreibBlattId = aktivesBlatt
@@ -307,7 +312,11 @@ export function SplitArbeitsSpalte({ stand }: { stand: BrettStand }) {
               className="wb-split-blatt-wahl"
               aria-label={t("Aufgabe wählen", "Select task")}
               value={aktivesBlatt?.id ?? ""}
-              onChange={(e) => setBlattWahlId(e.target.value || null)}
+              onChange={(e) => {
+                const neu = e.target.value || null;
+                setBlattWahlId(neu);
+                if (aktivAufgabeId && neu) unterbrettAnsicht.oeffne(stand.id, neu);
+              }}
             >
               {blaetter.map((b, i) => (
                 <option key={b.id} value={b.id}>

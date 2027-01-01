@@ -1311,6 +1311,7 @@
     padding: var(--s-fein);
   }
   .wb-kopf-name {
+    min-width: var(--knopf-h-klein);
     max-width: none;
     padding: 0 var(--s1);
   }
