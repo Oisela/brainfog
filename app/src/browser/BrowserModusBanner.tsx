@@ -41,26 +41,25 @@ export function BrowserModusBanner({
   const tokenFeldId = useId();
   const schalterRef = useRef<HTMLButtonElement>(null);
   const aktivRef = useRef(true);
+  const onStatusWechselRef = useRef(onStatusWechsel);
+  onStatusWechselRef.current = onStatusWechsel;
 
-  const pruefe = useCallback(
-    async (basisUrl: string, token: string) => {
-      setzeZustand("prueft");
+  const pruefe = useCallback(async (basisUrl: string, token: string) => {
+    setzeZustand("prueft");
+    setzeFehler(undefined);
+    const ergebnis = await pruefeBridgeVerbindung({ basisUrl, token });
+    if (!aktivRef.current) return;
+    if (ergebnis.verbunden) {
+      setzeZustand("verbunden");
+      setzeVersion(ergebnis.version);
       setzeFehler(undefined);
-      const ergebnis = await pruefeBridgeVerbindung({ basisUrl, token });
-      if (!aktivRef.current) return;
-      if (ergebnis.verbunden) {
-        setzeZustand("verbunden");
-        setzeVersion(ergebnis.version);
-        setzeFehler(undefined);
-      } else {
-        setzeZustand("getrennt");
-        setzeVersion(undefined);
-        setzeFehler(ergebnis.fehler);
-      }
-      onStatusWechsel?.(ergebnis);
-    },
-    [onStatusWechsel],
-  );
+    } else {
+      setzeZustand("getrennt");
+      setzeVersion(undefined);
+      setzeFehler(ergebnis.fehler);
+    }
+    onStatusWechselRef.current?.(ergebnis);
+  }, []);
 
   useEffect(() => {
     aktivRef.current = true;

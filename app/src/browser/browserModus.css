@@ -49,6 +49,7 @@
   align-items: center;
   gap: var(--s2);
   flex: none;
+  margin-left: auto;
 }
 
 .browser-banner-knopf {

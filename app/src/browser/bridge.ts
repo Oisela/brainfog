@@ -80,8 +80,8 @@ export function istErlaubteBridgeUrl(url: string): boolean {
     return false;
   }
 
-  // Credentials belong in the Authorization header, never embedded in the URL.
-  if (geparst.username || geparst.password) return false;
+  // Credentials, queries, and fragments do not belong in a bridge base URL.
+  if (geparst.username || geparst.password || geparst.search || geparst.hash) return false;
 
   const host = geparst.hostname.toLowerCase();
   if (!host) return false;
@@ -192,7 +192,7 @@ async function fetchMitTimeout(
 }
 
 async function leseFehlertext(antwort: Response): Promise<string> {
-  const roh = await antwort.text().catch(() => "");
+  const roh = (await antwort.text().catch(() => "")).trim();
   if (!roh) return `HTTP ${antwort.status}`;
   try {
     const geparst = JSON.parse(roh) as { error?: unknown; fehler?: unknown; message?: unknown };
@@ -201,7 +201,7 @@ async function leseFehlertext(antwort: Response): Promise<string> {
   } catch {
     // Plain-text error response.
   }
-  return roh.trim();
+  return roh;
 }
 
 /** Invokes a local Brainfog core command over the HTTP/Tailscale bridge. */

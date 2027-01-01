@@ -77,6 +77,10 @@ describe("istErlaubteBridgeUrl", () => {
       "http://.ts.net",
       "http://user:pass@localhost:8765",
       "https://user:pass@brainfog.example.org",
+      "https://brainfog.tail1234.ts.net?token=abc",
+      "http://localhost:8765/?foo=bar",
+      "https://brainfog.tail1234.ts.net#abschnitt",
+      "http://100.64.1.2:8765#top",
     ];
     for (const url of abgelehnt) {
       expect(istErlaubteBridgeUrl(url), url).toBe(false);
@@ -190,6 +194,38 @@ describe("browserInvoke", () => {
     await expect(
       browserInvoke("vault_info", {}, { konfig: { basisUrl: "http://localhost:8765" }, timeoutMs: 20 }),
     ).rejects.toMatchObject({ code: "timeout" });
+  });
+
+  it("meldet 5xx mit JSON-, Klartext- und Whitespace-Body als http_fehler", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ fehler: "Vault gesperrt" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    await expect(
+      browserInvoke("vault_info", {}, { konfig: { basisUrl: "http://localhost:8765" } }),
+    ).rejects.toMatchObject({ code: "http_fehler", status: 500, message: "Vault gesperrt" });
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Dienst überlastet", { status: 503 })));
+    await expect(
+      browserInvoke("vault_info", {}, { konfig: { basisUrl: "http://localhost:8765" } }),
+    ).rejects.toMatchObject({ code: "http_fehler", status: 503, message: "Dienst überlastet" });
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("   \n\t  ", { status: 502 })));
+    await expect(
+      browserInvoke("vault_info", {}, { konfig: { basisUrl: "http://localhost:8765" } }),
+    ).rejects.toMatchObject({ code: "http_fehler", status: 502, message: "HTTP 502" });
+  });
+
+  it("meldet 200 mit kaputtem JSON als ungueltige_antwort", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{kaputt", { status: 200 })));
+    await expect(
+      browserInvoke("vault_info", {}, { konfig: { basisUrl: "http://localhost:8765" } }),
+    ).rejects.toMatchObject({ code: "ungueltige_antwort" });
   });
 });
 

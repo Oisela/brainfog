@@ -115,4 +115,24 @@ describe("BrowserModusBanner", () => {
     expect(wurzel.textContent).toContain("Bridge URL");
     expect(wurzel.textContent).toContain("Test connection");
   });
+
+  it("löst bei neuem Inline-onStatusWechsel beim Re-Render keinen zweiten /api/health-Request aus", async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ version: "0.8.98" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    localStorage.setItem(BRIDGE_URL_KEY, "http://100.64.5.9:8765");
+
+    const meldungen: boolean[] = [];
+    await rendere(<BrowserModusBanner onStatusWechsel={(s) => meldungen.push(s.verbunden)} />);
+    await rendere(<BrowserModusBanner onStatusWechsel={(s) => meldungen.push(s.verbunden)} />);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(meldungen).toEqual([true]);
+  });
 });
