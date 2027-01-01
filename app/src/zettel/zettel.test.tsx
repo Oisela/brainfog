@@ -752,9 +752,9 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
   });
 
   it("aligns .zettel-tutor flush above .hans-leiste in the bottom bar without affecting .hans-seite (Karte 3524)", () => {
-    const zettelCss = readFileSync(new URL("./zettel.css", import.meta.url), "utf8");
-    const hansLeisteCss = readFileSync(new URL("../tutor/frei/hans-leiste.css", import.meta.url), "utf8");
-    const tutorSeiteCss = readFileSync(new URL("../tutor/tutor-seite.css", import.meta.url), "utf8");
+    const zettelCss = readFileSync("src/zettel/zettel.css", "utf8");
+    const hansLeisteCss = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+    const tutorSeiteCss = readFileSync("src/tutor/tutor-seite.css", "utf8");
 
     expect(zettelCss).toMatch(
       /\.hans-unten:not\(\.hans-seite\)\s*>\s*\.zettel-tutor\s*\{[^}]*width:\s*min\(100%,\s*1040px\);[^}]*box-sizing:\s*border-box;[^}]*margin:\s*0;[^}]*border-bottom:\s*0;[^}]*border-radius:\s*var\(--r-md\)\s+var\(--r-md\)\s+0\s+0;/,
