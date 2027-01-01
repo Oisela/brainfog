@@ -78,12 +78,16 @@ pub fn ist_ausfall(meldung: &str) -> bool {
             "anbieter nicht erreichbar",
             "timed out",
             // An own server (`lern_ki_http::eigener_server`) joins the fallback order by itself, so
-            // one that is off or wrongly set up must not end the chain of a provider.
+            // one that cannot answer must not end the chain of a provider. That includes a refused
+            // request: a small context or missing vision is the limit of its model, not of the next.
             "eigener modell-server ist nicht erreichbar",
             "eigener modell-server hat nicht rechtzeitig geantwortet",
             "eigener modell-server hat den zugriff abgelehnt",
             "eigener modell-server leitet auf eine andere adresse um",
             "eigener modell-server meldet einen fehler",
+            "eigener modell-server hat die anfrage abgelehnt",
+            "eigener modell-server ist nicht richtig eingerichtet",
+            "eigener modell-server hatte noch nichts geschrieben",
             "kann auf deinem server keine werkzeuge aufrufen",
             "gibt es auf deinem server nicht",
         ]
@@ -94,7 +98,11 @@ pub fn ist_ausfall(meldung: &str) -> bool {
 /// Reason to fall back to the next connection, or `None` for errors that belong to the request or
 /// credentials rather than the provider's availability.
 pub fn ausweich_grund(meldung: &str) -> Option<AusweichGrund> {
-    if ist_limit(meldung) {
+    // Words of his own server are on the screen already: a second answer must not follow them,
+    // whatever error the server quotes.
+    if meldung.contains("eigener Modell-Server war mitten in der Antwort") {
+        None
+    } else if ist_limit(meldung) {
         Some(AusweichGrund::Limit)
     } else if ist_ausfall(meldung) {
         Some(AusweichGrund::Ausfall)

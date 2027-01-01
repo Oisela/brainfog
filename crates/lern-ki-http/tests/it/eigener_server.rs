@@ -245,23 +245,171 @@ async fn refusals_of_the_server_are_said_in_plain_words() {
     ] {
         let f = frage(&url).await.unwrap_err().to_string();
         assert!(f.contains(erwartet), "{f}");
-        // As a fallback of a provider, a server that cannot answer must not end the chain; only a
-        // refused request would fail elsewhere, too.
-        assert_eq!(
-            ausweich_grund(&f).is_some(),
-            !erwartet.starts_with("abgelehnt"),
-            "{f}"
-        );
     }
+}
+
+/// As a fallback of a provider, a server that cannot answer must not end the chain: what it refuses
+/// (its context, its model, its key) another connection may well take. Once words are on the
+/// screen nobody else answers, whatever the server quotes.
+#[tokio::test]
+async fn every_failure_hands_on_until_the_first_word() {
+    let fall = |status: &str, meldung: &str| {
+        antwort(
+            status,
+            "application/json",
+            &json!({"error": {"message": meldung}}).to_string(),
+        )
+    };
+    let fehler = |m: &str| json!({"error": {"message": m}});
+    let halb = || delta(json!({"content": "Halb"}), None);
+    let abgeschnitten = |s: String| s.replace("Content-Length: ", "Content-Length: 9");
+    let sse = |s: &str| antwort("200 OK", "text/event-stream", s);
+    let faelle = [
+        // (what the server sends, what is said, whether the chain goes on)
+        (
+            fall("400 Bad Request", "exceeds the available context size"),
+            "abgelehnt: exceeds",
+            true,
+        ),
+        (
+            fall("400 Bad Request", "this model does not support images"),
+            "abgelehnt: this model",
+            true,
+        ),
+        (
+            fall("400 Bad Request", "gemma:2b does not support tools"),
+            "keine Werkzeuge",
+            true,
+        ),
+        (
+            fall("400 Bad Request", "unknown model"),
+            "gibt es auf deinem Server nicht",
+            true,
+        ),
+        (fall("401 Unauthorized", "no"), "Prüfe den Schlüssel", true),
+        (
+            fall("402 Payment Required", "no"),
+            "abgelehnt: Guthaben",
+            true,
+        ),
+        (fall("403 Forbidden", "no"), "Prüfe den Schlüssel", true),
+        (
+            fall("404 Not Found", "404"),
+            "gibt es auf deinem Server nicht",
+            true,
+        ),
+        (fall("413 Payload Too Large", ""), "abgelehnt: ", true),
+        (
+            fall("422 Unprocessable Entity", "bad field"),
+            "abgelehnt: bad field",
+            true,
+        ),
+        (
+            fall("429 Too Many Requests", "busy"),
+            "Zu viele Anfragen",
+            true,
+        ),
+        (
+            fall("500 Internal Server Error", "boom"),
+            "meldet einen Fehler (500)",
+            true,
+        ),
+        (
+            fall("507 Insufficient Storage", "boom"),
+            "meldet einen Fehler (507)",
+            true,
+        ),
+        (
+            fall("307 Temporary Redirect", ""),
+            "leitet auf eine andere Adresse um",
+            true,
+        ),
+        (String::new(), "nicht rechtzeitig geantwortet", true),
+        // In the stream, before the first word.
+        (
+            strom(&[fehler("out of memory")], false),
+            "noch nichts geschrieben (out of memory)",
+            true,
+        ),
+        (
+            strom(
+                &[
+                    delta(json!({"content": "", "reasoning": "Hm."}), None),
+                    fehler("context full"),
+                ],
+                false,
+            ),
+            "noch nichts geschrieben (context full)",
+            true,
+        ),
+        (
+            strom(&[], false),
+            "noch nichts geschrieben (Verbindung vor dem Ende",
+            true,
+        ),
+        (
+            sse("data: {kaputt\n\n"),
+            "noch nichts geschrieben (kaputte Zeile",
+            true,
+        ),
+        (
+            antwort("200 OK", "application/json", "{\"error\": \"no stream\"}"),
+            "noch nichts geschrieben",
+            true,
+        ),
+        (
+            abgeschnitten(strom(&[], false)),
+            "noch nichts geschrieben",
+            true,
+        ),
+        // After it.
+        (
+            strom(&[halb()], false),
+            "mitten in der Antwort (Verbindung vor dem Ende",
+            false,
+        ),
+        (
+            strom(
+                &[halb(), fehler("500 timed out, rate limit, overloaded")],
+                false,
+            ),
+            "mitten in der Antwort (500",
+            false,
+        ),
+        (
+            sse(&format!("data: {}\n\ndata: {{kaputt\n\n", halb())),
+            "mitten in der Antwort (kaputte Zeile",
+            false,
+        ),
+        (
+            abgeschnitten(strom(&[halb()], false)),
+            "mitten in der Antwort",
+            false,
+        ),
+    ];
+    for (sendet, erwartet, weiter) in faelle {
+        let (url, _) = server(vec![sendet]).await;
+        let f = frage(&url).await.unwrap_err().to_string();
+        assert!(f.contains(erwartet), "{erwartet}: {f}");
+        assert_eq!(ausweich_grund(&f).is_some(), weiter, "{f}");
+    }
+
     let (_sperre, zu) = crate::geschlossener_port();
-    let f = frage(&zu).await.unwrap_err().to_string();
-    assert!(f.contains("nicht erreichbar"), "{f}");
-    assert!(ausweich_grund(&f).is_some());
-    // Closed without an answer.
-    let (stumm, _) = server(vec![String::new()]).await;
-    let f = frage(&stumm).await.unwrap_err().to_string();
-    assert!(f.contains("nicht rechtzeitig geantwortet"), "{f}");
-    assert!(ausweich_grund(&f).is_some());
+    // Set up wrong, e.g. by hand in the file: said before anything leaves.
+    let adresse = OpenAi::eigener_server("http://modelle.example.com", KEY, "m", 1).unwrap_err();
+    let schluessel = client(&zu, "a\nb").sende_bitte(&bitte(), &mut |_| {}).await;
+    for (f, erwartet) in [
+        (frage(&zu).await.unwrap_err(), "nicht erreichbar"),
+        (adresse, "nicht richtig eingerichtet: Diese Adresse"),
+        (
+            schluessel.unwrap_err(),
+            "nicht richtig eingerichtet: Der API-Schlüssel",
+        ),
+    ] {
+        let f = f.to_string();
+        assert!(f.contains(erwartet), "{f}");
+        assert!(ausweich_grund(&f).is_some(), "{f}");
+    }
 }
 
 #[tokio::test]

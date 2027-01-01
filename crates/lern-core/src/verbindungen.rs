@@ -463,7 +463,19 @@ impl Verbindungen {
 
     /// An own server goes only after every tutor on it has another connection. An empty place would
     /// fall back to `frei` or the standard key, and its work would move to a provider unasked.
-    pub fn pruefe_loeschen(&self, nachher: &Verbindungen) -> Result<(), String> {
+    /// Without another brain (`arten` as in [`Self::pruefe`]) there is nowhere to move, so it may go.
+    pub fn pruefe_loeschen(
+        &self,
+        nachher: &Verbindungen,
+        arten: &[(&str, &[&str])],
+    ) -> Result<(), String> {
+        if !nachher
+            .verbindungen
+            .iter()
+            .any(|v| arten.iter().any(|(a, m)| *a == v.art && ist_gehirn(a, m)))
+        {
+            return Ok(());
+        }
         for v in self.verbindungen.iter().filter(|v| v.ist_eigener_server()) {
             if nachher
                 .verbindungen

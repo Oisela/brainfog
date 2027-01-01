@@ -198,6 +198,12 @@ pub(crate) fn serverfehler(
             let meldung = ohne_key(&meldung, key);
             format!("Dein eigener Modell-Server hat die Anfrage abgelehnt: {meldung}")
         }
+        HttpFehler::Guthaben => {
+            "Dein eigener Modell-Server hat die Anfrage abgelehnt: Guthaben oder Limit aufgebraucht.".into()
+        }
+        HttpFehler::Einrichtung(m) => {
+            format!("Dein eigener Modell-Server ist nicht richtig eingerichtet: {m}")
+        }
         HttpFehler::Stream { meldung, verbrauch } => {
             return HttpFehler::Stream {
                 meldung: ohne_key(&meldung, key),
@@ -384,7 +390,7 @@ impl ChatSammler {
                 .or_else(|| err.as_str())
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Fehler im Antwortstrom.");
-            return Err(self.z.fehler(meldung));
+            return Err(self.z.fehler(&self.stand(meldung)));
         }
         self.z.gestartet = true;
         if let Some(m) = v["model"].as_str().filter(|m| !m.is_empty()) {
@@ -469,7 +475,17 @@ impl ChatSammler {
     }
 
     pub fn abbruch(&self, meldung: &str) -> HttpFehler {
-        self.z.abbruch(meldung)
+        self.z.abbruch(&self.stand(meldung))
+    }
+
+    /// Says whether words came already: only before them may another connection answer
+    /// (`lern_core::limit::ausweich_grund`).
+    fn stand(&self, meldung: &str) -> String {
+        if self.text.trim().is_empty() {
+            format!("Dein eigener Modell-Server hatte noch nichts geschrieben ({meldung})")
+        } else {
+            format!("Dein eigener Modell-Server war mitten in der Antwort ({meldung})")
+        }
     }
 
     /// End of the body: complete with a `finish_reason` or `[DONE]`, cut off without both.

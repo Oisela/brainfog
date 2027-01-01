@@ -170,8 +170,9 @@ impl OpenAi {
         modell: impl Into<String>,
         max_tokens: u32,
     ) -> Result<Self, HttpFehler> {
+        let eigen = |e| serverfehler(e, "", false, api_key);
         let adresse = crate::adresse_pruefen(adresse, !api_key.is_empty())
-            .map_err(HttpFehler::Einrichtung)?;
+            .map_err(|m| eigen(HttpFehler::Einrichtung(m)))?;
         let konfig = OpenAiKonfig {
             basis_url: adresse.url,
             modell: modell.into(),
@@ -179,8 +180,8 @@ impl OpenAi {
             chat: true,
             ..OpenAiKonfig::default()
         };
-        let http = http_client_eigen(&konfig.basis_url)?;
-        let mut client = Self::neu(api_key, konfig)?;
+        let http = http_client_eigen(&konfig.basis_url).map_err(eigen)?;
+        let mut client = Self::neu(api_key, konfig).map_err(eigen)?;
         client.http = http;
         Ok(client)
     }
@@ -323,14 +324,6 @@ impl OpenAi {
             request_bytes.clone(),
         )
         .mit_geheimnis(if self.konfig.chat { &self.api_key } else { "" });
-        let mut req = self
-            .http
-            .post(&url)
-            .header("content-type", "application/json")
-            .body(request_bytes);
-        if !self.api_key.is_empty() {
-            req = req.header("authorization", self.auth_header()?);
-        }
         let eigen = |e| {
             if self.konfig.chat {
                 let mit_werkzeugen = body.get("tools").is_some();
@@ -339,6 +332,14 @@ impl OpenAi {
                 e
             }
         };
+        let mut req = self
+            .http
+            .post(&url)
+            .header("content-type", "application/json")
+            .body(request_bytes);
+        if !self.api_key.is_empty() {
+            req = req.header("authorization", self.auth_header().map_err(eigen)?);
+        }
         // While an own server loads its model nothing streams yet; the beat keeps the watchers of
         // a stalled turn calm until `SERVER_STILLE` ends the wait.
         let puls = self.lebenszeichen.as_ref().filter(|_| self.konfig.chat);

@@ -1451,7 +1451,7 @@ pub async fn verbindungen_neu_anlegen(
 /// What must hold before `nachher` replaces `vorher`.
 fn speichern_pruefen(vorher: &Verbindungen, nachher: &Verbindungen) -> Result<(), String> {
     pruefe(nachher)?;
-    vorher.pruefe_loeschen(nachher)
+    mit_arten(|a| vorher.pruefe_loeschen(nachher, a))
 }
 
 /// Stores the settings at once. A connection that went takes its own key along, never the one the
@@ -3051,5 +3051,12 @@ mod tests {
         api_weg.verbindungen.retain(|v| v.id == "heim");
         api_weg.tutoren.frei = Some("heim".into());
         speichern(&alle, &api_weg).unwrap();
+        // The only brain left goes at once: there is nowhere its work could move to.
+        let leer = ohne(&api_weg);
+        assert!(leer.verbindungen.is_empty());
+        speichern(&api_weg, &leer).unwrap();
+        for t in [Tutor::Frei, Tutor::Vorbereiten, Tutor::Gefuehrt] {
+            assert!(standard_verbindung_aus(dir.path(), t).is_err());
+        }
     }
 }
