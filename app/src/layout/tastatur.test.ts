@@ -140,6 +140,13 @@ describe("aktionFuer", () => {
     expect(aktionFuer(taste("o", { ctrlKey: true, shiftKey: true }))).toBeNull();
   });
 
+  it("opens the global command palette with Ctrl+K / Cmd+K without Shift or AltGr", () => {
+    expect(aktionFuer(taste("k", { ctrlKey: true }))).toEqual({ art: "befehlspalette" });
+    expect(aktionFuer(taste("K", { metaKey: true }))).toEqual({ art: "befehlspalette" });
+    expect(aktionFuer(taste("k", { ctrlKey: true, shiftKey: true }))).toBeNull();
+    expect(aktionFuer(taste("k", { ctrlKey: true, altKey: true }))).toBeNull();
+  });
+
   it("leaves focus mode with a bare Escape only", () => {
     expect(aktionFuer(taste("Escape"))).toEqual({ art: "fokusEnde" });
     expect(aktionFuer(taste("Escape", { shiftKey: true }))).toBeNull();

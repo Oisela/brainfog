@@ -25,6 +25,7 @@
     { "gruppe": "global", "taste": "Strg+Alt+M", "beschreibung": "Live-Blick: Mikrofon umschalten" },
     { "gruppe": "global", "taste": "Alt+↑/↓", "beschreibung": "Im Verlauf der Bühne zurück/vor springen" },
     { "gruppe": "global", "taste": "Strg+O", "beschreibung": "Notizen-Schnellwechsler öffnen" },
+    { "gruppe": "global", "taste": "Strg+K", "beschreibung": "Befehlspalette (Schnellstart) öffnen" },
     { "gruppe": "global", "taste": "Strg+Umschalt+F", "beschreibung": "Fokus-Modus umschalten" },
     { "gruppe": "global", "taste": "Strg+Umschalt+M", "beschreibung": "Feedback-Dialog öffnen" },
     { "gruppe": "global", "taste": "Esc", "beschreibung": "Dialog/Fokus-Modus/Ansicht schließen bzw. zurück" },

@@ -1,0 +1,120 @@
+/* Global command palette (Strg+K): modal styles strictly using DESIGN.md tokens. */
+
+.befehlspalette-schleier {
+  padding: var(--s4);
+}
+
+.befehlspalette {
+  width: min(560px, calc(100vw - 2 * var(--s4)));
+  max-height: min(520px, calc(100vh - 2 * var(--s4)));
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  box-shadow: var(--schatten-menue);
+  overflow: hidden;
+  resize: none;
+}
+
+.befehlspalette-feld {
+  flex: none;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--s3) var(--s4);
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--sans);
+  font-size: var(--t-m);
+  color: var(--ink);
+}
+
+.befehlspalette-feld:hover {
+  border-color: var(--rule);
+}
+
+.befehlspalette-feld:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.befehlspalette-liste {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  list-style: none;
+  margin: 0;
+  padding: var(--s1);
+}
+
+.befehlspalette-gruppe {
+  padding: var(--s2) var(--s3) var(--s1);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.befehlspalette-eintrag {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: var(--knopf-h);
+  padding: var(--s1) var(--s3);
+  border-radius: var(--r-xs);
+  cursor: pointer;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+}
+
+.befehlspalette-eintrag:hover {
+  background: var(--faint);
+}
+
+.befehlspalette-eintrag[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.befehlspalette-titel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.befehlspalette-gruppe-etikett {
+  flex: none;
+  font-size: var(--t-xs);
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.befehlspalette-kuerzel {
+  flex: none;
+  white-space: nowrap;
+}
+
+.befehlspalette-leer,
+.befehlspalette-fuss {
+  margin: 0;
+  padding: var(--s2) var(--s4);
+}
+
+.befehlspalette-fuss {
+  border-top: 1px solid var(--rule);
+}
+
+.befehlspalette-fuss kbd + kbd {
+  margin-left: var(--s-fein);
+}

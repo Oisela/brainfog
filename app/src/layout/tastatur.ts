@@ -48,7 +48,9 @@ export type Aktion =
   | { art: "fokusEnde" }
   | { art: "feedback" }
   /** The quick switcher of the notes (`notizen/Schnellwechsler`), from anywhere. */
-  | { art: "wechsler" };
+  | { art: "wechsler" }
+  /** The global quick-launch command palette (`layout/Befehlspalette`). */
+  | { art: "befehlspalette" };
 
 /**
  * Ctrl+1..5 learn (Home, Tutor, Gehirn, Cortex, Dateien), Ctrl+9 Bau. Its Alt variant stays out:
@@ -160,6 +162,7 @@ export function aktionFuer(t: Taste): Aktion | null {
     if (!t.shiftKey && t.key === ",") return { art: "ansicht", id: "einstellungen" };
     // O for "öffnen", as in Obsidian.
     if (!t.shiftKey && t.key.toLowerCase() === "o") return { art: "wechsler" };
+    if (!t.shiftKey && t.key.toLowerCase() === "k") return { art: "befehlspalette" };
     if (t.shiftKey && t.key.toLowerCase() === "f") return { art: "fokus" };
     // M for "Mitteilung": F is taken by the focus mode and Ctrl+Shift+B by browsers.
     if (t.shiftKey && t.key.toLowerCase() === "m") return { art: "feedback" };
@@ -191,8 +194,9 @@ export function wendeAn(aktion: Aktion, z: ShellZustand): ShellZustand | null {
       return { ...z, fokus: !z.fokus };
     case "feedback":
       return { ...z, feedback: true };
-    // The switcher keeps its own state; the shell only takes the key from the browser.
+    // The switcher and command palette keep their own state; the shell only takes the key from the browser.
     case "wechsler":
+    case "befehlspalette":
       return z;
     case "fokusEnde":
       return z.fokus ? { ...z, fokus: false } : null;
