@@ -110,3 +110,68 @@ test("ui-bilder: sprachunabhängiges nachReload, Viewports und Kernansichten", a
   assert.equal(pruefe("dunkel", { theme: "dunkel" }), true);
   assert.equal(pruefe("hell", { theme: "hell" }), true);
 });
+
+test("geometrie: offscreen meldet Bedienelemente unterhalb innerHeight in Dialog/position:fixed, nicht im normalen Scrollfluss", () => {
+  const mkBtn = ({ left, top, width, height, dialog = false, fixed = false, cls }) => {
+    const el = {
+      tagName: "BUTTON",
+      id: "",
+      classList: [cls],
+      dataset: {},
+      disabled: false,
+      textContent: "OK",
+      childNodes: [],
+      clientWidth: width,
+      clientHeight: height,
+      clientLeft: 0,
+      clientTop: 0,
+      scrollWidth: width,
+      scrollHeight: height,
+      parentElement: null,
+      getAttribute: () => null,
+      getBoundingClientRect: () => ({ left, top, right: left + width, bottom: top + height, width, height }),
+      matches: (s) => s.includes("button"),
+      closest: (s) => (dialog && s.includes('[role="dialog"]') ? {} : null),
+      contains: () => false,
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      _fixed: fixed,
+    };
+    return el;
+  };
+  const dialogBtn = mkBtn({ left: 20, top: 700, width: 80, height: 40, dialog: true, cls: "dialog-unten" });
+  const fixedBtn = mkBtn({ left: 120, top: 725, width: 80, height: 32, fixed: true, cls: "fixed-unten" });
+  const scrollBtn = mkBtn({ left: 220, top: 800, width: 80, height: 32, cls: "scroll-unten" });
+  const doc = {
+    documentElement: { scrollWidth: 1280 },
+    body: { querySelectorAll: () => [dialogBtn, fixedBtn, scrollBtn] },
+    createRange: () => ({ selectNodeContents() {}, getClientRects: () => [] }),
+    createElement: () => ({ getContext: () => ({ measureText: () => ({ width: 0 }) }) }),
+    getElementById: () => null,
+    querySelector: () => null,
+  };
+  const getComputedStyle = (e) => ({
+    visibility: "visible",
+    opacity: "1",
+    display: "block",
+    overflowX: "visible",
+    overflowY: "visible",
+    position: e._fixed ? "fixed" : "static",
+    color: "rgb(0, 0, 0)",
+    backgroundColor: "rgb(255, 255, 255)",
+    textOverflow: "clip",
+  });
+  const fn = new Function(
+    "window",
+    "document",
+    "getComputedStyle",
+    "innerWidth",
+    "innerHeight",
+    `return (${geometrie.toString()})();`,
+  );
+  const funde = fn({ scrollY: 0 }, doc, getComputedStyle, 1280, 720).filter((f) => f.grund === "offscreen");
+  assert.deepEqual(
+    funde.map((f) => f.element).sort(),
+    ["button.dialog-unten", "button.fixed-unten"],
+  );
+});

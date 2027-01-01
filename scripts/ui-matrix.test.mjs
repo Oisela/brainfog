@@ -1,5 +1,8 @@
 // Unit tests for scripts/ui-matrix.mjs: `node --test scripts/ui-matrix.test.mjs`.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import {
   BASIS_PROFILE,
@@ -8,6 +11,7 @@ import {
   formatiereMatrixBerichtMd,
   KERN_ANSICHTEN,
   KOMPAKT_PROFIL,
+  loeseBaselineDir,
   parseMatrixArgs,
   SWEEP_KOMBINATIONEN,
   VIEWPORTS,
@@ -148,4 +152,16 @@ test("erstelleMatrixBericht & formatiereMatrixBerichtMd: sammelt zoomInPflicht b
   assert.match(md, /## Zoom-In-Pflicht/);
   assert.match(md, /tutor-dunkel-optik-optik-en-1280x720\.png/);
   assert.match(md, /dunkel-schwarz-schiefer-tutor\.png/);
+});
+
+test("loeseBaselineDir: löst einzel/-Unterordner eines früheren Matrix-Laufs automatisch auf", (t) => {
+  const basis = fs.mkdtempSync(path.join(os.tmpdir(), "matrix-base-"));
+  t.after(() => fs.rmSync(basis, { recursive: true, force: true }));
+
+  assert.equal(loeseBaselineDir(null), null);
+  assert.equal(loeseBaselineDir(basis), basis, "flacher Ordner ohne einzel/ bleibt direkt");
+
+  const einzel = path.join(basis, "einzel");
+  fs.mkdirSync(einzel);
+  assert.equal(loeseBaselineDir(basis), einzel, "Matrix-Ausgabeordner mit einzel/ wird aufgelöst");
 });

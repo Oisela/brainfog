@@ -850,15 +850,21 @@ async function main() {
   }
 
   async function fuehreBlockAuditAus(block, ort) {
-    const [kontrast, gelb, sprache] = await Promise.all([
-      exec(`return (${pruefeKontrast.toString()})();`).catch(() => []),
-      exec(`return (${pruefeTokensUndGelb.toString()})();`).catch(() => []),
-      exec(`return (${pruefeSpracheLecks.toString()})();`).catch(() => []),
-    ]);
-    auditBloecke.push({ block, ort, kontrast: kontrast.length, gelb: gelb.length, sprache: sprache.length });
-    for (const f of kontrast) auditFunde.push({ block, ort, auditor: "kontrast", ...f, grund: `kontrast:${f.grund}` });
-    for (const f of gelb) auditFunde.push({ block, ort, auditor: "gelb", ...f, grund: `gelb:${f.grund}` });
-    for (const f of sprache) auditFunde.push({ block, ort, auditor: "sprache", ...f, grund: `sprache:${f.grund}` });
+    try {
+      const kontrast = await exec(`return (${pruefeKontrast.toString()})();`);
+      const gelb = await exec(`return (${pruefeTokensUndGelb.toString()})();`);
+      const sprache = await exec(`return (${pruefeSpracheLecks.toString()})();`);
+      if (!Array.isArray(kontrast) || !Array.isArray(gelb) || !Array.isArray(sprache)) {
+        throw new Error(`AT-03-Audit lieferte ungültige Antwort auf ${ort}`);
+      }
+      auditBloecke.push({ block, ort, kontrast: kontrast.length, gelb: gelb.length, sprache: sprache.length });
+      for (const f of kontrast) auditFunde.push({ block, ort, auditor: "kontrast", ...f, grund: `kontrast:${f.grund}` });
+      for (const f of gelb) auditFunde.push({ block, ort, auditor: "gelb", ...f, grund: `gelb:${f.grund}` });
+      for (const f of sprache) auditFunde.push({ block, ort, auditor: "sprache", ...f, grund: `sprache:${f.grund}` });
+    } catch (e) {
+      schritte.push({ abfolge: block, schritt: `AT-03-Audit (${ort})`, ok: false, detail: e.message || String(e) });
+      console.error(`[FEHLER] ${block} · AT-03-Audit (${ort}): ${e.message || e}`);
+    }
   }
 
   async function zeige(titel) {

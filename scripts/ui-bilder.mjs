@@ -107,11 +107,12 @@ async function bild(name, ansicht, breite, thema, popoverSelektor = null, { mitA
   const funde = await js(MESSUNG, popoverSelektor);
   const eintraege = [...funde];
   if (mitAudits) {
-    const [kontrast, gelb, sprache] = await Promise.all([
-      js(AUDIT_KONTRAST).catch(() => []),
-      js(AUDIT_GELB).catch(() => []),
-      js(AUDIT_SPRACHE).catch(() => []),
-    ]);
+    const kontrast = await js(AUDIT_KONTRAST);
+    const gelb = await js(AUDIT_GELB);
+    const sprache = await js(AUDIT_SPRACHE);
+    if (!Array.isArray(kontrast) || !Array.isArray(gelb) || !Array.isArray(sprache)) {
+      throw new Error(`AT-03-Audit lieferte ungültige Antwort auf ${ansicht}`);
+    }
     for (const f of kontrast) eintraege.push({ ...f, grund: `kontrast:${f.grund}` });
     for (const f of gelb) eintraege.push({ ...f, grund: `gelb:${f.grund}` });
     for (const f of sprache) eintraege.push({ ...f, grund: `sprache:${f.grund}` });

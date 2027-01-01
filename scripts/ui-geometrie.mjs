@@ -224,11 +224,24 @@ export function geometrie(popoverSelektor) {
     if (!raus.length) befunde.push({ grund: "ragt", element: "html", text: "", detail: `scrollWidth ${document.documentElement.scrollWidth} > ${innerWidth}` });
   }
 
-  // 7. Offscreen interactive control: positioned outside the visible window area.
+  // 7. Offscreen interactive control: positioned outside the visible window area
+  // (bottom overflow is checked for dialogs and position:fixed containers, not normal scrollable flow).
+  const istFixOderDialog = (el) => {
+    if (el.closest('[role="dialog"], dialog[open]')) return true;
+    for (let p = el; p && p !== document.documentElement; p = p.parentElement) {
+      if (getComputedStyle(p).position === "fixed") return true;
+    }
+    return false;
+  };
   for (const e of bedienbar) {
     const r2 = sicht.get(e);
-    if (r2.right <= 1 || r2.left < -2 || r2.left >= innerWidth || (window.scrollY === 0 && r2.top < -2)) {
-      melde("offscreen", e, `außerhalb des Fensters (${Math.round(r2.left)}..${Math.round(r2.right)} px, oben ${Math.round(r2.top)} px)`);
+    const untenRaus = istFixOderDialog(e) && (r2.bottom > innerHeight + 2 || r2.top >= innerHeight);
+    if (r2.right <= 1 || r2.left < -2 || r2.left >= innerWidth || (window.scrollY === 0 && r2.top < -2) || untenRaus) {
+      melde(
+        "offscreen",
+        e,
+        `außerhalb des Fensters (${Math.round(r2.left)}..${Math.round(r2.right)} px, vertikal ${Math.round(r2.top)}..${Math.round(r2.bottom)} px, Fenster ${innerWidth}×${innerHeight})`,
+      );
     }
   }
 

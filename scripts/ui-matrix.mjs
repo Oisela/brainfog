@@ -331,6 +331,13 @@ if (akzent === "salbei") {
 return true;
 `;
 
+/** Resolves `<baseline>/einzel` when a previous matrix output folder is passed, else `<baseline>`. */
+export function loeseBaselineDir(baseline) {
+  if (!baseline) return null;
+  const einzel = path.join(baseline, "einzel");
+  return fs.existsSync(einzel) && fs.statSync(einzel).isDirectory() ? einzel : baseline;
+}
+
 async function main() {
   const opt = parseMatrixArgs(process.argv.slice(2));
   if (!opt.app || !opt.vault || !opt.aus) {
@@ -347,6 +354,7 @@ async function main() {
   fs.mkdirSync(boegenDir, { recursive: true });
   fs.mkdirSync(sweepDir, { recursive: true });
 
+  const baselineDir = loeseBaselineDir(opt.baseline);
   const ausnahmenDatei = new URL("./ui-geometrie.ausnahmen", import.meta.url);
   const ausnahmen = fs.existsSync(ausnahmenDatei) ? leseAusnahmen(fs.readFileSync(ausnahmenDatei, "utf8")).ausnahmen : [];
   const plan = erstelleMatrixPlan({ voll: opt.voll, nurThemen: opt.nurThemen, nurSprachen: opt.nurSprachen });
@@ -412,12 +420,13 @@ async function main() {
   const SPRACHE_SCRIPT = `return (${pruefeSpracheLecks.toString()})();`;
 
   async function pruefeDom(ansicht) {
-    const [geo, kontrast, gelb, sprache] = await Promise.all([
-      exec(GEO_SCRIPT).catch(() => []),
-      exec(KONTRAST_SCRIPT).catch(() => []),
-      exec(GELB_SCRIPT).catch(() => []),
-      exec(SPRACHE_SCRIPT).catch(() => []),
-    ]);
+    const geo = await exec(GEO_SCRIPT);
+    const kontrast = await exec(KONTRAST_SCRIPT);
+    const gelb = await exec(GELB_SCRIPT);
+    const sprache = await exec(SPRACHE_SCRIPT);
+    if (!Array.isArray(geo) || !Array.isArray(kontrast) || !Array.isArray(gelb) || !Array.isArray(sprache)) {
+      throw new Error(`DOM-Audit lieferte ungültige Antwort auf ${ansicht}`);
+    }
     const kombiniert = [
       ...geo.map((f) => ({ ansicht, kategorie: "GEO", ...f })),
       ...kontrast.map((f) => ({ ansicht, kategorie: "KONTRAST", ...f, grund: `kontrast:${f.grund}` })),
@@ -476,10 +485,10 @@ async function main() {
 
       const audit = await pruefeDom(shot.ansicht);
       let diff = { vorhanden: false, diffProzent: null, unveraendert: false, diffDatei: null };
-      if (opt.baseline) {
+      if (baselineDir) {
         diff = await vergleicheMitBaseline({
           aktuellPfad: bildPfad,
-          baselineDir: opt.baseline,
+          baselineDir,
           ausDir: opt.aus,
           name: shot.id,
           execAsync: (script, args) => execAsync(script, ...args),
