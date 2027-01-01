@@ -2,6 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { leereHandballenFuerTest, pressureWidth } from "../brett/stift/eingabe";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 import { SchreibblattFenster } from "./SchreibblattFenster";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -9,6 +11,8 @@ import { SchreibblattFenster } from "./SchreibblattFenster";
 let el: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  leereHandballenFuerTest();
+  setzeAppSprache("de");
   el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -16,6 +20,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   el.remove();
+  leereHandballenFuerTest();
+  setzeAppSprache("de");
 });
 
 const knopf = (name: string) =>
@@ -137,6 +143,359 @@ describe("SchreibblattFenster", () => {
       }
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it("ignores touch input when 'Nur Stift' is toggled or after stylus detection (DE + EN)", async () => {
+    const frame = vi.fn();
+    await act(async () => root.render(<SchreibblattFenster onFrame={frame} />));
+    const flaeche = el.querySelector("canvas")!;
+    expect(flaeche.style.touchAction).toBe("none");
+
+    const nurStift = knopf("Nur Stift");
+    expect(nurStift).toBeTruthy();
+    expect(nurStift.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => nurStift.click());
+    expect(nurStift.getAttribute("aria-pressed")).toBe("true");
+
+    const zeigerStrich = (pointerType: string, pointerId = 1) => {
+      for (const [typ, x] of [
+        ["pointerdown", 10],
+        ["pointermove", 20],
+        ["pointerup", 30],
+      ] as const) {
+        flaeche.dispatchEvent(
+          new PointerEvent(typ, { bubbles: true, clientX: x, clientY: x, pointerId, pointerType }),
+        );
+      }
+    };
+
+    await act(async () => zeigerStrich("touch", 2));
+    expect(frame).not.toHaveBeenCalled();
+
+    await act(async () => zeigerStrich("pen", 3));
+    expect(frame).toHaveBeenCalledTimes(1);
+
+    // Turning off manual toggle keeps automatic palm rejection active after pen detection.
+    await act(async () => nurStift.click());
+    expect(nurStift.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => zeigerStrich("touch", 4));
+    expect(frame).toHaveBeenCalledTimes(1);
+
+    await act(async () => setzeAppSprache("en"));
+    const stylusOnly = knopf("Stylus only");
+    expect(stylusOnly).toBeTruthy();
+    expect(stylusOnly.title).toContain("Palm rejection");
+  });
+
+  it("drops an in-progress touch stroke when a stylus lands (palm before pen)", async () => {
+    const frame = vi.fn();
+    await act(async () => root.render(<SchreibblattFenster onFrame={frame} />));
+    const flaeche = el.querySelector("canvas")!;
+
+    await act(async () => {
+      flaeche.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, clientX: 5, clientY: 5, pointerId: 1, pointerType: "touch" }),
+      );
+      flaeche.dispatchEvent(
+        new PointerEvent("pointermove", { bubbles: true, clientX: 8, clientY: 8, pointerId: 1, pointerType: "touch" }),
+      );
+      flaeche.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 10, pointerId: 2, pointerType: "pen" }),
+      );
+      flaeche.dispatchEvent(
+        new PointerEvent("pointermove", { bubbles: true, clientX: 20, clientY: 20, pointerId: 2, pointerType: "pen", buttons: 1 }),
+      );
+      flaeche.dispatchEvent(
+        new PointerEvent("pointerup", { bubbles: true, clientX: 20, clientY: 20, pointerId: 2, pointerType: "pen" }),
+      );
+      flaeche.dispatchEvent(
+        new PointerEvent("pointerup", { bubbles: true, clientX: 8, clientY: 8, pointerId: 1, pointerType: "touch" }),
+      );
+    });
+    expect(frame).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses getCoalescedEvents for smooth stylus strokes", async () => {
+    const linien: [number, number][] = [];
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (t, k) => {
+        if (k === "lineTo") return (x: number, y: number) => linien.push([x, y]);
+        return k in t ? t[k as string] : () => {};
+      },
+      set: (t, k, v) => {
+        t[k as string] = v;
+        return true;
+      },
+    });
+    const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,");
+    try {
+      const frame = vi.fn();
+      await act(async () => root.render(<SchreibblattFenster onFrame={frame} />));
+      const flaeche = el.querySelector("canvas")!;
+      linien.length = 0;
+
+      const move = new PointerEvent("pointermove", {
+        bubbles: true,
+        clientX: 25,
+        clientY: 25,
+        pointerId: 1,
+        pointerType: "pen",
+        buttons: 1,
+      });
+      Object.defineProperty(move, "getCoalescedEvents", {
+        value: () => [
+          { clientX: 15, clientY: 15, pressure: 0.5, pointerType: "pen" },
+          { clientX: 25, clientY: 25, pressure: 0.5, pointerType: "pen" },
+        ],
+      });
+
+      await act(async () => {
+        flaeche.dispatchEvent(
+          new PointerEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 10, pointerId: 1, pointerType: "pen" }),
+        );
+        flaeche.dispatchEvent(move);
+        flaeche.dispatchEvent(
+          new PointerEvent("pointerup", { bubbles: true, clientX: 25, clientY: 25, pointerId: 1, pointerType: "pen" }),
+        );
+      });
+
+      expect(frame).toHaveBeenCalledTimes(1);
+      expect(linien).toContainEqual([15, 15]);
+      expect(linien).toContainEqual([25, 25]);
+    } finally {
+      spy.mockRestore();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("scales stroke width with stylus pressure while keeping mouse width fixed", async () => {
+    const breiten: number[] = [];
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (t, k) => (k in t ? t[k as string] : () => {}),
+      set: (t, k, v) => {
+        t[k as string] = v;
+        if (k === "lineWidth" && typeof v === "number") breiten.push(v);
+        return true;
+      },
+    });
+    const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,");
+    try {
+      const frame = vi.fn();
+      await act(async () => root.render(<SchreibblattFenster onFrame={frame} />));
+      const flaeche = el.querySelector("canvas")!;
+
+      breiten.length = 0;
+      await act(async () => {
+        flaeche.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            clientX: 10,
+            clientY: 10,
+            pointerId: 1,
+            pointerType: "mouse",
+            pressure: 0.9,
+          }),
+        );
+        flaeche.dispatchEvent(
+          new PointerEvent("pointermove", {
+            bubbles: true,
+            clientX: 20,
+            clientY: 20,
+            pointerId: 1,
+            pointerType: "mouse",
+            pressure: 0.9,
+          }),
+        );
+        flaeche.dispatchEvent(
+          new PointerEvent("pointerup", { bubbles: true, clientX: 20, clientY: 20, pointerId: 1, pointerType: "mouse" }),
+        );
+      });
+      expect(breiten.length).toBeGreaterThan(0);
+      expect(breiten.every((w) => w === 3)).toBe(true);
+
+      breiten.length = 0;
+      await act(async () => {
+        flaeche.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            clientX: 10,
+            clientY: 10,
+            pointerId: 2,
+            pointerType: "pen",
+            pressure: 0.1,
+          }),
+        );
+        flaeche.dispatchEvent(
+          new PointerEvent("pointermove", {
+            bubbles: true,
+            clientX: 15,
+            clientY: 15,
+            pointerId: 2,
+            pointerType: "pen",
+            pressure: 0.1,
+            buttons: 1,
+          }),
+        );
+        flaeche.dispatchEvent(
+          new PointerEvent("pointermove", {
+            bubbles: true,
+            clientX: 25,
+            clientY: 25,
+            pointerId: 2,
+            pointerType: "pen",
+            pressure: 0.9,
+            buttons: 1,
+          }),
+        );
+        flaeche.dispatchEvent(
+          new PointerEvent("pointermove", {
+            bubbles: true,
+            clientX: 35,
+            clientY: 35,
+            pointerId: 2,
+            pointerType: "pen",
+            pressure: 0.9,
+            buttons: 1,
+          }),
+        );
+        flaeche.dispatchEvent(
+          new PointerEvent("pointerup", { bubbles: true, clientX: 35, clientY: 35, pointerId: 2, pointerType: "pen" }),
+        );
+      });
+      expect(breiten).toContain(pressureWidth(0.1, "pen", 3));
+      expect(breiten).toContain(pressureWidth(0.9, "pen", 3));
+    } finally {
+      spy.mockRestore();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("erases temporarily with Windows Ink stylus eraser without switching the selected tool", async () => {
+    const ops: string[] = [];
+    const breiten: number[] = [];
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (t, k) => (k in t ? t[k as string] : () => {}),
+      set: (t, k, v) => {
+        t[k as string] = v;
+        if (k === "globalCompositeOperation" && typeof v === "string") ops.push(v);
+        if (k === "lineWidth" && typeof v === "number") breiten.push(v);
+        return true;
+      },
+    });
+    const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,");
+    try {
+      const frame = vi.fn();
+      await act(async () => root.render(<SchreibblattFenster onFrame={frame} />));
+      const flaeche = el.querySelector("canvas")!;
+      expect(knopf("Stift").getAttribute("aria-pressed")).toBe("true");
+      expect(knopf("Radierer").getAttribute("aria-pressed")).toBe("false");
+
+      // Tail eraser (button 5 / buttons 32)
+      await act(async () => {
+        flaeche.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            clientX: 10,
+            clientY: 10,
+            pointerId: 1,
+            pointerType: "pen",
+            button: 5,
+            buttons: 32,
+          }),
+        );
+      });
+      expect(knopf("Radierer").getAttribute("aria-pressed")).toBe("true");
+      await act(async () => {
+        flaeche.dispatchEvent(
+          new PointerEvent("pointermove", {
+            bubbles: true,
+            clientX: 20,
+            clientY: 20,
+            pointerId: 1,
+            pointerType: "pen",
+            buttons: 32,
+          }),
+        );
+        flaeche.dispatchEvent(
+          new PointerEvent("pointerup", {
+            bubbles: true,
+            clientX: 20,
+            clientY: 20,
+            pointerId: 1,
+            pointerType: "pen",
+            button: 5,
+            buttons: 0,
+          }),
+        );
+      });
+      expect(frame).toHaveBeenCalledTimes(1);
+      expect(ops).toContain("destination-out");
+      expect(breiten).toContain(24);
+      expect(knopf("Stift").getAttribute("aria-pressed")).toBe("true");
+      expect(knopf("Radierer").getAttribute("aria-pressed")).toBe("false");
+
+      // Pen barrel/side button (button 2 / buttons 2)
+      await act(async () => {
+        flaeche.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            clientX: 15,
+            clientY: 15,
+            pointerId: 2,
+            pointerType: "pen",
+            button: 2,
+            buttons: 2,
+          }),
+        );
+        flaeche.dispatchEvent(
+          new PointerEvent("pointerup", {
+            bubbles: true,
+            clientX: 15,
+            clientY: 15,
+            pointerId: 2,
+            pointerType: "pen",
+            button: 2,
+            buttons: 0,
+          }),
+        );
+      });
+      expect(frame).toHaveBeenCalledTimes(2);
+      expect(knopf("Stift").getAttribute("aria-pressed")).toBe("true");
+
+      // Mouse right-click must NOT erase or draw.
+      await act(async () => {
+        flaeche.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            clientX: 15,
+            clientY: 15,
+            pointerId: 3,
+            pointerType: "mouse",
+            button: 2,
+            buttons: 2,
+          }),
+        );
+        flaeche.dispatchEvent(
+          new PointerEvent("pointerup", {
+            bubbles: true,
+            clientX: 15,
+            clientY: 15,
+            pointerId: 3,
+            pointerType: "mouse",
+            button: 2,
+            buttons: 0,
+          }),
+        );
+      });
+      expect(frame).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+      vi.restoreAllMocks();
     }
   });
 });

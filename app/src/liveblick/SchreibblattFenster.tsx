@@ -1,5 +1,19 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
 import { freigebenCanvas } from "../bild/speicher";
+import {
+  abonniereHandballen,
+  extractWorldPoints,
+  handballenStand,
+  isStylusEraser,
+  meldeStiftEnde,
+  meldeStiftErkannt,
+  meldeStiftKontakt,
+  nurStiftTooltip,
+  pressureWidth,
+  setzeNurStift,
+  shouldIgnoreDrawingPointer,
+  type StiftPunkt,
+} from "../brett/stift/eingabe";
 import { SymbolBild } from "../design/SymbolBild";
 import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import "./liveblick.css";
@@ -8,7 +22,15 @@ type Papier = "blanko" | "karo" | "liniert";
 interface Strich {
   farbe: string;
   radierer: boolean;
-  punkte: [number, number][];
+  zeigerArt: string;
+  punkte: StiftPunkt[];
+}
+
+interface AktiverStrich {
+  zeiger: number;
+  zeigerArt: string;
+  temporaerRadierer: boolean;
+  strich: Strich;
 }
 
 function papiereFuer(sprache: AppSprache): { art: Papier; name: string }[] {
@@ -30,6 +52,8 @@ const DRUCK = Object.fromEntries(FARBEN_BASIS.map((f) => [f.token, f.druck]));
 // A4 portrait at a size the core never has to scale much (it caps at 1568 px).
 const BREITE = 1000;
 const HOEHE = 1414;
+const STIFT_BREITE = 3;
+const RADIERER_BREITE = 24;
 
 interface Props {
   /** Every finished stroke hands the page over as a PNG data URL (white page, ink only). */
@@ -40,16 +64,34 @@ interface Props {
 
 const token = (el: Element, name: string) => getComputedStyle(el).getPropertyValue(name).trim();
 
+function koordinate(r: DOMRect, cx: number, cy: number): [number, number] {
+  return [((cx - r.left) * BREITE) / (r.width || BREITE), ((cy - r.top) * HOEHE) / (r.height || HOEHE)];
+}
+
 /** The slim Brainfog writing sheet: pen, four colours, eraser, undo, new page, hand-over as a frame. */
 export function SchreibblattFenster({ onFrame, onExport }: Props) {
   const [sprache] = useAppSprache();
+  const handballen = useSyncExternalStore(abonniereHandballen, handballenStand, handballenStand);
   const flaeche = useRef<HTMLCanvasElement>(null);
   const [striche, setStriche] = useState<Strich[]>([]);
   const [papier, setPapier] = useState<Papier>("blanko");
   const [farbe, setFarbe] = useState<string>(FARBEN_BASIS[0].token);
   const [radierer, setRadierer] = useState(false);
-  const aktiv = useRef<Strich | null>(null);
+  const [tempRadierer, setTempRadierer] = useState(false);
+  const aktiv = useRef<AktiverStrich | null>(null);
+  const stiftKontakt = useRef(false);
   const melden = useRef(false);
+  const effektiverRadierer = radierer || tempRadierer;
+
+  useEffect(
+    () => () => {
+      if (stiftKontakt.current) {
+        stiftKontakt.current = false;
+        meldeStiftEnde();
+      }
+    },
+    [],
+  );
 
   function zeichnen(alle: Strich[], c = flaeche.current, druck = false) {
     const ctx = c?.getContext("2d");
@@ -58,14 +100,32 @@ export function SchreibblattFenster({ onFrame, onExport }: Props) {
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     for (const s of alle) {
+      if (s.punkte.length === 0) continue;
       // The eraser cuts holes, so the paper pattern behind the canvas shows through again.
       ctx.globalCompositeOperation = s.radierer ? "destination-out" : "source-over";
       ctx.strokeStyle = druck ? DRUCK[s.farbe] : token(c, s.farbe);
-      ctx.lineWidth = s.radierer ? 24 : 3;
+      const mitDruck = !s.radierer && s.zeigerArt === "pen" && s.punkte.some((p) => p.pressure !== 0.5);
+      if (mitDruck && s.punkte.length > 1) {
+        for (let i = 1; i < s.punkte.length; i++) {
+          const a = s.punkte[i - 1];
+          const b = s.punkte[i];
+          ctx.lineWidth = pressureWidth((a.pressure + b.pressure) / 2, "pen", STIFT_BREITE);
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+        continue;
+      }
+      ctx.lineWidth = s.radierer
+        ? RADIERER_BREITE
+        : mitDruck
+          ? pressureWidth(s.punkte[0].pressure, "pen", STIFT_BREITE)
+          : STIFT_BREITE;
       ctx.beginPath();
-      s.punkte.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      s.punkte.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
       // A single tap (an i-dot) needs a segment, else the round cap draws nothing.
-      if (s.punkte.length === 1) ctx.lineTo(...s.punkte[0]);
+      if (s.punkte.length === 1) ctx.lineTo(s.punkte[0].x, s.punkte[0].y);
       ctx.stroke();
     }
     ctx.globalCompositeOperation = "source-over";
@@ -100,14 +160,98 @@ export function SchreibblattFenster({ onFrame, onExport }: Props) {
     }
   }, [striche]);
 
-  function punkt(e: PointerEvent<HTMLCanvasElement>): [number, number] {
-    const r = e.currentTarget.getBoundingClientRect();
-    return [((e.clientX - r.left) * BREITE) / (r.width || BREITE), ((e.clientY - r.top) * HOEHE) / (r.height || HOEHE)];
-  }
-
   function aendern(neu: Strich[]) {
     melden.current = true;
     setStriche(neu);
+  }
+
+  function beimRunter(e: PointerEvent<HTMLCanvasElement>) {
+    if (e.pointerType === "pen") {
+      stiftKontakt.current = true;
+      meldeStiftKontakt();
+      // A palm often lands before the pen: drop its stroke so it neither blocks the pen nor gets committed.
+      if (aktiv.current?.zeigerArt === "touch") {
+        aktiv.current = null;
+        zeichnen(striche);
+      }
+    }
+    if (shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) {
+      e.preventDefault();
+      return;
+    }
+    const tempRadier = isStylusEraser(e);
+    if (!tempRadier && e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    const box = e.currentTarget.getBoundingClientRect();
+    const punkte = extractWorldPoints(e.nativeEvent ?? e, (cx, cy) => koordinate(box, cx, cy));
+    aktiv.current = {
+      zeiger: e.pointerId,
+      zeigerArt: e.pointerType || "mouse",
+      temporaerRadierer: tempRadier,
+      strich: { farbe, radierer: radierer || tempRadier, zeigerArt: e.pointerType || "mouse", punkte },
+    };
+    if (tempRadier) setTempRadierer(true);
+  }
+
+  function beimBewegen(e: PointerEvent<HTMLCanvasElement>) {
+    if (e.pointerType === "pen") {
+      if ((e.buttons ?? 0) !== 0) {
+        stiftKontakt.current = true;
+        meldeStiftKontakt();
+      } else {
+        if (stiftKontakt.current) {
+          stiftKontakt.current = false;
+          meldeStiftEnde();
+        }
+        meldeStiftErkannt();
+      }
+    }
+    if (shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) {
+      e.preventDefault();
+      return;
+    }
+    if (!aktiv.current || aktiv.current.zeiger !== e.pointerId) {
+      if (e.pointerType === "pen") setTempRadierer(isStylusEraser(e));
+      return;
+    }
+    const box = e.currentTarget.getBoundingClientRect();
+    const punkte = extractWorldPoints(e.nativeEvent ?? e, (cx, cy) => koordinate(box, cx, cy));
+    aktiv.current.strich.punkte.push(...punkte);
+    zeichnen([...striche, aktiv.current.strich]);
+  }
+
+  function beimAbbruch(e: PointerEvent<HTMLCanvasElement>) {
+    if (e.pointerType === "pen") {
+      stiftKontakt.current = false;
+      meldeStiftEnde();
+    }
+    if (aktiv.current && aktiv.current.zeiger === e.pointerId) {
+      // Palm rejection or focus loss mid-stroke: drop the stroke, else the next move continues it.
+      if (aktiv.current.temporaerRadierer) setTempRadierer(false);
+      aktiv.current = null;
+      zeichnen(striche);
+    }
+  }
+
+  function beimLos(e: PointerEvent<HTMLCanvasElement>) {
+    if (e.pointerType === "pen") {
+      stiftKontakt.current = false;
+      meldeStiftEnde();
+    }
+    if (shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) {
+      e.preventDefault();
+      if (aktiv.current?.zeiger === e.pointerId) {
+        aktiv.current = null;
+        zeichnen(striche);
+      }
+      return;
+    }
+    if (!aktiv.current || aktiv.current.zeiger !== e.pointerId) return;
+    const { strich: s, temporaerRadierer } = aktiv.current;
+    aktiv.current = null;
+    if (temporaerRadierer) setTempRadierer(false);
+    aendern([...striche, s]);
   }
 
   return (
@@ -123,8 +267,11 @@ export function SchreibblattFenster({ onFrame, onExport }: Props) {
         <button
           type="button"
           aria-label={uebersetze(sprache, "Stift", "Pen")}
-          aria-pressed={!radierer}
-          onClick={() => setRadierer(false)}
+          aria-pressed={!effektiverRadierer}
+          onClick={() => {
+            setTempRadierer(false);
+            setRadierer(false);
+          }}
         >
           <SymbolBild name="stift" />
         </button>
@@ -134,9 +281,10 @@ export function SchreibblattFenster({ onFrame, onExport }: Props) {
               key={f.token}
               type="button"
               aria-label={uebersetze(sprache, f.de, f.en)}
-              aria-pressed={!radierer && farbe === f.token}
+              aria-pressed={!effektiverRadierer && farbe === f.token}
               onClick={() => {
                 setFarbe(f.token);
+                setTempRadierer(false);
                 setRadierer(false);
               }}
             >
@@ -147,10 +295,21 @@ export function SchreibblattFenster({ onFrame, onExport }: Props) {
         <button
           type="button"
           aria-label={uebersetze(sprache, "Radierer", "Eraser")}
-          aria-pressed={radierer}
-          onClick={() => setRadierer(true)}
+          aria-pressed={effektiverRadierer}
+          onClick={() => {
+            setTempRadierer(false);
+            setRadierer(true);
+          }}
         >
           <SymbolBild name="radierer" />
+        </button>
+        <button
+          type="button"
+          aria-pressed={handballen.nurStift}
+          title={nurStiftTooltip(handballen, sprache)}
+          onClick={() => setzeNurStift(!handballen.nurStift)}
+        >
+          {uebersetze(sprache, "Nur Stift", "Stylus only")}
         </button>
         <button
           type="button"
@@ -174,27 +333,15 @@ export function SchreibblattFenster({ onFrame, onExport }: Props) {
           ref={flaeche}
           width={BREITE}
           height={HOEHE}
+          style={{ touchAction: "none" }}
           aria-label={uebersetze(sprache, "Zeichenfläche", "Drawing canvas")}
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture?.(e.pointerId);
-            aktiv.current = { farbe, radierer, punkte: [punkt(e)] };
+          onContextMenu={(e) => {
+            if (tempRadierer || aktiv.current?.temporaerRadierer) e.preventDefault();
           }}
-          onPointerMove={(e) => {
-            if (!aktiv.current) return;
-            aktiv.current.punkte.push(punkt(e));
-            zeichnen([...striche, aktiv.current]);
-          }}
-          onPointerCancel={() => {
-            // Palm rejection or focus loss mid-stroke: drop the stroke, else the next move continues it.
-            aktiv.current = null;
-            zeichnen(striche);
-          }}
-          onPointerUp={() => {
-            if (!aktiv.current) return;
-            const s = aktiv.current;
-            aktiv.current = null;
-            aendern([...striche, s]);
-          }}
+          onPointerDown={beimRunter}
+          onPointerMove={beimBewegen}
+          onPointerCancel={beimAbbruch}
+          onPointerUp={beimLos}
         />
       </div>
     </section>
