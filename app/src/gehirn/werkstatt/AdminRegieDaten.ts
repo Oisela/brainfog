@@ -1,3 +1,5 @@
+import type { AppSprache } from "../../einstellungen/appSprache";
+
 export type AdminAbBereich = "kacheln" | "regie" | "minilektion";
 
 export type RegieSzeneArt =
@@ -360,3 +362,305 @@ export const ADMIN_REGIE_FAELLE: readonly AdminRegieFall[] = [
     ],
   },
 ];
+
+type RegieVarianteEn = {
+  label: string;
+  titel: string;
+  leitsatz: string;
+  merkmale: readonly string[];
+  schritte: readonly { wann: string; tutorSagt: string; kachelAktion: string }[];
+};
+
+type RegieFallEn = {
+  titel: string;
+  aufgabe: string;
+  kriterium: string;
+  varianten: readonly [RegieVarianteEn, RegieVarianteEn];
+};
+
+const ADMIN_REGIE_FAELLE_EN: Record<string, RegieFallEn> = {
+  "regie-kachel-vs-tafel": {
+    titel: "When Lesson (left) vs. temporary Board (right)?",
+    aufgabe: "Decide which content stays permanently in the lesson on the left and what the tutor clarifies temporarily on the right board.",
+    kriterium: "Left lesson stays calm & structured; follow-ups, MCQs, and sketches don't clutter the main column.",
+    varianten: [
+      {
+        label: "Variant A (Strictly separated · calm)",
+        titel: "Lesson = Core · Board = Follow-up & Sketch",
+        leitsatz: "Only permanent explainer tiles stay on the left. Every follow-up, MCQ check & scratch calculation opens on the right board.",
+        schritte: [
+          {
+            wann: "Start column 1",
+            tutorSagt: "“Look at tile 1.2 and drag $\\theta_1$ until the $p$-ray disappears.”",
+            kachelAktion: "Fixed tile `geometrie-schnitt` ($\\theta_B = 56.3^\\circ$) in column 1",
+          },
+          {
+            wann: "User hesitates / asks",
+            tutorSagt: "“Quick check on the right board: what angle lies between the reflected and refracted ray?”",
+            kachelAktion: "Temporary MCQ follow-up tile on board (not in lesson)",
+          },
+          {
+            wann: "Sketch helpful?",
+            tutorSagt: "“If you want to keep the sketch, move it left with `↓ Into lesson`.”",
+            kachelAktion: "User actively decides whether to keep it",
+          },
+          {
+            wann: "Column 5 done",
+            tutorSagt: "“Solid! I'm linking $\\tan(\\theta_B) = \\frac{n_2}{n_1}$ into your G5 brain now.”",
+            kachelAktion: "G5 synapse + overview whiteboard",
+          },
+        ],
+        merkmale: [
+          "Lesson stays like clean reference notes",
+          "MCQs & spontaneous sketches disappear once resolved",
+          "Clear roles for Left (permanent) vs. Right (temporary)",
+        ],
+      },
+      {
+        label: "Variant B (Everything chronological on left)",
+        titel: "Every question & sketch straight into the lesson",
+        leitsatz: "Follow-ups, MCQ checks, and spontaneous scratch sketches are appended directly to the bottom of the left lesson.",
+        schritte: [
+          {
+            wann: "Start column 1",
+            tutorSagt: "“Here is tile 1.2 — I'm placing a quick check on $R_p = 0$ right underneath.”",
+            kachelAktion: "Explainer tile + MCQ tile right underneath on the left",
+          },
+          {
+            wann: "User asks follow-up",
+            tutorSagt: "“I'll append the scratch calculation as tile 1.3b directly in the column.”",
+            kachelAktion: "New intermediate tile grows inside the main column",
+          },
+          {
+            wann: "In between",
+            tutorSagt: "“The right board stays empty unless we open a PDF.”",
+            kachelAktion: "No board switch in lesson mode",
+          },
+          {
+            wann: "Completion",
+            tutorSagt: "“All 9 tiles are carried into the mind map.”",
+            kachelAktion: "Full log including all intermediate questions",
+          },
+        ],
+        merkmale: [
+          "Single place (left) — no gaze shift to the board",
+          "Risk: lesson grows long & noisy with many follow-ups",
+          "Later review has to scroll past old MCQ checks",
+        ],
+      },
+    ],
+  },
+  "regie-wann-nachfragen": {
+    titel: "When does the tutor pause & ask (pacing)?",
+    aufgabe: "Set the golden G1 pacing: how often does the tutor interrupt with a short active check?",
+    kriterium: "No passive clicking through, yet no constant breaking of flow either.",
+    varianten: [
+      {
+        label: "Variant A (Micro-checks every 2 tiles)",
+        titel: "Active every 2 tiles + immediate correction",
+        leitsatz: "At most 2 explainer tiles without activity — then 1 crisp 10-second check on the board.",
+        schritte: [
+          {
+            wann: "Tiles 1 & 2",
+            tutorSagt: "“Try the $90^\\circ$ condition on the $\\theta_1$ slider first — I won't give the formula yet.”",
+            kachelAktion: "Interactive discovery (slider / circling)",
+          },
+          {
+            wann: "After tile 2",
+            tutorSagt: "“Before we derive $\\tan(\\theta_B) = \\frac{n_2}{n_1}$: one quick check on the board.”",
+            kachelAktion: "1 MCQ or spot-the-error tile (Red/Green)",
+          },
+          {
+            wann: "On mistake",
+            tutorSagt: "“No problem — look closely at the dipole arrow $\\vec{p}$, I'm circling it.”",
+            kachelAktion: "Tutor pointer highlights & clears the exact gap",
+          },
+        ],
+        merkmale: [
+          "Prevents illusion of competence early",
+          "Every check takes under 15 seconds",
+          "Aligns directly with Sweller & active recall",
+        ],
+      },
+      {
+        label: "Variant B (Flow first · check at column end)",
+        titel: "Whole chapter in one go · then 3-question check",
+        leitsatz: "The tutor first explains all 4 tiles of a column together and checks them in one batch afterwards.",
+        schritte: [
+          {
+            wann: "Tiles 1–4",
+            tutorSagt: "“Let's go cleanly through all of column 1 ($n_1, n_2, \\theta_B, R_p$) first so you see the big picture.”",
+            kachelAktion: "All 4 tiles without interruption",
+          },
+          {
+            wann: "End of column 1",
+            tutorSagt: "“Now 3 quick questions in a row — or explain $R_p(\\theta_B)=0$ to me in Feynman mode.”",
+            kachelAktion: "Bundled column check (MCQ or Feynman)",
+          },
+          {
+            wann: "Afterwards",
+            tutorSagt: "“Column 1 is solid — on to column 2.”",
+            kachelAktion: "Column dot turns green",
+          },
+        ],
+        merkmale: [
+          "Smooth reading flow without interruptions",
+          "Ideal for familiar topics (high prior knowledge)",
+          "For new material, gaps may surface late",
+        ],
+      },
+    ],
+  },
+  "minilektion-brewster": {
+    titel: "Mini-lesson · Brewster's angle (full 3-step flow)",
+    aufgabe: "Train a full 3-tile mini-lesson including tutor prompt, tile order, and wrap-up.",
+    kriterium: "Understanding before formula (or vice versa), clear role for every tutor sentence.",
+    varianten: [
+      {
+        label: "Variant A (Phenomenon → Board check → Derivation)",
+        titel: "Discovery: See first, then check, then derive",
+        leitsatz: "User experiences the 90° effect on the slider first, explains why on the board, then derives it in 3 lines.",
+        schritte: [
+          {
+            wann: "Step 1 (30 s)",
+            tutorSagt: "“Slowly drag $\\theta_1$ up. Watch when $R_p = 0\\,\\%$ — note the angle between the rays!”",
+            kachelAktion: "Tile 1: `geometrie-schnitt` (interactive)",
+          },
+          {
+            wann: "Step 2 (20 s)",
+            tutorSagt: "“Reflected and refracted rays are now at $90^\\circ$. Why does only the $p$-component vanish? Tap on the board.”",
+            kachelAktion: "Board MCQ ‘Why does $R_p$ drop to $0\\,\\%$?’ (Red/Green)",
+          },
+          {
+            wann: "Step 3 (40 s)",
+            tutorSagt: "“Now plug your $90^\\circ$ observation into Snell's law — in 4 steps you get $\\tan(\\theta_B) = \\frac{n_2}{n_1}$.”",
+            kachelAktion: "Tile 2: `herleitung-fluss` → then G5 save",
+          },
+        ],
+        merkmale: [
+          "Strong aha moment: formula grows from own observation",
+          "Tutor speaks at most 2 sentences per step",
+          "Board cleanly handles the intermediate check",
+        ],
+      },
+      {
+        label: "Variant B (Target formula → Example → Simulation)",
+        titel: "Exam-focused: Formula anchor first, then test",
+        leitsatz: "Starts immediately with tan(θ_B) = n₂/n₁, works air→glass, then verifies on the slider.",
+        schritte: [
+          {
+            wann: "Step 1 (25 s)",
+            tutorSagt: "“Exam target is $\\tan(\\theta_B) = \\frac{n_2}{n_1}$. Look at the 4 algebraic steps from Snell's law.”",
+            kachelAktion: "Tile 1: `herleitung-fluss`",
+          },
+          {
+            wann: "Step 2 (30 s)",
+            tutorSagt: "“Plug in glass $n_2 = 1.50$: $\\arctan(1.50) \\approx 56.3^\\circ$ — verify right away in the ray diagram.”",
+            kachelAktion: "Tile 2: `geometrie-schnitt`",
+          },
+          {
+            wann: "Step 3 (25 s)",
+            tutorSagt: "“To wrap up: put the 4 steps in order without a formula sheet.”",
+            kachelAktion: "Board check `abfrage-sortieren` → G5 save",
+          },
+        ],
+        merkmale: [
+          "Very fast before an exam (time-pressure mode)",
+          "Target formula anchored in memory right away",
+          "Less intuitive for brand-new topics",
+        ],
+      },
+    ],
+  },
+  "minilektion-uebung-hilfe": {
+    titel: "Mini-lesson · Exercise with G1 Hint Ladder & Solution Tile",
+    aufgabe: "Train how the tutor guides an exercise without giving away the solution too early.",
+    kriterium: "User tries first; solution tile appears only after own attempt or explicit reveal.",
+    varianten: [
+      {
+        label: "Variant A (G1-Strict: Attempt → Impulse → Solution Tile)",
+        titel: "Own attempt first, hints only on demand",
+        leitsatz: "Tutor shows 1 short theory tile for a gap if needed, lets user start on the left, and gives only the next nudge on the right.",
+        schritte: [
+          {
+            wann: "Before task 1a",
+            tutorSagt: "“You already know Snell's law — we'll briefly refresh the $90^\\circ$ condition, then you start.”",
+            kachelAktion: "Short theory (just 1 gap tile)",
+          },
+          {
+            wann: "User gets stuck",
+            tutorSagt: "“Hint 1 (nudge): Which equation directly links $\\theta_B$ and $\\theta_t$ at Brewster's angle?”",
+            kachelAktion: "Still NO solution tile — only a staged nudge",
+          },
+          {
+            wann: "Attempt ready / reveal",
+            tutorSagt: "“Clean! Here is the full solution tile $\\theta_B = \\arctan(1.52) \\approx 56.7^\\circ$ to compare.”",
+            kachelAktion: "Solution tile on board + G5 update in brain",
+          },
+        ],
+        merkmale: [
+          "Protects learning effect (no passive copying)",
+          "Solution tile has a clear, meaningful role at the end",
+          "Mirrors the real G1 Gold Core 1:1",
+        ],
+      },
+      {
+        label: "Variant B (Worked example first · transfer to 1b)",
+        titel: "Worked example on 1a, then solo on 1b",
+        leitsatz: "Task 1a is shown step by step as an annotated solution tile; user solves task 1b solo.",
+        schritte: [
+          {
+            wann: "Task 1a",
+            tutorSagt: "“I'll walk through 1a ($n_1=1.00 \\to n_2=1.52$) as a worked example — flag any unclear step.”",
+            kachelAktion: "Solution tile immediately step 1→2→3",
+          },
+          {
+            wann: "Task 1b",
+            tutorSagt: "“Your turn: reverse path glass ($1.52$) $\\to$ air ($1.00$). What ratio goes into the tangent now?”",
+            kachelAktion: "Own attempt field + transfer check 1b",
+          },
+          {
+            wann: "Completion",
+            tutorSagt: "“Transfer on 1b succeeded: $\\tan(\\theta_B') = \\frac{1.00}{1.52}$, so $\\theta_B' \\approx 33.3^\\circ$. Saved in G5.”",
+            kachelAktion: "G5 growth in brain",
+          },
+        ],
+        merkmale: [
+          "Strong for absolute beginners (worked-example effect)",
+          "Lower entry barrier on tough problem sets",
+          "On easy material, 1a gives away a practice chance",
+        ],
+      },
+    ],
+  },
+};
+
+export function lokalisiereAdminRegieFall(fall: AdminRegieFall, sprache: AppSprache): AdminRegieFall {
+  if (sprache !== "en") return fall;
+  const en = ADMIN_REGIE_FAELLE_EN[fall.key];
+  if (!en) return fall;
+  return {
+    ...fall,
+    titel: en.titel,
+    aufgabe: en.aufgabe,
+    kriterium: en.kriterium,
+    varianten: [
+      {
+        ...fall.varianten[0],
+        label: en.varianten[0].label,
+        titel: en.varianten[0].titel,
+        leitsatz: en.varianten[0].leitsatz,
+        merkmale: en.varianten[0].merkmale,
+        schritte: fall.varianten[0].schritte.map((s, i) => ({ ...s, ...(en.varianten[0].schritte[i] ?? {}) })),
+      },
+      {
+        ...fall.varianten[1],
+        label: en.varianten[1].label,
+        titel: en.varianten[1].titel,
+        leitsatz: en.varianten[1].leitsatz,
+        merkmale: en.varianten[1].merkmale,
+        schritte: fall.varianten[1].schritte.map((s, i) => ({ ...s, ...(en.varianten[1].schritte[i] ?? {}) })),
+      },
+    ],
+  };
+}

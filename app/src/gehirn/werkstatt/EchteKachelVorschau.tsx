@@ -3,6 +3,7 @@ import katexUrl from "katex/dist/katex.min.js?url&no-inline";
 import autoRenderUrl from "katex/dist/contrib/auto-render.min.js?url&no-inline";
 import katexStilUrl from "katex/dist/katex.min.css?url&no-inline";
 import { Text } from "../../brett/karten";
+import { leseAppSprache } from "../../einstellungen/appSprache";
 import { appletThemaSchluessel, useAppletThema, useFarbschema } from "../../lernen/farbschema";
 import { mitIndex } from "./kacheln/tief";
 import { de, deTex } from "./kacheln/zahl";
@@ -77,7 +78,7 @@ export function kachelFrameUrl(basis: string = typeof document !== "undefined" ?
 /** Wraps a live HTML tile fragment with Brainfog's active CSS tokens for standalone HTML previews. */
 export function baueIframeDoc(htmlFragment: string): string {
   const tokenCss = liesIframeTokens();
-  return `<!doctype html><html lang="de"><head><meta charset="utf-8"><style>
+  return `<!doctype html><html lang="${leseAppSprache()}"><head><meta charset="utf-8"><style>
 :root { ${tokenCss} --line: var(--rule); --font-sans: var(--sans, system-ui, sans-serif); --font-mono: var(--mono, monospace); }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 8px; background: var(--sheet); color: var(--ink); font-family: var(--font-sans); font-size: var(--fs-text, 15px); line-height: 1.4; overflow-x: hidden; }

@@ -14,6 +14,14 @@ export const BAU_SEITEN: readonly Seite<BauSeiteId>[] = [
   { id: "einblick", titel: "Einblick", symbol: "uhr", kurz: "Was gelaufen ist: Sync, Backups, Brücke, KI-Aufrufe und Fehler. Nur zum Ansehen." },
 ];
 
+export const BAU_SEITEN_EN: Record<BauSeiteId, { titel: string; kurz: string }> = {
+  stand: { titel: "Status", kurz: "Agents, open PRs, quota, and next version on the build PC. Read-only." },
+  neuerungen: { titel: "What's new", kurz: "What each version brought, what you can try, and whether an update is available." },
+  ideen: { titel: "Ideas", kurz: "Ideas for Brainfog from ideen.md." },
+  feedback: { titel: "Feedback", kurz: "What you submitted and what the team replied." },
+  einblick: { titel: "Diagnostics", kurz: "What ran: sync, backups, bridge, AI calls, and errors. Read-only." },
+};
+
 export const BAU_SEITE_KEY = "lern.bauSeite";
 const HASH_PREFIX = "#bau/";
 // Until UI-G-10 these pages were settings pages; old links still lead here.

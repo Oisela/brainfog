@@ -1,14 +1,56 @@
 import type { GehirnEintrag } from "../../../typen/GehirnEintrag";
+import type { Koennen } from "../../../typen/Koennen";
 import { datumText } from "../ansichten/pruefungen-darstellung";
+import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { Formeltext } from "../markdown/Formeltext";
 import type { GehirnKnoten } from "../../../typen/GehirnKnoten";
 import type { KnotenVorschlag } from "../../../typen/KnotenVorschlag";
 import type { ThemaStand } from "../../../typen/ThemaStand";
 import type { ThemaWert } from "../../../typen/ThemaWert";
 import { useNavigation } from "../layout/navigation";
-import { KOENNEN, prozent, STERN_FARBE, themaSternFarbe, wertAnteil, wertText } from "./darstellung";
+import { KOENNEN, prozent, STERN_FARBE, themaSternFarbe, wertAnteil, wertText, type SternFarbe } from "./darstellung";
 import { useSprung } from "./sprung";
-import { sprungText, sprungZiele, zuletztWort, type Sprung, type Verblasst, type Verbindung } from "./sternbild-regeln";
+import { sprungText, sprungZiele, tageSeit, zuletztWort, type Sprung, type Verblasst, type Verbindung } from "./sternbild-regeln";
+
+const KOENNEN_EN: Record<Koennen, string> = {
+  kaum: "Barely seen",
+  wackelig: "Shaky",
+  sitzt: "Solid",
+};
+
+const STERN_FARBE_EN: Record<SternFarbe, string> = {
+  allein: "solved solo",
+  gefuehrt: "guided",
+  offen: "still to learn",
+};
+
+function wertTextLokal(w: ThemaWert, sprache: AppSprache): string {
+  if (sprache !== "en") return wertText(w);
+  if (w.gesamt === 0) return "open";
+  return w.mit_hilfe === 0 ? `${w.allein}×` : `${w.allein} of ${w.gesamt}`;
+}
+
+function zuletztWortLokal(zuletzt: string | null, heute: string, sprache: AppSprache): string {
+  if (sprache !== "en") return zuletztWort(zuletzt, heute);
+  if (!zuletzt) return "not practiced yet";
+  const tage = tageSeit(zuletzt, heute);
+  if (tage <= 0) return "last today";
+  return tage === 1 ? "last yesterday" : `last ${tage} days ago`;
+}
+
+function sprungTextLokal(s: Sprung, sprache: AppSprache): string {
+  if (sprache !== "en") return sprungText(s);
+  switch (s.art) {
+    case "wiederholen":
+      return "Review cards";
+    case "aufgabe":
+      return "Solve exercise";
+    case "lektion":
+      return s.verweis.art === "schritt" ? "Go to lesson step" : "Go to lesson";
+    case "tutor":
+      return "Open tutor";
+  }
+}
 
 /** The panel stays a glance: the strongest lines, the rest behind a number. */
 const ZEILEN = 5;
@@ -26,22 +68,24 @@ export interface ThemaOption {
 }
 
 /** One skill dimension ("Anfang allein" or "Durchgerechnet") as a conic-gradient ring + text. */
-export function WertKreis({ titel, wert }: { titel: string; wert: ThemaWert }) {
+export function WertKreis({ titel, wert, testId }: { titel: string; wert: ThemaWert; testId?: string }) {
+  const [sprache] = useAppSprache();
   const anteil = wertAnteil(wert);
   const voll = wert.gesamt > 0 && anteil === 100;
   const farbe = wert.gesamt === 0 ? "offen" : wert.allein >= wert.mit_hilfe && wert.allein > 0 ? "allein" : "gefuehrt";
+  const text = wertTextLokal(wert, sprache);
   return (
-    <div className="sb-wert" data-testid={`wert-${titel.toLowerCase().replace(/\s+/g, "-")}`}>
+    <div className="sb-wert" data-testid={testId ?? `wert-${titel.toLowerCase().replace(/\s+/g, "-")}`}>
       <span
         className={`sb-kreis sb-kreis-${farbe}${voll ? " voll" : ""}`}
         style={{ "--p": anteil } as React.CSSProperties}
         role="img"
-        aria-label={`${titel}: ${wertText(wert)}`}
+        aria-label={`${titel}: ${text}`}
       >
         {voll ? "✓" : null}
       </span>
       <span>
-        {titel} · <b>{wertText(wert)}</b>
+        {titel} · <b>{text}</b>
       </span>
     </div>
   );
@@ -65,6 +109,7 @@ export function ThemaInfo({
   onThemaAendern?: (plan: string, thema: string | null) => void;
   fehler?: string | null;
 }) {
+  const [sprache] = useAppSprache();
   const anfang = themaStand?.anfang ?? LEER_WERT;
   const durchgerechnet = themaStand?.durchgerechnet ?? LEER_WERT;
   const belege = anfang.gesamt + durchgerechnet.gesamt + extraBelege;
@@ -74,15 +119,25 @@ export function ThemaInfo({
   return (
     <div className="sb-thema-info" data-testid="thema-info">
       <div className="sb-werte">
-        <WertKreis titel="Anfang allein" wert={anfang} />
-        <WertKreis titel="Durchgerechnet" wert={durchgerechnet} />
+        <WertKreis titel={uebersetze(sprache, "Anfang allein", "Started solo")} wert={anfang} testId="wert-anfang-allein" />
+        <WertKreis
+          titel={uebersetze(sprache, "Durchgerechnet", "Worked through")}
+          wert={durchgerechnet}
+          testId="wert-durchgerechnet"
+        />
       </div>
       <p className="klein" data-testid="thema-belege">
-        {belege === 0 ? "Noch keine Belege" : belege === 1 ? "1 Beleg" : `${belege} Belege`}
+        {belege === 0
+          ? uebersetze(sprache, "Noch keine Belege", "No evidence yet")
+          : belege === 1
+            ? uebersetze(sprache, "1 Beleg", "1 evidence item")
+            : sprache === "en"
+              ? `${belege} evidence items`
+              : `${belege} Belege`}
       </p>
       {gelernt && (
         <section data-testid="thema-gelernt">
-          <p className="klein">Gelernt mit</p>
+          <p className="klein">{uebersetze(sprache, "Gelernt mit", "Studied with")}</p>
           <ul className="sb-quellen">
             {verweiseTexte.map((t, i) => (
               <li key={`v-${i}`}>{t}</li>
@@ -95,11 +150,11 @@ export function ThemaInfo({
                   {onThemaAendern && optionen.length > 0 && (
                     <select
                       className="sb-thema-wahl"
-                      aria-label={`Thema ändern für ${e.titel}`}
+                      aria-label={`${uebersetze(sprache, "Thema ändern für", "Change topic for")} ${e.titel}`}
                       value={e.thema ?? ""}
                       onChange={(ev) => onThemaAendern(e.plan, ev.target.value || null)}
                     >
-                      <option value="">Ohne Thema</option>
+                      <option value="">{uebersetze(sprache, "Ohne Thema", "No topic")}</option>
                       {optionen.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name}
@@ -115,8 +170,8 @@ export function ThemaInfo({
       )}
       {wirkt.length > 0 && (
         <section data-testid="thema-wirkt">
-          <p className="klein" title="Hinweis aus deinen Logs, kein Beweis">
-            Bei dir wirkt hier
+          <p className="klein" title={uebersetze(sprache, "Hinweis aus deinen Logs, kein Beweis", "Hint from your logs, not proof")}>
+            {uebersetze(sprache, "Bei dir wirkt hier", "What works for you here")}
           </p>
           <p>{wirkt.map((a) => a.titel).join(", ")}</p>
         </section>
@@ -162,13 +217,14 @@ export function KnotenTafel({
   mehr,
   onWaehle,
 }: KnotenProps) {
+  const [sprache] = useAppSprache();
   const { lernpfad, geheZu } = useNavigation();
   const { springe, fehler } = useSprung();
   const stufe = KOENNEN[k.stand.koennen];
-  const zeile = [ort, zuletztWort(k.stand.zuletzt, heute)].filter(Boolean).join(" · ");
+  const zeile = [ort, zuletztWortLokal(k.stand.zuletzt, heute, sprache)].filter(Boolean).join(" · ");
   const verweiseTexte = k.verweise.map((v) =>
     v.art === "seite"
-      ? `${v.titel ?? "Quelle"}, S. ${v.seite}`
+      ? `${v.titel ?? uebersetze(sprache, "Quelle", "Source")}, ${uebersetze(sprache, "S.", "p.")} ${v.seite}`
       : v.art === "schritt"
         ? `${v.lektion_titel} · ${v.schritt_titel || v.schritt}`
         : v.art === "lektion"
@@ -188,14 +244,23 @@ export function KnotenTafel({
 
   const ziele = sprungZiele(k, tutorDa);
   return (
-    <aside className="sternbild-tafel" aria-label="Knoten" data-testid="sternbild-tafel">
-      <button className="sternbild-zu" aria-label="Schließen" title="Schließen (Esc)" onClick={() => onWaehle(null)}>
+    <aside className="sternbild-tafel" aria-label={uebersetze(sprache, "Knoten", "Node")} data-testid="sternbild-tafel">
+      <button
+        className="sternbild-zu"
+        aria-label={uebersetze(sprache, "Schließen", "Close")}
+        title={uebersetze(sprache, "Schließen (Esc)", "Close (Esc)")}
+        onClick={() => onWaehle(null)}
+      >
         ×
       </button>
       <h2>{k.titel}</h2>
       <div className="sternbild-stand">
-        <b className={`stufe-${k.stand.koennen}`}>{stufe.wort}</b>
-        <span className="sternbild-mess" role="img" aria-label={`Stärke: ${prozent(k.stand.staerke)} von 100`}>
+        <b className={`stufe-${k.stand.koennen}`}>{sprache === "en" ? KOENNEN_EN[k.stand.koennen] : stufe.wort}</b>
+        <span
+          className="sternbild-mess"
+          role="img"
+          aria-label={`${uebersetze(sprache, "Stärke", "Strength")}: ${prozent(k.stand.staerke)} ${uebersetze(sprache, "von", "of")} 100`}
+        >
           <i className={`stufe-${k.stand.koennen}`} style={{ width: `${prozent(k.stand.staerke)}%` }} />
         </span>
       </div>
@@ -213,7 +278,7 @@ export function KnotenTafel({
       )}
       {verbindungen.length > 0 && (
         <section>
-          <p className="klein">Verbunden, weil</p>
+          <p className="klein">{uebersetze(sprache, "Verbunden, weil", "Connected because")}</p>
           <ul className="sternbild-liste">
             {verbindungen.slice(0, ZEILEN).map((v) => (
               <li key={`${v.kante.von}|${v.kante.nach}|${v.kante.art}`}>
@@ -224,12 +289,20 @@ export function KnotenTafel({
               </li>
             ))}
           </ul>
-          {verbindungen.length > ZEILEN && <p className="klein">und {verbindungen.length - ZEILEN} weitere</p>}
+          {verbindungen.length > ZEILEN && (
+            <p className="klein">
+              {sprache === "en"
+                ? `and ${verbindungen.length - ZEILEN} more`
+                : `und ${verbindungen.length - ZEILEN} weitere`}
+            </p>
+          )}
         </section>
       )}
       {vorschlaege.length > 0 && (
         <section data-testid="sternbild-vorschlaege">
-          <p className="klein">Noch nicht im Brain, wartet im Eingang</p>
+          <p className="klein">
+            {uebersetze(sprache, "Noch nicht im Brain, wartet im Eingang", "Not in Brain yet, waiting in inbox")}
+          </p>
           <ul className="sternbild-liste">
             {vorschlaege.slice(0, ZEILEN).map((v) => (
               <li key={v.id}>
@@ -245,7 +318,7 @@ export function KnotenTafel({
         <div className="sternbild-tat">
           {ziele.map((s, i) => (
             <button key={s.art} className={i === 0 ? "sternbild-knopf haupt" : "sternbild-knopf"} onClick={() => folge(s)}>
-              {sprungText(s)}
+              {sprungTextLokal(s, sprache)}
             </button>
           ))}
           {mehr && (
@@ -274,9 +347,10 @@ export function TrefferListe({
   ortVon: (k: GehirnKnoten) => string | null;
   onWaehle: (id: string) => void;
 }) {
+  const [sprache] = useAppSprache();
   return (
     <div className="sternbild-fund" data-testid="sternbild-fund">
-      <ul className="sternbild-liste" aria-label="Treffer">
+      <ul className="sternbild-liste" aria-label={uebersetze(sprache, "Treffer", "Matches")}>
         {treffer.slice(0, ZEILEN).map((k) => (
           <li key={k.id}>
             <button className="sternbild-reihe zwei-zeilen" onClick={() => onWaehle(k.id)}>
@@ -286,27 +360,46 @@ export function TrefferListe({
           </li>
         ))}
       </ul>
-      {treffer.length > ZEILEN && <p className="klein">und {treffer.length - ZEILEN} weitere</p>}
+      {treffer.length > ZEILEN && (
+        <p className="klein">
+          {sprache === "en" ? `and ${treffer.length - ZEILEN} more` : `und ${treffer.length - ZEILEN} weitere`}
+        </p>
+      )}
     </div>
   );
 }
 
 /** "Was verblasst" without a selection: what to pick up again, by a rule. */
 export function VerblasstTafel({ liste, onWaehle }: { liste: readonly Verblasst[]; onWaehle: (id: string) => void }) {
+  const [sprache] = useAppSprache();
   return (
-    <aside className="sternbild-tafel" aria-label="Was verblasst" data-testid="sternbild-tafel">
-      <h2>Das verblasst gerade</h2>
+    <aside className="sternbild-tafel" aria-label={uebersetze(sprache, "Was verblasst", "Fading")} data-testid="sternbild-tafel">
+      <h2>{uebersetze(sprache, "Das verblasst gerade", "Fading right now")}</h2>
       {liste.length === 0 ? (
-        <p>Gerade nichts: Was du gut konntest, war in den letzten Wochen dran.</p>
+        <p>
+          {uebersetze(
+            sprache,
+            "Gerade nichts: Was du gut konntest, war in den letzten Wochen dran.",
+            "Nothing right now: everything you knew well was reviewed in recent weeks.",
+          )}
+        </p>
       ) : (
         <>
-          <p>Früher konntest du das gut, seit Wochen war es nicht mehr dran. Tippe eines an und spring hinein.</p>
+          <p>
+            {uebersetze(
+              sprache,
+              "Früher konntest du das gut, seit Wochen war es nicht mehr dran. Tippe eines an und spring hinein.",
+              "You knew these well before, but haven't practiced them in weeks. Tap one to jump in.",
+            )}
+          </p>
           <ul className="sternbild-liste">
             {liste.map((v) => (
               <li key={v.knoten.id}>
                 <button className="sternbild-reihe" onClick={() => onWaehle(v.knoten.id)}>
                   <span>{v.knoten.titel}</span>
-                  <span className="sternbild-tage">{v.tage} Tage</span>
+                  <span className="sternbild-tage">
+                    {v.tage} {uebersetze(sprache, "Tage", "days")}
+                  </span>
                 </button>
               </li>
             ))}
@@ -337,15 +430,23 @@ export function ThemaTafel({
   fehler?: string | null;
   onSchliesse: () => void;
 }) {
+  const [sprache] = useAppSprache();
   const farbe = themaSternFarbe(themaStand);
   return (
-    <aside className="sternbild-tafel" aria-label="Thema" data-testid="sternbild-tafel">
-      <button className="sternbild-zu" aria-label="Schließen" title="Schließen (Esc)" onClick={onSchliesse}>
+    <aside className="sternbild-tafel" aria-label={uebersetze(sprache, "Thema", "Topic")} data-testid="sternbild-tafel">
+      <button
+        className="sternbild-zu"
+        aria-label={uebersetze(sprache, "Schließen", "Close")}
+        title={uebersetze(sprache, "Schließen (Esc)", "Close (Esc)")}
+        onClick={onSchliesse}
+      >
         ×
       </button>
       <h2>{titel}</h2>
       <p className="klein">
-        <span className={`sb-status-wort farbe-${farbe}`}>{STERN_FARBE[farbe].wort}</span>
+        <span className={`sb-status-wort farbe-${farbe}`}>
+          {sprache === "en" ? STERN_FARBE_EN[farbe] : STERN_FARBE[farbe].wort}
+        </span>
         {ort ? ` · ${ort}` : ""}
       </p>
       <ThemaInfo
@@ -373,16 +474,22 @@ export function OhneThemaTafel({
   fehler?: string | null;
   onSchliesse: () => void;
 }) {
+  const [sprache] = useAppSprache();
+  const ohneThemaLabel = uebersetze(sprache, "Ohne Thema", "No topic");
   return (
-    <aside className="gehirn-details" aria-label="Ohne Thema" data-testid="ohne-thema-tafel">
+    <aside className="gehirn-details" aria-label={ohneThemaLabel} data-testid="ohne-thema-tafel">
       <header className="gd-kopf">
-        <span className="etikett">Ohne Thema</span>
-        <button onClick={onSchliesse} aria-label="Ohne Thema schließen">
-          Schließen
+        <span className="etikett">{ohneThemaLabel}</span>
+        <button onClick={onSchliesse} aria-label={uebersetze(sprache, "Ohne Thema schließen", "Close unassigned topics")}>
+          {uebersetze(sprache, "Schließen", "Close")}
         </button>
       </header>
       <p className="klein gedaempft">
-        Diese Einträge sind noch keinem Thema zugeordnet. Wähle ein Thema, um sie sofort zuzuordnen.
+        {uebersetze(
+          sprache,
+          "Diese Einträge sind noch keinem Thema zugeordnet. Wähle ein Thema, um sie sofort zuzuordnen.",
+          "These entries are not assigned to a topic yet. Pick a topic to assign them right away.",
+        )}
       </p>
       <ul className="sb-quellen">
         {eintraege.map((e) => {
@@ -395,13 +502,13 @@ export function OhneThemaTafel({
               </span>
               <select
                 className="sb-thema-wahl"
-                aria-label={`Thema wählen für ${e.titel}`}
+                aria-label={`${uebersetze(sprache, "Thema wählen für", "Choose topic for")} ${e.titel}`}
                 value=""
                 onChange={(ev) => {
                   if (ev.target.value) onThemaAendern(e.plan, ev.target.value);
                 }}
               >
-                <option value="">Thema wählen …</option>
+                <option value="">{uebersetze(sprache, "Thema wählen …", "Choose topic …")}</option>
                 {optionen.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}

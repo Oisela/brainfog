@@ -4,6 +4,7 @@ import type { ChronikEintrag } from "../../../typen/ChronikEintrag";
 import type { ChronikZiel } from "../../../typen/ChronikZiel";
 import { gehirnChronik } from "../api";
 import { FilterLeerZustand, FilterLeiste } from "../design/FilterLeiste";
+import { appLocale, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { ansichtCache } from "../layout/ansichtCache";
 import { enthaelt, normalisiere } from "../lernen/liste";
 import { VaultContext } from "../vault";
@@ -11,21 +12,60 @@ import { chronikSatz, nachTagen, tagTitel, tagVonZeit, uhrzeit } from "./chronik
 
 type ChronikFilter = "alle" | ChronikArt;
 
-const ARTEN: Record<ChronikArt, string> = {
-  lektion: "Lektion",
-  aufgabe: "Aufgabe",
-  tutor: "Tutor",
-  karten: "Karten",
-  probe: "Probeprüfung",
-  notiz: "Notiz",
-  bruecke: "Brücke",
-  bestaetigt: "Bestätigt",
+const ARTEN: Record<ChronikArt, { de: string; en: string }> = {
+  lektion: { de: "Lektion", en: "Lesson" },
+  aufgabe: { de: "Aufgabe", en: "Exercise" },
+  tutor: { de: "Tutor", en: "Tutor" },
+  karten: { de: "Karten", en: "Cards" },
+  probe: { de: "Probeprüfung", en: "Mock exam" },
+  notiz: { de: "Notiz", en: "Note" },
+  bruecke: { de: "Brücke", en: "Bridge" },
+  bestaetigt: { de: "Bestätigt", en: "Confirmed" },
 };
 
 const ART_REIHENFOLGE = Object.keys(ARTEN) as ChronikArt[];
 
-function artLabel(wert: ChronikFilter): string {
-  return wert === "alle" ? "Alle" : ARTEN[wert];
+function artLabel(wert: ChronikFilter, sprache: AppSprache): string {
+  return wert === "alle" ? uebersetze(sprache, "Alle", "All") : uebersetze(sprache, ARTEN[wert].de, ARTEN[wert].en);
+}
+
+function chronikSatzLokal(e: ChronikEintrag, sprache: AppSprache): string {
+  if (sprache !== "en") return chronikSatz(e);
+  switch (e.art) {
+    case "lektion":
+      return "Lesson studied";
+    case "aufgabe":
+      return "Exercise solved";
+    case "tutor":
+      return "Studied with tutor";
+    case "karten":
+      return e.anzahl === 1 ? "1 card reviewed" : `${e.anzahl} cards reviewed`;
+    case "probe":
+      return e.aktion === "abgegeben" ? "Mock exam submitted" : "Mock exam started";
+    case "notiz":
+      return "New note";
+    case "bruecke": {
+      const was = e.aktion === "neu" ? "added" : e.aktion === "geantwortet" ? "replied" : "updated";
+      const wer = e.wer ? ` (${e.wer})` : "";
+      return `Via bridge ${e.anzahl === 1 ? "" : `${e.anzahl} `}${was}${wer}`;
+    }
+    case "bestaetigt":
+      return "Proposal confirmed";
+  }
+}
+
+function tagTitelLokal(tag: string, jetzt: Date, sprache: AppSprache): string {
+  const de = tagTitel(tag, jetzt);
+  if (sprache !== "en") return de;
+  if (de === "Heute") return "Today";
+  if (de === "Gestern") return "Yesterday";
+  const [j, m, t] = tag.split("-").map(Number);
+  if (j && m && t) {
+    return new Intl.DateTimeFormat(appLocale("en"), { month: "short", day: "numeric", year: "numeric" }).format(
+      new Date(j, m - 1, t),
+    );
+  }
+  return de;
 }
 
 function zielText(z: ChronikZiel): string {
@@ -42,21 +82,21 @@ function zielText(z: ChronikZiel): string {
   }
 }
 
-function passtZurSuche(e: ChronikEintrag, q: string, jetzt: Date): boolean {
+function passtZurSuche(e: ChronikEintrag, q: string, jetzt: Date, sprache: AppSprache): boolean {
   return [
     e.titel,
-    chronikSatz(e),
-    artLabel(e.art),
+    chronikSatzLokal(e, sprache),
+    artLabel(e.art, sprache),
     e.art,
     e.wer ?? "",
     e.aktion ?? "",
     zielText(e.ziel),
-    tagTitel(tagVonZeit(e.t), jetzt),
+    tagTitelLokal(tagVonZeit(e.t), jetzt, sprache),
   ].some((feld) => enthaelt(normalisiere(feld), q));
 }
 
-function Zeile({ e, onZiel }: { e: ChronikEintrag; onZiel: (z: ChronikZiel) => void }) {
-  const satz = chronikSatz(e);
+function Zeile({ e, onZiel, sprache }: { e: ChronikEintrag; onZiel: (z: ChronikZiel) => void; sprache: AppSprache }) {
+  const satz = chronikSatzLokal(e, sprache);
   const inhalt = (
     <>
       <span className="chronik-zeit klein gedaempft">{uhrzeit(e.t)}</span>
@@ -82,6 +122,7 @@ function Zeile({ e, onZiel }: { e: ChronikEintrag; onZiel: (z: ChronikZiel) => v
  * everything on it comes from what the vault holds anyway.
  */
 export function Chronik({ onZiel, jetzt = new Date() }: { onZiel: (z: ChronikZiel) => void; jetzt?: Date }) {
+  const [sprache] = useAppSprache();
   const vaultRoot = useContext(VaultContext)?.vault.root ?? "";
   const cacheKey = `gehirn-chronik:${vaultRoot}`;
   const [liste, setListe] = useState<ChronikEintrag[] | null>(() => ansichtCache.lies<ChronikEintrag[]>(cacheKey) ?? null);
@@ -120,8 +161,8 @@ export function Chronik({ onZiel, jetzt = new Date() }: { onZiel: (z: ChronikZie
   const eintraege = liste ?? [];
   const q = normalisiere(suche.trim());
   const suchTreffer = useMemo(
-    () => (q ? eintraege.filter((e) => passtZurSuche(e, q, jetzt)) : eintraege),
-    [eintraege, q, jetzt],
+    () => (q ? eintraege.filter((e) => passtZurSuche(e, q, jetzt, sprache)) : eintraege),
+    [eintraege, q, jetzt, sprache],
   );
   const filterOptionen = useMemo<ChronikFilter[]>(() => {
     const vorhanden = new Set(eintraege.map((e) => e.art));
@@ -148,40 +189,50 @@ export function Chronik({ onZiel, jetzt = new Date() }: { onZiel: (z: ChronikZie
   return (
     <div className="gehirn-flaeche chronik" data-testid="gehirn-chronik">
       <div className="chronik-innen">
-        <h2>Was ist passiert</h2>
+        <h2>{uebersetze(sprache, "Was ist passiert", "Activity")}</h2>
         {fehler && <p className="fehler">{fehler}</p>}
-        {!liste && !fehler && <p className="gedaempft">Wird gelesen …</p>}
-        {liste?.length === 0 && <p className="gedaempft">Noch ist nichts passiert. Sobald du lernst, steht es hier.</p>}
+        {!liste && !fehler && (
+          <p className="gedaempft">{uebersetze(sprache, "Wird gelesen …", "Loading …")}</p>
+        )}
+        {liste?.length === 0 && (
+          <p className="gedaempft">
+            {uebersetze(
+              sprache,
+              "Noch ist nichts passiert. Sobald du lernst, steht es hier.",
+              "Nothing has happened yet. As soon as you study, it appears here.",
+            )}
+          </p>
+        )}
         {liste && liste.length > 0 && (
           <>
             <FilterLeiste
               name="chronik"
-              optionen={filterOptionen.map((wert) => ({ wert, label: artLabel(wert), anzahl: zaehler[wert] ?? 0 }))}
+              optionen={filterOptionen.map((wert) => ({ wert, label: artLabel(wert, sprache), anzahl: zaehler[wert] ?? 0 }))}
               wahl={artFilter}
               onWahl={setArtFilter}
-              wahlLabel="Chronik nach Art filtern"
+              wahlLabel={uebersetze(sprache, "Chronik nach Art filtern", "Filter activity by type")}
               suche={suche}
               onSuche={setSuche}
-              sucheLabel="Chronik durchsuchen"
-              platzhalter="Suchen …"
+              sucheLabel={uebersetze(sprache, "Chronik durchsuchen", "Search activity")}
+              platzhalter={uebersetze(sprache, "Suchen …", "Search …")}
               sucheRef={sucheRef}
             />
 
             {gefiltert.length === 0 ? (
               <FilterLeerZustand
                 name="chronik"
-                was="Treffer"
+                was={uebersetze(sprache, "Treffer", "matches")}
                 suche={suche}
-                filter={artFilter === "alle" ? undefined : artLabel(artFilter)}
+                filter={artFilter === "alle" ? undefined : artLabel(artFilter, sprache)}
                 onZuruecksetzen={setzeZurueck}
               />
             ) : (
               tage.map((t) => (
-                <section key={t.tag} className="chronik-tag" aria-label={tagTitel(t.tag, jetzt)}>
-                  <h3 className="etikett">{tagTitel(t.tag, jetzt)}</h3>
+                <section key={t.tag} className="chronik-tag" aria-label={tagTitelLokal(t.tag, jetzt, sprache)}>
+                  <h3 className="etikett">{tagTitelLokal(t.tag, jetzt, sprache)}</h3>
                   <ul className="chronik-liste">
                     {t.eintraege.map((e, i) => (
-                      <Zeile key={`${e.t}-${e.art}-${i}`} e={e} onZiel={onZiel} />
+                      <Zeile key={`${e.t}-${e.art}-${i}`} e={e} onZiel={onZiel} sprache={sprache} />
                     ))}
                   </ul>
                 </section>

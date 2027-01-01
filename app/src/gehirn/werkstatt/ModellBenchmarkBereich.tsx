@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
+import { uebersetze, useAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import { modellwahlApi, type FreiModell, type FreiWahl } from "../../tutor/frei/modellwahl.platz";
 import { ModellAuswahl } from "../../tutor/ModellAuswahl";
 import { hatTauriBackend } from "./kalibrierungStore";
@@ -46,22 +47,25 @@ export interface BenchmarkLaufAnfrage {
   label?: string;
 }
 
-const KATEGORIE_TEXT: Record<BenchmarkKategorie, string> = {
-  bestaetigung: "Bestätigung (low)",
-  lernfrage: "Lernfrage (medium)",
-  herleitung: "Herleitung (high)",
-  no_spoiler: "No-Spoiler",
-  whiteboard: "Whiteboard",
-  ehrlichkeit: "Fehlendes Skript",
+const KATEGORIE_TEXT: Record<BenchmarkKategorie, { de: string; en: string }> = {
+  bestaetigung: { de: "Bestätigung (low)", en: "Confirmation (low)" },
+  lernfrage: { de: "Lernfrage (medium)", en: "Study question (medium)" },
+  herleitung: { de: "Herleitung (high)", en: "Derivation (high)" },
+  no_spoiler: { de: "No-Spoiler", en: "No-Spoiler" },
+  whiteboard: { de: "Whiteboard", en: "Whiteboard" },
+  ehrlichkeit: { de: "Fehlendes Skript", en: "Missing notes" },
 };
 
 const LADE_VERZOEGERUNG_MS = 200;
 
 const formatMs = (ms: number) => `${Math.round(ms)} ms`;
-const formatSek = (ms: number) => `${(ms / 1000).toFixed(2).replace(".", ",")} s`;
-const formatUsd = (usd: number) => `${usd.toFixed(4).replace(".", ",")} $`;
+const formatSek = (ms: number, sprache: AppSprache) =>
+  sprache === "en" ? `${(ms / 1000).toFixed(2)} s` : `${(ms / 1000).toFixed(2).replace(".", ",")} s`;
+const formatUsd = (usd: number, sprache: AppSprache) =>
+  sprache === "en" ? `$${usd.toFixed(4)}` : `${usd.toFixed(4).replace(".", ",")} $`;
 const formatPct = (q: number) => `${Math.round(q * 100)} %`;
-const formatScore = (s: number) => s.toFixed(1).replace(".", ",");
+const formatScore = (s: number, sprache: AppSprache) =>
+  sprache === "en" ? s.toFixed(1) : s.toFixed(1).replace(".", ",");
 const modellKey = (m: FreiModell) => `${m.verbindung}\n${m.modell}`;
 
 async function ladeStandardBenchmark(): Promise<BenchmarkBericht> {
@@ -98,6 +102,7 @@ export function ModellBenchmarkBereich({
   ladeModelle?: () => Promise<FreiWahl | null>;
   starteLauf?: (anfrage: BenchmarkLaufAnfrage) => Promise<BenchmarkBericht>;
 }) {
+  const [sprache] = useAppSprache();
   const [bericht, setBericht] = useState<BenchmarkBericht | null>(null);
   const [modelle, setModelle] = useState<FreiModell[]>([]);
   const [schnellKey, setSchnellKey] = useState("");
@@ -190,22 +195,38 @@ export function ModellBenchmarkBereich({
   const kategorieEintraege = Object.entries(bericht?.kategorien ?? {}) as [BenchmarkKategorie, number][];
 
   return (
-    <section className="cw-karte" aria-label="Modell-Paar-Benchmark (Physik-Gold-Set)">
+    <section
+      className="cw-karte"
+      aria-label={uebersetze(sprache, "Modell-Paar-Benchmark (Physik-Gold-Set)", "Model Pair Benchmark (Physics Gold Set)")}
+    >
       <div className="cw-kopf">
         <div>
           <div className="cw-tags">
-            <span className="cw-pille cw-pille-info">Physik-Gold-Set</span>
+            <span className="cw-pille cw-pille-info">{uebersetze(sprache, "Physik-Gold-Set", "Physics Gold Set")}</span>
             {bericht && bericht.gold_anzahl > 0 && (
-              <span className="cw-pille cw-pille-neutral">{bericht.gold_anzahl} feste Züge</span>
+              <span className="cw-pille cw-pille-neutral">
+                {bericht.gold_anzahl} {uebersetze(sprache, "feste Züge", "fixed turns")}
+              </span>
             )}
             {bericht && bericht.paare.some((p) => p.empfohlen) && (
-              <span className="cw-pille cw-pille-ok">Empfohlen-Siegel vergeben</span>
+              <span className="cw-pille cw-pille-ok">
+                {uebersetze(sprache, "Empfohlen-Siegel vergeben", "Recommended badge awarded")}
+              </span>
             )}
           </div>
-          <h3>Modell-Paar-Benchmark (Tempo, Kosten, Qualität)</h3>
+          <h3>
+            {uebersetze(
+              sprache,
+              "Modell-Paar-Benchmark (Tempo, Kosten, Qualität)",
+              "Model Pair Benchmark (Speed, Cost, Quality)",
+            )}
+          </h3>
           <p className="cw-klein cw-muted">
-            Spielt das feste Physik-Gold-Set über deine Verbindungen ab und wertet TTFT, Gesamtzeit,
-            Kosten, No-Spoiler-Quote sowie Fach- und Werkzeug-Checks deterministisch aus.
+            {uebersetze(
+              sprache,
+              "Spielt das feste Physik-Gold-Set über deine Verbindungen ab und wertet TTFT, Gesamtzeit, Kosten, No-Spoiler-Quote sowie Fach- und Werkzeug-Checks deterministisch aus.",
+              "Runs the fixed Physics Gold Set via your connections and deterministically evaluates TTFT, total time, cost, no-spoiler rate, and subject/tool checks.",
+            )}
           </p>
         </div>
         <div className="cw-aktionen">
@@ -218,27 +239,29 @@ export function ModellBenchmarkBereich({
             }}
             disabled={laedt || laeuft}
           >
-            Neu laden
+            {uebersetze(sprache, "Neu laden", "Reload")}
           </button>
         </div>
       </div>
 
       {kategorieEintraege.length > 0 && (
-        <div className="cw-tags" aria-label="Abdeckung Gold-Set">
+        <div className="cw-tags" aria-label={uebersetze(sprache, "Abdeckung Gold-Set", "Gold set coverage")}>
           {kategorieEintraege.map(([kat, n]) => (
             <span key={kat} className="cw-pille cw-pille-neutral">
-              {KATEGORIE_TEXT[kat] ?? kat}: {n}
+              {KATEGORIE_TEXT[kat] ? uebersetze(sprache, KATEGORIE_TEXT[kat].de, KATEGORIE_TEXT[kat].en) : kat}: {n}
             </span>
           ))}
         </div>
       )}
 
       {modelle.length > 0 && (
-        <div className="cw-assembler-form" aria-label="Modell-Paar messen">
+        <div className="cw-assembler-form" aria-label={uebersetze(sprache, "Modell-Paar messen", "Benchmark model pair")}>
           <label className="cw-feld">
-            <span className="cw-klein cw-muted">Schnelles Modell (low / medium)</span>
+            <span className="cw-klein cw-muted">
+              {uebersetze(sprache, "Schnelles Modell (low / medium)", "Fast model (low / medium)")}
+            </span>
             <ModellAuswahl
-              ariaLabel="Schnelles Modell"
+              ariaLabel={uebersetze(sprache, "Schnelles Modell", "Fast model")}
               modelle={modelle}
               wert={schnellKey}
               disabled={laeuft}
@@ -246,9 +269,11 @@ export function ModellBenchmarkBereich({
             />
           </label>
           <label className="cw-feld">
-            <span className="cw-klein cw-muted">Denker-Modell (high)</span>
+            <span className="cw-klein cw-muted">
+              {uebersetze(sprache, "Denker-Modell (high)", "Thinker model (high)")}
+            </span>
             <ModellAuswahl
-              ariaLabel="Denker-Modell"
+              ariaLabel={uebersetze(sprache, "Denker-Modell", "Thinker model")}
               modelle={modelle}
               wert={denkerKey}
               disabled={laeuft}
@@ -262,7 +287,9 @@ export function ModellBenchmarkBereich({
               onClick={() => void messlaufStarten()}
               disabled={laeuft || laedt || !schnell || !denker}
             >
-              {laeuft ? "Messlauf läuft …" : "Messlauf starten"}
+              {laeuft
+                ? uebersetze(sprache, "Messlauf läuft …", "Running benchmark …")
+                : uebersetze(sprache, "Messlauf starten", "Start benchmark")}
             </button>
           </div>
         </div>
@@ -270,27 +297,33 @@ export function ModellBenchmarkBereich({
 
       {laeuft && (
         <p className="cw-klein cw-muted" role="status" data-testid="benchmark-laufend">
-          Messlauf läuft ({bericht?.gold_anzahl || 18} Gold-Züge) …
+          {sprache === "en"
+            ? `Running benchmark (${bericht?.gold_anzahl || 18} gold turns) …`
+            : `Messlauf läuft (${bericht?.gold_anzahl || 18} Gold-Züge) …`}
         </p>
       )}
 
       {laufFehler && (
         <div className="cw-leer-box" role="alert" data-testid="benchmark-lauf-fehler">
-          <p className="cw-klein">Messlauf fehlgeschlagen: {laufFehler}</p>
+          <p className="cw-klein">
+            {uebersetze(sprache, "Messlauf fehlgeschlagen", "Benchmark run failed")}: {laufFehler}
+          </p>
         </div>
       )}
 
       {laedt && zeigeLaden && (
         <p className="cw-klein cw-muted" role="status" data-testid="benchmark-laden">
-          Benchmark-Ergebnisse werden geladen …
+          {uebersetze(sprache, "Benchmark-Ergebnisse werden geladen …", "Loading benchmark results …")}
         </p>
       )}
 
       {!laedt && fehler && (
         <div className="cw-leer-box" role="alert" data-testid="benchmark-fehler">
-          <p className="cw-klein">Benchmark konnte nicht geladen werden: {fehler}</p>
+          <p className="cw-klein">
+            {uebersetze(sprache, "Benchmark konnte nicht geladen werden", "Could not load benchmark")}: {fehler}
+          </p>
           <button type="button" className="cw-knopf" onClick={() => void lade()}>
-            Erneut laden
+            {uebersetze(sprache, "Erneut laden", "Retry")}
           </button>
         </div>
       )}
@@ -299,12 +332,27 @@ export function ModellBenchmarkBereich({
         <div className="cw-leer-box" data-testid="benchmark-leer">
           <p className="cw-klein">
             {bericht && bericht.gold_anzahl > 0
-              ? `Noch keine Messläufe für die ${bericht.gold_anzahl} Physik-Gold-Züge gespeichert.`
-              : "Noch keine Messläufe vorhanden — in der Desktop-App wird der offene Vault ausgewertet."}
+              ? sprache === "en"
+                ? `No benchmark runs saved yet for the ${bericht.gold_anzahl} Physics Gold turns.`
+                : `Noch keine Messläufe für die ${bericht.gold_anzahl} Physik-Gold-Züge gespeichert.`
+              : uebersetze(
+                  sprache,
+                  "Noch keine Messläufe vorhanden — in der Desktop-App wird der offene Vault ausgewertet.",
+                  "No benchmark runs yet — in the desktop app the open vault is evaluated.",
+                )}
           </p>
           <p className="cw-klein cw-muted">
-            Nächster Schritt: In der Desktop-App ein Modell-Paar wählen und den Messlauf starten
-            (speichert <code>cortex/modell-benchmark.json</code> atomar im Vault).
+            {sprache === "en" ? (
+              <>
+                Next step: Pick a model pair in the desktop app and start the benchmark (saves{" "}
+                <code>cortex/modell-benchmark.json</code> atomically in the vault).
+              </>
+            ) : (
+              <>
+                Nächster Schritt: In der Desktop-App ein Modell-Paar wählen und den Messlauf starten (speichert{" "}
+                <code>cortex/modell-benchmark.json</code> atomar im Vault).
+              </>
+            )}
           </p>
         </div>
       )}
@@ -314,14 +362,14 @@ export function ModellBenchmarkBereich({
           <table className="cw-tabelle">
             <thead>
               <tr>
-                <th>Modell-Paar</th>
-                <th>Läufe</th>
+                <th>{uebersetze(sprache, "Modell-Paar", "Model pair")}</th>
+                <th>{uebersetze(sprache, "Läufe", "Runs")}</th>
                 <th>TTFT</th>
-                <th>Gesamtzeit</th>
-                <th>Kosten</th>
+                <th>{uebersetze(sprache, "Gesamtzeit", "Total time")}</th>
+                <th>{uebersetze(sprache, "Kosten", "Cost")}</th>
                 <th>No-Spoiler</th>
-                <th>Fach &amp; Format</th>
-                <th>Werkzeug</th>
+                <th>{uebersetze(sprache, "Fach & Format", "Subject & Format")}</th>
+                <th>{uebersetze(sprache, "Werkzeug", "Tools")}</th>
                 <th>Score</th>
               </tr>
             </thead>
@@ -331,7 +379,11 @@ export function ModellBenchmarkBereich({
                   <td>
                     <div className="cw-bench-paar">
                       <strong>{p.label}</strong>
-                      {p.empfohlen && <span className="cw-pille cw-pille-ok">✓ Empfohlen</span>}
+                      {p.empfohlen && (
+                        <span className="cw-pille cw-pille-ok">
+                          {uebersetze(sprache, "✓ Empfohlen", "✓ Recommended")}
+                        </span>
+                      )}
                     </div>
                     <span className="cw-klein cw-muted">
                       {p.schnell_modell} + {p.denker_modell}
@@ -342,7 +394,10 @@ export function ModellBenchmarkBereich({
                   </td>
                   <td className="cw-bench-zahl">
                     {p.ttft_avg_ms == null ? (
-                      <span className="cw-muted" title="Kein Streaming für dieses Modell-Paar">
+                      <span
+                        className="cw-muted"
+                        title={uebersetze(sprache, "Kein Streaming für dieses Modell-Paar", "No streaming for this model pair")}
+                      >
                         —
                       </span>
                     ) : (
@@ -354,16 +409,16 @@ export function ModellBenchmarkBereich({
                       </>
                     )}
                   </td>
-                  <td className="cw-bench-zahl">{formatSek(p.gesamt_avg_ms)}</td>
+                  <td className="cw-bench-zahl">{formatSek(p.gesamt_avg_ms, sprache)}</td>
                   <td className="cw-bench-zahl">
-                    <div>{formatUsd(p.kosten_gesamt_usd)}</div>
-                    <span className="cw-klein cw-muted">Ø {formatUsd(p.kosten_schnitt_usd)}</span>
+                    <div>{formatUsd(p.kosten_gesamt_usd, sprache)}</div>
+                    <span className="cw-klein cw-muted">Ø {formatUsd(p.kosten_schnitt_usd, sprache)}</span>
                   </td>
                   <td className="cw-bench-zahl">{formatPct(p.no_spoiler_quote)}</td>
                   <td className="cw-bench-zahl">{formatPct(p.fach_quote)}</td>
                   <td className="cw-bench-zahl">{formatPct(p.werkzeug_quote)}</td>
                   <td className="cw-bench-zahl">
-                    <strong>{formatScore(p.qualitaet_score)}</strong>
+                    <strong>{formatScore(p.qualitaet_score, sprache)}</strong>
                   </td>
                 </tr>
               ))}

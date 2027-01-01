@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { uebersetze, useAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import { VORLAGEN_KATALOG } from "./daten";
 
 type ZielTab = "assembler" | "playbook" | "vorlagen" | "reflector" | "ab";
@@ -839,11 +840,411 @@ function statusPilleKlasse(status: KnotenStatus): string {
   return "cw-pille cw-pille-info";
 }
 
+function statusLabel(status: KnotenStatus, sprache: AppSprache): string {
+  if (sprache !== "en") return status;
+  if (status === "Im Code") return "In code";
+  if (status === "Im Plan") return "Planned";
+  return "Partial";
+}
+
+const SPALTEN_LABELS_EN: readonly string[] = [
+  "COLUMN 1 · INPUT & 6 MEMORIES",
+  "COLUMN 2 · CODE BEFORE AI",
+  "COLUMN 3 · STUDY SESSION",
+  "COLUMN 4 · ACTIVE TURN",
+  "FEEDBACK LOOP · BACKGROUND MAINTENANCE (AFTER COMPLETION)",
+];
+
+const KANTE_LABEL_EN: Record<string, string> = {
+  "< 3.000 Token": "< 3,000 tokens",
+  "Sweller: normal": "Sweller: normal",
+  "Sweller: stark geführt": "Sweller: high guidance",
+  "Kompakt · Skript": "Compact · Notes",
+  "Schritt 5": "Step 5",
+  "Nach Abschluss": "After completion",
+  Befunde: "Findings",
+  "Auto · G3–G5 (+ Undo)": "Auto · G3–G5 (+ Undo)",
+  "OK nötig": "Approval needed",
+  "G1 / G2 nur mit OK 🔒": "G1 / G2 only with OK 🔒",
+};
+
+const GEDAECHTNIS_KARTEN_EN: Record<CortexId, { titel: string; sub: string }> = {
+  g1: { titel: "G1 Gold Core 🔒", sub: "5-Question · Repo" },
+  g2: { titel: `G2 Templates (${VORLAGEN_KATALOG.length})`, sub: "Top-3 · HTML" },
+  g3: { titel: "G3 Style & Model", sub: "per model ID (Sonnet / Opus / Flash)" },
+  g4: { titel: "G4 Subject Cortex", sub: "Optics / Analysis III" },
+  g5: { titel: "G5 Mastery (Logs)", sub: "cortex_frage" },
+  g6: { titel: "G6 Maintenance Log", sub: "Undo & Diffs" },
+};
+
+const SZENARIEN_EN: Record<
+  string,
+  { titel: string; akteur: string; beschreibung: string; startHinweis?: string; assemblerHinweis?: string }
+> = {
+  alle: {
+    titel: "All paths",
+    akteur: "Full architecture (1a → 5c)",
+    beschreibung:
+      "Shows the complete 90° data flow including involved AI models from input & memories (G1–G6) via Rust assembler, Tutor AI, sandbox, and active turn to background maintenance. Click any box to enlarge it in place.",
+  },
+  "auto-optik": {
+    titel: "Auto · Optics",
+    akteur: "Auto → G5 (mastered) → Sweller normal → Tile & Check",
+    beschreibung:
+      "Standard Optics lesson: Rust assembler pulls only Optics rules (G4), style (G3), mastery (G5), and Top-3 templates (G2). Tutor runs the 5 questions, builds the tile in the sandbox, and Rust check logs wb_interaktion straight into G5.",
+    startHinweis: "Auto · Subject: Optics (Brewster)",
+    assemblerHinweis: "Auto → Sweller normal from G5",
+  },
+  "auto-ana3": {
+    titel: "Auto · Analysis III (Stuck)",
+    akteur: "G5 reports 7-day stuck item → Sweller high guidance",
+    beschreibung:
+      "G5 reports open 7-day stuck items in Analysis III: the Rust assembler automatically switches to high guidance (small steps, prediction stop before calculation) — with no manual toggle.",
+    startHinweis: "Auto · Analysis III (stuck in G5)",
+    assemblerHinweis: "7-day stuck → Sweller high guidance",
+  },
+  knapp: {
+    titel: "Manual “Concise & Exact Notes”",
+    akteur: "Override: Concise + Exact Notes → this session only",
+    beschreibung:
+      "You manually set Depth = Concise & Notes = Exact. The session override supersedes Auto in the Rust assembler for this session only — G1 (Gold Core) and G3/G5 stay completely untouched.",
+    startHinweis: "Override: Concise + Exact Notes",
+    assemblerHinweis: "Override: Concise + Exact Notes",
+  },
+  abschluss: {
+    titel: "After completion (Reflector → Curator)",
+    akteur: "G5 logs → Reflector → Curator (Auto G3–G5 / OK G1–G2)",
+    beschreibung:
+      "After the session ends, Reflector reads your G5 logs & stuck items. Curator splits cleanly at the T-junction: personal updates (G3–G5) run automatically with 1-click undo in G6 — only G1/G2 ask for your approval.",
+  },
+};
+
+type KnotenDetailEn = {
+  gruppe: string;
+  modellHinweis?: string;
+  titel: string;
+  untertitel: string;
+  erklaerung: string;
+  zielLabel?: string;
+  befehle: readonly { schritt: string; wer: string; ziel: string; wirkung: string }[];
+};
+
+const KNOTEN_DETAILS_EN: Record<string, KnotenDetailEn> = {
+  start: {
+    gruppe: "Column 1 · Input",
+    modellHinweis: "Model selection per session (Sonnet / Opus / Gemini Pro)",
+    titel: "1a. You & Settings",
+    untertitel: "Depth: Auto / Concise · Notes: Auto / Exact · Model · Lesson / Question / PDF",
+    erklaerung:
+      "Every run starts here including your model choice (e.g. Claude Sonnet / Opus or Gemini Pro). Default is Auto — a manual override (e.g. ‘Concise & Exact Notes’) applies only to this session and never modifies G1 (Gold Core) or G3/G5.",
+    befehle: [
+      {
+        schritt: "Start",
+        wer: "You → App",
+        ziel: "Rust Assembler",
+        wirkung: "Passes your request including model choice deterministically to the Rust core (no LLM call yet).",
+      },
+    ],
+    zielLabel: "Test in Live Assembler",
+  },
+  g1: {
+    gruppe: "Column 1 · 6 Memories",
+    titel: "G1 Gold Core 🔒 (fixed · Repo)",
+    untertitel: "5-Question Core, Hint Ladder & Step-5 Rules",
+    erklaerung:
+      "Immutable pedagogical guardrails stored in the repo. No session override and no background Curator may change G1 without your explicit approval.",
+    befehle: [
+      {
+        schritt: "Read",
+        wer: "Assembler → G1",
+        ziel: "TutorBriefing",
+        wirkung: "Provides core pedagogy consistently on every run.",
+      },
+    ],
+    zielLabel: "Open Rules & Playbook",
+  },
+  g2: {
+    gruppe: "Column 1 · 6 Memories",
+    titel: `G2 Templates (${VORLAGEN_KATALOG.length} types · Repo)`,
+    untertitel: "Top-3 router + wb_probe-verified reference HTML",
+    erklaerung: `${VORLAGEN_KATALOG.length} verified explainer tile types with // ANPASSEN: markers. The assembler pre-selects 3 matching candidates; the tutor loads the exact HTML via erklaer_vorlagen(key).`,
+    befehle: [
+      {
+        schritt: "Routing",
+        wer: "Assembler → G2",
+        ziel: "TutorBriefing.vorlagen[3]",
+        wirkung: "Deterministically limits selection to 3 matching candidates.",
+      },
+      {
+        schritt: "Fetch",
+        wer: "Tutor → G2",
+        ziel: "Tile build",
+        wirkung: "Returns the full reference HTML of the chosen template.",
+      },
+    ],
+    zielLabel: "Open Template Catalog",
+  },
+  g3: {
+    gruppe: "Column 1 · 6 Memories",
+    modellHinweis: "per model ID (Sonnet / Opus / Flash)",
+    titel: "G3 Style & Model (Vault)",
+    untertitel: "Personal preferences · per model ID (Sonnet / Opus / Flash)",
+    erklaerung:
+      "Your personal study preferences (e.g. examples, pace) plus targeted corrections per model ID (Sonnet / Opus / Flash / Pro). Grows quietly via curator_auto_apply with 1-click undo.",
+    befehle: [
+      {
+        schritt: "Read",
+        wer: "Assembler → G3",
+        ziel: "TutorBriefing.deltas",
+        wirkung: "Loads only rules for your profile & active language model.",
+      },
+    ],
+    zielLabel: "Open A/B Training",
+  },
+  g4: {
+    gruppe: "Column 1 · 6 Memories",
+    titel: "G4 Subject Cortex (Vault)",
+    untertitel: "Optics / Analysis III / QM subject rules & notations",
+    erklaerung:
+      "Subject-specific conventions, common pitfalls, and lecture-note notations — strictly filtered by subject. Other subjects cost zero tokens.",
+    befehle: [
+      {
+        schritt: "Read",
+        wer: "Assembler → G4",
+        ziel: "TutorBriefing.deltas",
+        wirkung: "Injects only subject-relevant notations & pitfalls.",
+      },
+    ],
+    zielLabel: "Open Subject Rules",
+  },
+  g5: {
+    gruppe: "Column 1 · 6 Memories",
+    titel: "G5 Mastery (Logs · Vault)",
+    untertitel: "cortex_frage(vault, thema) + wb_interaktion",
+    erklaerung:
+      "Stores per topic what is mastered, what is missing, 7-day stuck items, and all wb_interaktion entries from Rust check. Drives the Sweller level in Auto mode and gives Reflector real evidence.",
+    befehle: [
+      {
+        schritt: "Query",
+        wer: "Assembler / Tutor → G5",
+        ziel: "Sweller Auto & Diagnosis",
+        wirkung: "Computes live how strongly the tutor should guide or shorten.",
+      },
+      {
+        schritt: "Write",
+        wer: "Rust Check → G5",
+        ziel: "sitzungen/*.jsonl",
+        wirkung: "Saves every solved or missed tile task immediately to G5.",
+      },
+    ],
+    zielLabel: "Inspect G5 in Assembler",
+  },
+  g6: {
+    gruppe: "Column 1 · 6 Memories",
+    titel: "G6 Maintenance Log (Vault)",
+    untertitel: "Audit log, 1-click undo & open G1/G2 diffs",
+    erklaerung:
+      "Complete history of all automatic G3/G4 changes including before/after snapshots for 1-click undo, plus the approval queue for G1/G2 proposals.",
+    befehle: [
+      {
+        schritt: "Log",
+        wer: "Curator → G6",
+        ziel: "vault/pflege/*.jsonl",
+        wirkung: "Makes every background learning step 100% transparent and reversible.",
+      },
+    ],
+    zielLabel: "Open Maintenance Log",
+  },
+  assembler: {
+    gruppe: "Column 2 · Code before AI",
+    titel: "2. Rust Assembler (< 3,000 tokens)",
+    untertitel: "Runs BEFORE the Tutor · Auto → Sweller from G5 · Manual → Override",
+    erklaerung:
+      "Code before AI: Instead of dumping all files blindly into the prompt, Rust pulls only the active snippets from G1–G5 before token 1, computes the Sweller guidance level (or applies your session override), and routes exactly 3 templates from G2.",
+    befehle: [
+      {
+        schritt: "1a → G1",
+        wer: "Assembler → G1",
+        ziel: "anleitung.rs (Repo)",
+        wirkung: "Loads 5-Question Core, hint ladder & Step-5 selection rule.",
+      },
+      {
+        schritt: "1b → G5",
+        wer: "Assembler → G5",
+        ziel: "frage.rs (sitzungen/*.jsonl)",
+        wirkung: "Computes mastered / missing / 7-day stuck → controls Sweller level in Auto.",
+      },
+      {
+        schritt: "1c → G3/G4",
+        wer: "Assembler → G3 & G4",
+        ziel: "erfahrungen.rs + lernregeln/*.jsonl",
+        wirkung: "Pulls subject rules, personal style & concrete model ID.",
+      },
+      {
+        schritt: "1d → G2",
+        wer: "Assembler → G2",
+        ziel: "erklaer/vorlagen/*.html",
+        wirkung: "Deterministically picks 3 wb_probe-verified reference templates.",
+      },
+    ],
+    zielLabel: "Open Live Assembler",
+  },
+  tutor: {
+    gruppe: "Column 3 · Study Session",
+    modellHinweis: "Claude Sonnet / Opus · Gemini Pro",
+    titel: "3. Tutor AI & 5-Question Loop",
+    untertitel: "Active Tutor LLM · 1 Diagnose · 2 Guide · 3 Form · 4 Minimal · 5 Active",
+    erklaerung:
+      "The selected strong tutor model (e.g. Claude Sonnet / Opus or Gemini Pro) works through the 5-Question thinking loop using the compact assembler briefing (< 3,000 tokens). On follow-ups it calls cortex_frage (G5) and erklaer_vorlagen (G2) and builds the tile via erklaer_bauen.",
+    befehle: [
+      {
+        schritt: "Question 1",
+        wer: "Tutor → G5",
+        ziel: "G5 Mastery",
+        wirkung: "Checks on topic switch what is already mastered and where stuck items are.",
+      },
+      {
+        schritt: "Questions 2–3",
+        wer: "Tutor → G2",
+        ziel: "G2 Templates",
+        wirkung: "Loads the reference HTML of the chosen Top-3 template including // ANPASSEN:.",
+      },
+      {
+        schritt: "Questions 4–5",
+        wer: "Tutor → Sandbox",
+        ziel: "3b. Explainer Tile Sandbox",
+        wirkung: "Builds a 1-idea tile with an active Step-5 task and guides live through steps.",
+      },
+    ],
+    zielLabel: "Open 5-Question Core",
+  },
+  sandbox: {
+    gruppe: "Column 3 · Study Session",
+    titel: "3b. Explainer Tile Sandbox",
+    untertitel: "wb_probe verifies HTML · Tile + points above tutor chat",
+    erklaerung:
+      "Probes every built tile invisibly in an isolated frame (overlap, KaTeX, data-teil, sliders) and reports user inputs live via stand.",
+    befehle: [
+      {
+        schritt: "Build check",
+        wer: "App → Rust Core",
+        ziel: "erklaer::pruefe_drehbuch",
+        wirkung: "Finds overlaps, KaTeX errors & inventories all data-teil and sliders.",
+      },
+      {
+        schritt: "Live sync",
+        wer: "Sandbox → Step 5",
+        ziel: "4. You: Active Turn & Check",
+        wirkung: "Locks sliders during prediction stop and sends readings to Rust check.",
+      },
+    ],
+    zielLabel: "Test interactive tiles",
+  },
+  zug: {
+    gruppe: "Column 4 · Active Turn & Feedback",
+    titel: "4. You: Active Turn & Check",
+    untertitel: "Slider / Prediction / Gap · pruefe_regler_aufgabe in Rust → G5",
+    erklaerung:
+      "Instead of reading passively, you solve a short, concrete Step-5 task right on the tile. Rust checks deterministically against wb_probe (no LLM guessing!) and writes wb_interaktion straight into G5.",
+    befehle: [
+      {
+        schritt: "Check",
+        wer: "Rust Core",
+        ziel: "You + Tutor",
+        wirkung: "Reports exact ‘hit’, ‘too_low’, or ‘too_high’ with attempt counter.",
+      },
+      {
+        schritt: "Log writeback",
+        wer: "Rust Core → G5",
+        ziel: "sitzungen/*.jsonl (G5)",
+        wirkung: "Updates G5 immediately — including during later reviews.",
+      },
+    ],
+    zielLabel: "Try Rust Check",
+  },
+  reflector: {
+    gruppe: "Feedback Loop · Background AI",
+    modellHinweis: "Background AI: Flash / Haiku",
+    titel: "5a. Reflector (Background AI)",
+    untertitel: "Fast background model (Flash / Haiku) · Reads logs, stuck items & feedback",
+    erklaerung:
+      "Runs only after a session ends on a fast, low-cost background model (Gemini Flash / Claude Haiku — never during live chat). Analyzes your G5 logs, 7-day stuck items, wb_interaktion, and ratings, distilling patterns into clear findings for Curator.",
+    befehle: [
+      {
+        schritt: "Analysis",
+        wer: "Reflector ← G5",
+        ziel: "5b. Curator",
+        wirkung: "Condenses raw logs & feedback via Flash / Haiku into clear learning hypotheses.",
+      },
+    ],
+    zielLabel: "Open Reflector run",
+  },
+  curator: {
+    gruppe: "Feedback Loop · Background AI",
+    modellHinweis: "Code budget check + Diff model",
+    titel: "5b. Curator (Delta Diff)",
+    untertitel: "Code budget check + Diff model · T-junction: Auto (G3–G5) vs. Approval (G1/G2)",
+    erklaerung:
+      "Combines a deterministic code budget check with a compact diff model. Clear safety boundary: personal and subject deltas (G3–G5) are applied automatically with an undo snapshot in G6. Gold Core (G1) and repo templates (G2) always create an approval request for you.",
+    befehle: [
+      {
+        schritt: "Auto · G3–G5",
+        wer: "Curator → G3 / G4 / G6",
+        ziel: "Vault + G6 Undo Log",
+        wirkung: "Active immediately, visible in the log, and reversible via 1-click undo.",
+      },
+      {
+        schritt: "Approval 🔒",
+        wer: "Curator → You (5c)",
+        ziel: "5c. You: Approval (G1/G2 only)",
+        wirkung: "Never automatic — only after you explicitly click ‘Apply’.",
+      },
+    ],
+    zielLabel: "Open Curator & Requests",
+  },
+  "dein-ok": {
+    gruppe: "Feedback Loop · Approval",
+    titel: "5c. You: Approval (Gold Core / Templates only)",
+    untertitel: "Only G1/G2 ask you · Personal deltas run automatically + Undo",
+    erklaerung:
+      "You stay undisturbed day-to-day: personal deltas (G3–G5) run silently with 1-click undo in G6. Changes to Gold Core (G1) or repo templates (G2) never land without your OK.",
+    befehle: [
+      {
+        schritt: "Approval",
+        wer: "You → G1 / G2",
+        ziel: "G1/G2 (Repo) or G6 Undo",
+        wirkung: "Approves verified Gold diffs or reverts an auto-delta in 1 click.",
+      },
+    ],
+    zielLabel: "Review requests",
+  },
+};
+
+function lokalisiereKnoten(detail: KnotenDetail, sprache: AppSprache): KnotenDetail {
+  if (sprache !== "en") return detail;
+  const en = KNOTEN_DETAILS_EN[detail.id];
+  if (!en) return detail;
+  return {
+    ...detail,
+    gruppe: en.gruppe,
+    modellHinweis: en.modellHinweis ?? detail.modellHinweis,
+    titel: en.titel,
+    untertitel: en.untertitel,
+    erklaerung: en.erklaerung,
+    zielLabel: en.zielLabel ?? detail.zielLabel,
+    befehle: detail.befehle.map((b, i) => {
+      const bEn = en.befehle[i];
+      return bEn ? { ...b, ...bEn } : b;
+    }),
+  };
+}
+
 interface Props {
   onWechsleTab: (tab: ZielTab) => void;
 }
 
 export function WhiteboardTab({ onWechsleTab }: Props) {
+  const [sprache] = useAppSprache();
   const [szenarioId, setSzenarioId] = useState<string>("alle");
   const [auswahlId, setAuswahlId] = useState<string | null>(null);
   const [vollbild, setVollbild] = useState<boolean>(false);
@@ -982,8 +1383,11 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
     };
   }, []);
 
-  const szenario = SZENARIEN.find((s) => s.id === szenarioId) ?? SZENARIEN[0];
-  const ausgewaehlt = auswahlId ? (KNOTEN_DETAILS[auswahlId] ?? null) : null;
+  const szenarioRoh = SZENARIEN.find((s) => s.id === szenarioId) ?? SZENARIEN[0];
+  const szenarioEn = sprache === "en" ? SZENARIEN_EN[szenarioRoh.id] : undefined;
+  const szenario: FlowSzenario = szenarioEn ? { ...szenarioRoh, ...szenarioEn } : szenarioRoh;
+  const ausgewaehltRoh = auswahlId ? (KNOTEN_DETAILS[auswahlId] ?? null) : null;
+  const ausgewaehlt = ausgewaehltRoh ? lokalisiereKnoten(ausgewaehltRoh, sprache) : null;
   const ausgewaehltTon: AkzentTon = ausgewaehlt ? (KNOTEN_TON[ausgewaehlt.id] ?? "accent") : "accent";
 
   function waehleKnoten(id: string) {
@@ -1082,10 +1486,20 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
     <div className="cw-hflow-kopf">
       <div className="cw-zeile-abstand">
         <div>
-          <strong>Cortex-Flowchart (90°-Architektur · G1–G6 → Assembler → Tutor → Check → Pflege)</strong>
+          <strong>
+            {uebersetze(
+              sprache,
+              "Cortex-Flowchart (90°-Architektur · G1–G6 → Assembler → Tutor → Check → Pflege)",
+              "Cortex Flowchart (90° Architecture · G1–G6 → Assembler → Tutor → Check → Maintenance)",
+            )}
+          </strong>
           {!vollbild && (
             <div className="cw-klein cw-muted">
-              Ziehen zum Verschieben, Mausrad zum Zoomen (45–160 %) — Klick auf jede Box (inkl. G1–G6) vergrößert sie direkt vor Ort mit Modellen, Befehlen &amp; Code-Pfaden.
+              {uebersetze(
+                sprache,
+                "Ziehen zum Verschieben, Mausrad zum Zoomen (45–160 %) — Klick auf jede Box (inkl. G1–G6) vergrößert sie direkt vor Ort mit Modellen, Befehlen & Code-Pfaden.",
+                "Drag to pan, scroll to zoom (45–160%) — click any box (incl. G1–G6) to enlarge it in place with models, commands & code paths.",
+              )}
             </div>
           )}
         </div>
@@ -1093,24 +1507,29 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
           <button
             type="button"
             className="cw-mini-knopf"
-            aria-label="Verkleinern"
+            aria-label={uebersetze(sprache, "Verkleinern", "Zoom out")}
             onClick={() => zoomeUmMitte(zoom - 0.12)}
           >
             −
           </button>
-          <button type="button" className="cw-mini-knopf cw-hflow-zoom-wert" title="Auf 100 % zurücksetzen" onClick={setzeHundertProzent}>
+          <button
+            type="button"
+            className="cw-mini-knopf cw-hflow-zoom-wert"
+            title={uebersetze(sprache, "Auf 100 % zurücksetzen", "Reset to 100%")}
+            onClick={setzeHundertProzent}
+          >
             {Math.round(zoom * 100)} %
           </button>
           <button
             type="button"
             className="cw-mini-knopf"
-            aria-label="Vergrößern"
+            aria-label={uebersetze(sprache, "Vergrößern", "Zoom in")}
             onClick={() => zoomeUmMitte(zoom + 0.12)}
           >
             +
           </button>
           <button type="button" className="cw-mini-knopf" onClick={allesSehen}>
-            Alles sehen
+            {uebersetze(sprache, "Alles sehen", "Fit all")}
           </button>
           <button
             type="button"
@@ -1118,17 +1537,18 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
             onClick={() => setVollbild((v) => !v)}
           >
             {vollbild ? (
-              "✕ Vollbild schließen"
+              uebersetze(sprache, "✕ Vollbild schließen", "✕ Close fullscreen")
             ) : (
               <>
-                ⛶ Vollbild<span className="cw-hflow-sr"> Großansicht</span>
+                {uebersetze(sprache, "⛶ Vollbild", "⛶ Fullscreen")}
+                <span className="cw-hflow-sr">{uebersetze(sprache, " Großansicht", " Expanded view")}</span>
               </>
             )}
           </button>
         </div>
       </div>
 
-      <div className="cw-tags" role="group" aria-label="Flow-Szenario wählen">
+      <div className="cw-tags" role="group" aria-label={uebersetze(sprache, "Flow-Szenario wählen", "Choose flow scenario")}>
         {SZENARIEN.map((s) => (
           <button
             key={s.id}
@@ -1136,7 +1556,7 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
             className={`cw-filter-chip${szenarioId === s.id ? " aktiv" : ""}`}
             onClick={() => setSzenarioId(s.id)}
           >
-            {s.titel}
+            {sprache === "en" ? (SZENARIEN_EN[s.id]?.titel ?? s.titel) : s.titel}
           </button>
         ))}
       </div>
@@ -1154,7 +1574,7 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
       ref={buehneRef}
       className={`cw-hflow-buehne${vollbild ? " voll" : ""}${zieht ? " zieht" : ""}`}
       role="region"
-      aria-label="Interaktiver 90°-Flowchart-Canvas"
+      aria-label={uebersetze(sprache, "Interaktiver 90°-Flowchart-Canvas", "Interactive 90° flowchart canvas")}
       onMouseDown={starteZiehen}
       onClick={handleBuehneKlick}
     >
@@ -1167,14 +1587,14 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
         }}
       >
         {/* Spalten-Beschriftungen in freien Rändern */}
-        {SPALTEN_LABELS.map((sp) => (
+        {SPALTEN_LABELS.map((sp, i) => (
           <span
             key={sp.text}
             className="cw-hflow-spalte-label"
             style={{ left: sp.x, top: sp.y }}
             aria-hidden="true"
           >
-            {sp.text}
+            {sprache === "en" ? (SPALTEN_LABELS_EN[i] ?? sp.text) : sp.text}
           </span>
         ))}
 
@@ -1263,7 +1683,8 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
         {/* Schicht 1b: Kanten-Pillen in freien Kanälen */}
         {KANTEN.filter((k) => k.label && k.labelX !== undefined && k.labelY !== undefined).map((k) => {
           const aktiv = istKanteAktiv(k.id);
-          const text = k.labelOverride?.[szenario.id] ?? k.label!;
+          const textRoh = k.labelOverride?.[szenario.id] ?? k.label!;
+          const text = sprache === "en" ? (KANTE_LABEL_EN[textRoh] ?? textRoh) : textRoh;
           return (
             <span
               key={`pill-${k.id}`}
@@ -1285,21 +1706,21 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
           onClick={() => waehleKnoten("start")}
         >
           <div className="cw-hflow-box-tags">
-            <span className="cw-hflow-badge cw-hflow-badge-ok">▶ START HIER</span>
-            <span className="cw-hflow-badge">Sitzung</span>
+            <span className="cw-hflow-badge cw-hflow-badge-ok">{uebersetze(sprache, "▶ START HIER", "▶ START HERE")}</span>
+            <span className="cw-hflow-badge">{uebersetze(sprache, "Sitzung", "Session")}</span>
           </div>
-          <strong className="cw-hflow-box-titel">1a. Du &amp; Einstellungen</strong>
+          <strong className="cw-hflow-box-titel">{uebersetze(sprache, "1a. Du & Einstellungen", "1a. You & Settings")}</strong>
           <ul className="cw-hflow-box-liste">
-            <li>Tiefe: Auto / Knapp · Skript: Auto / Genau</li>
-            <li>Modellwahl (Sonnet / Opus / Gemini Pro)</li>
-            <li>Lektion / Frage / PDF (nur Sitzung)</li>
+            <li>{uebersetze(sprache, "Tiefe: Auto / Knapp · Skript: Auto / Genau", "Depth: Auto / Concise · Notes: Auto / Exact")}</li>
+            <li>{uebersetze(sprache, "Modellwahl (Sonnet / Opus / Gemini Pro)", "Model choice (Sonnet / Opus / Gemini Pro)")}</li>
+            <li>{uebersetze(sprache, "Lektion / Frage / PDF (nur Sitzung)", "Lesson / Question / PDF (session only)")}</li>
           </ul>
           {szenario.startHinweis && <span className="cw-hflow-box-hinweis">{szenario.startHinweis}</span>}
         </button>
 
         {/* 1b. Die 6 Gedächtnisse (G1–G6) */}
         <section
-          aria-label="1b. Die 6 Gedächtnisse (G1–G6)"
+          aria-label={uebersetze(sprache, "1b. Die 6 Gedächtnisse (G1–G6)", "1b. The 6 Memories (G1–G6)")}
           className={`cw-hflow-gruppe cw-hflow-ton-ok${istGedaechtnisAktiv ? " aktiv" : " leise"}`}
           style={{
             left: RECTS.gedaechtnisse.x,
@@ -1309,13 +1730,14 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
           }}
         >
           <div className="cw-hflow-gruppe-kopf">
-            <strong className="cw-hflow-box-titel">1b. Die 6 Gedächtnisse (G1–G6)</strong>
-            <span className="cw-hflow-gruppe-sub">Klick = Vergrößern</span>
+            <strong className="cw-hflow-box-titel">{uebersetze(sprache, "1b. Die 6 Gedächtnisse (G1–G6)", "1b. The 6 Memories (G1–G6)")}</strong>
+            <span className="cw-hflow-gruppe-sub">{uebersetze(sprache, "Klick = Vergrößern", "Click = Enlarge")}</span>
           </div>
           <div className="cw-hflow-mem-grid">
             {GEDAECHTNIS_KARTEN.map((g) => {
               const aktiv = istKnotenAktiv(g.id);
               const fokus = auswahlId === g.id;
+              const gEn = sprache === "en" ? GEDAECHTNIS_KARTEN_EN[g.id] : undefined;
               return (
                 <button
                   key={g.id}
@@ -1325,9 +1747,9 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
                 >
                   <span className="cw-hflow-mem-kopf">
                     <span className={`cw-c3d-dot cw-c3d-dot-${g.id}`} aria-hidden="true" />
-                    <strong className="cw-hflow-mem-titel">{g.titel}</strong>
+                    <strong className="cw-hflow-mem-titel">{gEn?.titel ?? g.titel}</strong>
                   </span>
-                  <span className="cw-hflow-mem-sub">{g.sub}</span>
+                  <span className="cw-hflow-mem-sub">{gEn?.sub ?? g.sub}</span>
                 </button>
               );
             })}
@@ -1342,16 +1764,16 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
           onClick={() => waehleKnoten("assembler")}
         >
           <div className="cw-hflow-box-tags">
-            <span className="cw-hflow-badge cw-hflow-badge-x1">Code vor KI</span>
+            <span className="cw-hflow-badge cw-hflow-badge-x1">{uebersetze(sprache, "Code vor KI", "Code before AI")}</span>
             <span className="cw-hflow-badge">Rust</span>
           </div>
-          <strong className="cw-hflow-box-titel">2. Rust-Assembler</strong>
-          <span className="cw-hflow-box-sub">Läuft VOR dem Tutor:</span>
+          <strong className="cw-hflow-box-titel">{uebersetze(sprache, "2. Rust-Assembler", "2. Rust Assembler")}</strong>
+          <span className="cw-hflow-box-sub">{uebersetze(sprache, "Läuft VOR dem Tutor:", "Runs BEFORE the Tutor:")}</span>
           <ul className="cw-hflow-box-liste">
-            <li>Auto → Sweller aus G5</li>
-            <li>Manuell → Override</li>
-            <li>Briefing &lt; 3.000 Token</li>
-            <li>Top-3-Vorlagen aus G2</li>
+            <li>{uebersetze(sprache, "Auto → Sweller aus G5", "Auto → Sweller from G5")}</li>
+            <li>{uebersetze(sprache, "Manuell → Override", "Manual → Override")}</li>
+            <li>{uebersetze(sprache, "Briefing < 3.000 Token", "Briefing < 3,000 tokens")}</li>
+            <li>{uebersetze(sprache, "Top-3-Vorlagen aus G2", "Top-3 templates from G2")}</li>
           </ul>
           {szenario.assemblerHinweis && <span className="cw-hflow-box-hinweis">{szenario.assemblerHinweis}</span>}
         </button>
@@ -1364,16 +1786,18 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
           onClick={() => waehleKnoten("tutor")}
         >
           <div className="cw-hflow-box-tags">
-            <span className="cw-hflow-badge cw-hflow-badge-x5">Lernstunde</span>
+            <span className="cw-hflow-badge cw-hflow-badge-x5">{uebersetze(sprache, "Lernstunde", "Study session")}</span>
             <span className="cw-hflow-badge">Generator</span>
           </div>
-          <strong className="cw-hflow-box-titel">3. Tutor-KI &amp; 5-Fragen-Loop</strong>
+          <strong className="cw-hflow-box-titel">{uebersetze(sprache, "3. Tutor-KI & 5-Fragen-Loop", "3. Tutor AI & 5-Question Loop")}</strong>
           <span className="cw-hflow-modell-pill cw-hflow-modell-x5">Claude Sonnet / Opus · Gemini Pro</span>
-          <span className="cw-hflow-box-sub">1 Diagnose · 2 Führung · 3 Form · 4 Minimal · 5 Aktiv</span>
+          <span className="cw-hflow-box-sub">
+            {uebersetze(sprache, "1 Diagnose · 2 Führung · 3 Form · 4 Minimal · 5 Aktiv", "1 Diagnose · 2 Guide · 3 Form · 4 Minimal · 5 Active")}
+          </span>
           <ul className="cw-hflow-box-liste">
-            <li>Ruft cortex_frage(vault, thema)</li>
-            <li>Lädt erklaer_vorlagen &amp; baut Kachel</li>
-            <li>(G1 &amp; G3 bleiben unberührt)</li>
+            <li>{uebersetze(sprache, "Ruft cortex_frage(vault, thema)", "Calls cortex_frage(vault, thema)")}</li>
+            <li>{uebersetze(sprache, "Lädt erklaer_vorlagen & baut Kachel", "Loads erklaer_vorlagen & builds tile")}</li>
+            <li>{uebersetze(sprache, "(G1 & G3 bleiben unberührt)", "(G1 & G3 stay untouched)")}</li>
           </ul>
         </button>
 
@@ -1385,13 +1809,13 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
           onClick={() => waehleKnoten("sandbox")}
         >
           <div className="cw-hflow-box-tags">
-            <span className="cw-hflow-badge cw-hflow-badge-ok">Im Code</span>
+            <span className="cw-hflow-badge cw-hflow-badge-ok">{uebersetze(sprache, "Im Code", "In code")}</span>
             <span className="cw-hflow-badge">Sandbox</span>
           </div>
-          <strong className="cw-hflow-box-titel">3b. Erklärkachel-Sandbox</strong>
+          <strong className="cw-hflow-box-titel">{uebersetze(sprache, "3b. Erklärkachel-Sandbox", "3b. Explainer Tile Sandbox")}</strong>
           <ul className="cw-hflow-box-liste">
-            <li>wb_probe prüft HTML &amp; KaTeX</li>
-            <li>Kachel + Punkte über Tutor-Chat</li>
+            <li>{uebersetze(sprache, "wb_probe prüft HTML & KaTeX", "wb_probe checks HTML & KaTeX")}</li>
+            <li>{uebersetze(sprache, "Kachel + Punkte über Tutor-Chat", "Tile + points above tutor chat")}</li>
           </ul>
         </button>
 
@@ -1403,15 +1827,15 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
           onClick={() => waehleKnoten("zug")}
         >
           <div className="cw-hflow-box-tags">
-            <span className="cw-hflow-badge cw-hflow-badge-ok">Schritt 5</span>
-            <span className="cw-hflow-badge">Rust-Check</span>
+            <span className="cw-hflow-badge cw-hflow-badge-ok">{uebersetze(sprache, "Schritt 5", "Step 5")}</span>
+            <span className="cw-hflow-badge">{uebersetze(sprache, "Rust-Check", "Rust Check")}</span>
           </div>
-          <strong className="cw-hflow-box-titel">4. Du: Aktiver Zug &amp; Check</strong>
+          <strong className="cw-hflow-box-titel">{uebersetze(sprache, "4. Du: Aktiver Zug & Check", "4. You: Active Turn & Check")}</strong>
           <ul className="cw-hflow-box-liste">
-            <li>Regler / Vorhersage / Lücke</li>
-            <li>pruefe_regler_aufgabe in Rust</li>
-            <li>Schreibt sofort in G5</li>
-            <li>(Kein LLM-Raten)</li>
+            <li>{uebersetze(sprache, "Regler / Vorhersage / Lücke", "Slider / Prediction / Gap")}</li>
+            <li>{uebersetze(sprache, "pruefe_regler_aufgabe in Rust", "pruefe_regler_aufgabe in Rust")}</li>
+            <li>{uebersetze(sprache, "Schreibt sofort in G5", "Writes immediately to G5")}</li>
+            <li>{uebersetze(sprache, "(Kein LLM-Raten)", "(No LLM guessing)")}</li>
           </ul>
         </button>
 
@@ -1423,14 +1847,16 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
           onClick={() => waehleKnoten("reflector")}
         >
           <div className="cw-hflow-box-tags">
-            <span className="cw-hflow-badge cw-hflow-badge-due">Nach Abschluss</span>
-            <span className="cw-hflow-badge">Nie im Chat</span>
+            <span className="cw-hflow-badge cw-hflow-badge-due">{uebersetze(sprache, "Nach Abschluss", "After completion")}</span>
+            <span className="cw-hflow-badge">{uebersetze(sprache, "Nie im Chat", "Never in chat")}</span>
           </div>
-          <strong className="cw-hflow-box-titel">5a. Reflector (Hintergrund-KI)</strong>
-          <span className="cw-hflow-modell-pill cw-hflow-modell-due">Hintergrund-KI: Flash / Haiku</span>
+          <strong className="cw-hflow-box-titel">{uebersetze(sprache, "5a. Reflector (Hintergrund-KI)", "5a. Reflector (Background AI)")}</strong>
+          <span className="cw-hflow-modell-pill cw-hflow-modell-due">
+            {uebersetze(sprache, "Hintergrund-KI: Flash / Haiku", "Background AI: Flash / Haiku")}
+          </span>
           <ul className="cw-hflow-box-liste">
-            <li>Liest G5-Logs, Hänger &amp; Feedback</li>
-            <li>Verdichtet Muster → Befund an Curator</li>
+            <li>{uebersetze(sprache, "Liest G5-Logs, Hänger & Feedback", "Reads G5 logs, stuck items & feedback")}</li>
+            <li>{uebersetze(sprache, "Verdichtet Muster → Befund an Curator", "Condenses patterns → findings to Curator")}</li>
           </ul>
         </button>
 
@@ -1443,13 +1869,15 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
         >
           <div className="cw-hflow-box-tags">
             <span className="cw-hflow-badge cw-hflow-badge-x3">Delta-Diff</span>
-            <span className="cw-hflow-badge">T-Weiche</span>
+            <span className="cw-hflow-badge">{uebersetze(sprache, "T-Weiche", "T-Junction")}</span>
           </div>
           <strong className="cw-hflow-box-titel">5b. Curator (Delta-Diff)</strong>
-          <span className="cw-hflow-modell-pill cw-hflow-modell-x3">Code-Budget-Check + Diff-Modell</span>
+          <span className="cw-hflow-modell-pill cw-hflow-modell-x3">
+            {uebersetze(sprache, "Code-Budget-Check + Diff-Modell", "Code budget check + Diff model")}
+          </span>
           <ul className="cw-hflow-box-liste">
-            <li>Auto · G3–G5 → automatisch + Undo (G6)</li>
-            <li>OK nötig · G1/G2 → Diff-Rückfrage</li>
+            <li>{uebersetze(sprache, "Auto · G3–G5 → automatisch + Undo (G6)", "Auto · G3–G5 → automatic + Undo (G6)")}</li>
+            <li>{uebersetze(sprache, "OK nötig · G1/G2 → Diff-Rückfrage", "Approval · G1/G2 → Diff request")}</li>
           </ul>
         </button>
 
@@ -1461,12 +1889,14 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
           onClick={() => waehleKnoten("dein-ok")}
         >
           <div className="cw-hflow-box-tags">
-            <span className="cw-hflow-badge cw-hflow-badge-due">Schutz 🔒</span>
+            <span className="cw-hflow-badge cw-hflow-badge-due">{uebersetze(sprache, "Schutz 🔒", "Guard 🔒")}</span>
             <span className="cw-hflow-badge">G1 / G2</span>
           </div>
-          <strong className="cw-hflow-box-titel">5c. Du: OK (Gold-Kern / Vorlagen)</strong>
+          <strong className="cw-hflow-box-titel">
+            {uebersetze(sprache, "5c. Du: OK (Gold-Kern / Vorlagen)", "5c. You: OK (Gold Core / Templates)")}
+          </strong>
           <ul className="cw-hflow-box-liste">
-            <li>Nur G1 &amp; G2 fragen dich</li>
+            <li>{uebersetze(sprache, "Nur G1 & G2 fragen dich", "Only G1 & G2 ask you")}</li>
             <li>diff_uebernehmen | undo_delta</li>
           </ul>
         </button>
@@ -1478,7 +1908,11 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
           key={ausgewaehlt.id}
           className={`cw-hflow-inspector cw-hflow-pop cw-hflow-ton-${ausgewaehltTon}`}
           style={popStil}
-          aria-label={`Vergrößerte Ansicht: ${ausgewaehlt.titel}`}
+          aria-label={
+            sprache === "en"
+              ? `Expanded view: ${ausgewaehlt.titel}`
+              : `Vergrößerte Ansicht: ${ausgewaehlt.titel}`
+          }
           onMouseDown={(e) => e.stopPropagation()}
         >
           <div className="cw-hflow-pop-kopf">
@@ -1491,7 +1925,7 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
                     {ausgewaehlt.kuerzel}
                   </span>
                 )}
-                <span className={statusPilleKlasse(ausgewaehlt.status)}>{ausgewaehlt.status}</span>
+                <span className={statusPilleKlasse(ausgewaehlt.status)}>{statusLabel(ausgewaehlt.status, sprache)}</span>
                 {ausgewaehlt.modellHinweis && (
                   <span className={`cw-hflow-modell-pill cw-hflow-modell-${ausgewaehltTon}`}>
                     {ausgewaehlt.modellHinweis}
@@ -1505,8 +1939,8 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
             <button
               type="button"
               className="cw-hflow-pop-close"
-              aria-label="Detailkarte schließen"
-              title="Schließen (Esc)"
+              aria-label={uebersetze(sprache, "Detailkarte schließen", "Close detail card")}
+              title={uebersetze(sprache, "Schließen (Esc)", "Close (Esc)")}
               onClick={() => setAuswahlId(null)}
             >
               ×
@@ -1522,20 +1956,20 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
                   <div className="cw-zeile-abstand">
                     <span className="cw-pille cw-pille-neutral">{b.schritt}</span>
                     <span className="cw-klein cw-muted">{b.wer}</span>
-                    <span className={statusPilleKlasse(b.status)}>{b.status}</span>
+                    <span className={statusPilleKlasse(b.status)}>{statusLabel(b.status, sprache)}</span>
                   </div>
                   <code className="cw-code-chip cw-hflow-code">{b.befehl}</code>
                   <span className="cw-klein cw-muted">
-                    <strong>Ziel:</strong> {b.ziel} — {b.wirkung}
+                    <strong>{uebersetze(sprache, "Ziel:", "Target:")}</strong> {b.ziel} — {b.wirkung}
                   </span>
                 </div>
               ))}
             </div>
 
             <div className="cw-hflow-meta-block">
-              <span className="cw-hflow-meta-label">Quellcode / Vault</span>
+              <span className="cw-hflow-meta-label">{uebersetze(sprache, "Quellcode / Vault", "Source / Vault")}</span>
               <code className="cw-code-chip cw-hflow-code">{ausgewaehlt.datei}</code>
-              <span className="cw-hflow-meta-label">Datenstruktur</span>
+              <span className="cw-hflow-meta-label">{uebersetze(sprache, "Datenstruktur", "Data structure")}</span>
               <code className="cw-code-chip cw-hflow-code">{ausgewaehlt.datenstruktur}</code>
             </div>
           </div>
@@ -1553,7 +1987,7 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
               <span />
             )}
             <button type="button" className="cw-mini-knopf" onClick={() => setAuswahlId(null)}>
-              Schließen
+              {uebersetze(sprache, "Schließen", "Close")}
             </button>
           </div>
         </aside>
@@ -1566,16 +2000,20 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
       {ausgewaehlt ? (
         <>
           <span className="cw-klein">
-            <strong>Vergrößert:</strong> {ausgewaehlt.titel}
+            <strong>{uebersetze(sprache, "Vergrößert:", "Enlarged:")}</strong> {ausgewaehlt.titel}
             {ausgewaehlt.modellHinweis ? ` · ${ausgewaehlt.modellHinweis}` : ""}
           </span>
           <button type="button" className="cw-mini-knopf" onClick={() => setAuswahlId(null)}>
-            × Schließen
+            {uebersetze(sprache, "× Schließen", "× Close")}
           </button>
         </>
       ) : (
         <span className="cw-klein cw-muted">
-          Klicke eine beliebige Box (inkl. G1–G6) an, um sie direkt an Ort und Stelle mit KI-Modellen, Befehlen &amp; Code-Pfaden zu vergrößern.
+          {uebersetze(
+            sprache,
+            "Klicke eine beliebige Box (inkl. G1–G6) an, um sie direkt an Ort und Stelle mit KI-Modellen, Befehlen & Code-Pfaden zu vergrößern.",
+            "Click any box (incl. G1–G6) to enlarge it in place with AI models, commands & code paths.",
+          )}
         </span>
       )}
     </div>
@@ -1587,14 +2025,15 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
         <div className="cw-subkarte cw-subkarte-fokus">
           <div className="cw-zeile-abstand">
             <span>
-              <strong>Cortex-Flowchart</strong> ist im Vollbild geöffnet (Esc zum Schließen).
+              <strong>{uebersetze(sprache, "Cortex-Flowchart", "Cortex Flowchart")}</strong>{" "}
+              {uebersetze(sprache, "ist im Vollbild geöffnet (Esc zum Schließen).", "is open in fullscreen (Esc to close).")}
             </span>
             <button
               type="button"
               className="cw-knopf cw-knopf-primaer"
               onClick={() => setVollbild(false)}
             >
-              ✕ Vollbild schließen
+              {uebersetze(sprache, "✕ Vollbild schließen", "✕ Close fullscreen")}
             </button>
           </div>
         </div>
@@ -1604,7 +2043,7 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
             className="cw-hflow-fs-portal"
             role="dialog"
             aria-modal="true"
-            aria-label="Cortex-Flowchart Vollbild"
+            aria-label={uebersetze(sprache, "Cortex-Flowchart Vollbild", "Cortex Flowchart Fullscreen")}
           >
             {steuerleiste}
             {canvasBuehne}

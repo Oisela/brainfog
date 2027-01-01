@@ -2,6 +2,7 @@ import type { Einblick } from "../../../typen/Einblick";
 import { bereinige, leseFehler } from "../feedback/konsole";
 export { bereinige };
 import { useAppVersion, versionText } from "../update/appVersion";
+import { formatiereUsd, leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { backupStatus, einblickStand, syncStatus } from "../einstellungen/befehle";
 import { aktionText } from "../einstellungen/mcp";
 import { KopierKnopf } from "../einstellungen/SeiteMcp";
@@ -11,34 +12,39 @@ import { BackupAnzeige, SyncAnzeige, useLaden, Zustand } from "../einstellungen/
 // "Einblick": what ran and what stands; the only button copies the measured times. Everything comes from what the vault
 // and the app hold anyway; keys and addresses are not part of it.
 
-const OBJEKTE: Record<string, string> = {
-  fach: "Fächer",
-  thema: "Themen",
-  pruefung: "Prüfungen",
-  knoten: "Knoten",
-  notiz: "Notizen",
-  quelle: "Quellen",
-  lektion: "Lektionen",
-  karte: "Karten",
+const OBJEKTE: Record<string, { de: string; en: string }> = {
+  fach: { de: "Fächer", en: "Subjects" },
+  thema: { de: "Themen", en: "Topics" },
+  pruefung: { de: "Prüfungen", en: "Exams" },
+  knoten: { de: "Knoten", en: "Nodes" },
+  notiz: { de: "Notizen", en: "Notes" },
+  quelle: { de: "Quellen", en: "Sources" },
+  lektion: { de: "Lektionen", en: "Lessons" },
+  karte: { de: "Karten", en: "Cards" },
 };
 
-const LOGS: Record<string, string> = {
-  sitzungen: "Sitzungen",
-  reviews: "Wiederholungen",
-  fortschritt: "Fortschritt",
-  journal: "Journal",
-  bruecke: "Brücke",
-  ausgaben: "KI-Aufrufe",
+const LOGS: Record<string, { de: string; en: string }> = {
+  sitzungen: { de: "Sitzungen", en: "Sessions" },
+  reviews: { de: "Wiederholungen", en: "Reviews" },
+  fortschritt: { de: "Fortschritt", en: "Progress" },
+  journal: { de: "Journal", en: "Journal" },
+  bruecke: { de: "Brücke", en: "Bridge" },
+  ausgaben: { de: "KI-Aufrufe", en: "AI calls" },
 };
 
-const ZWECK: Record<string, string> = {
-  tutor: "Tutor",
-  gefuehrt: "Geführter Tutor",
-  probe: "Probeprüfung",
+const ZWECK: Record<string, { de: string; en: string }> = {
+  tutor: { de: "Tutor", en: "Tutor" },
+  gefuehrt: { de: "Geführter Tutor", en: "Guided tutor" },
+  probe: { de: "Probeprüfung", en: "Mock exam" },
 };
 
-export function usdText(usd: number): string {
-  return `${usd.toFixed(2).replace(".", ",")} $`;
+function nachschlagen(map: Record<string, { de: string; en: string }>, key: string, sprache: AppSprache): string {
+  const e = map[key];
+  return e ? uebersetze(sprache, e.de, e.en) : key;
+}
+
+export function usdText(usd: number, sprache: AppSprache = leseAppSprache()): string {
+  return formatiereUsd(usd, sprache);
 }
 
 function Zahl({ name, wert }: { name: string; wert: string | number }) {
@@ -68,15 +74,16 @@ export function EinblickAnzeige({
   konsole: readonly string[];
   jetzt: Date;
 }) {
+  const [sprache] = useAppSprache();
   const ki = e.ki;
   const fehler = [...e.fehler.map((f) => `${f.ort}: ${f.text}`), ...konsole].map(bereinige);
   return (
     <>
       <section id="e-einblick-programm" aria-labelledby="h-einblick-programm">
-        <h2 id="h-einblick-programm">Programm</h2>
+        <h2 id="h-einblick-programm">{uebersetze(sprache, "Programm", "App")}</h2>
         <dl className="einblick-zahlen">
-          <Zahl name="Version" wert={version ? versionText(version) : "unbekannt"} />
-          <Zahl name="Gerät" wert={e.geraet ?? "nicht gesetzt"} />
+          <Zahl name="Version" wert={version ? versionText(version) : uebersetze(sprache, "unbekannt", "unknown")} />
+          <Zahl name={uebersetze(sprache, "Gerät", "Device")} wert={e.geraet ?? uebersetze(sprache, "nicht gesetzt", "not set")} />
         </dl>
         <p className="mono pfad" data-testid="einblick-vault">
           {bereinige(e.vault)}
@@ -84,19 +91,23 @@ export function EinblickAnzeige({
       </section>
 
       <section id="e-einblick-objekte" aria-labelledby="h-einblick-objekte">
-        <h2 id="h-einblick-objekte">Im Vault</h2>
+        <h2 id="h-einblick-objekte">{uebersetze(sprache, "Im Vault", "In vault")}</h2>
         <dl className="einblick-zahlen" data-testid="einblick-objekte">
           {e.objekte.map((o) => (
-            <Zahl key={o.typ} name={OBJEKTE[o.typ] ?? o.typ} wert={o.anzahl} />
+            <Zahl key={o.typ} name={nachschlagen(OBJEKTE, o.typ, sprache)} wert={o.anzahl} />
           ))}
         </dl>
         <h3>Logs</h3>
         <ul className="einblick-liste" aria-label="Logs">
           {e.logs.map((l) => (
             <li key={l.ordner}>
-              <span>{LOGS[l.ordner] ?? l.ordner}</span>
+              <span>{nachschlagen(LOGS, l.ordner, sprache)}</span>
               <span className="klein gedaempft">
-                {l.ereignisse === 0 ? "noch nichts" : `${l.ereignisse} Einträge, zuletzt ${zeitpunktText(l.zuletzt ?? "", jetzt)}`}
+                {l.ereignisse === 0
+                  ? uebersetze(sprache, "noch nichts", "nothing yet")
+                  : sprache === "en"
+                    ? `${l.ereignisse} entries, last ${zeitpunktText(l.zuletzt ?? "", jetzt)}`
+                    : `${l.ereignisse} Einträge, zuletzt ${zeitpunktText(l.zuletzt ?? "", jetzt)}`}
               </span>
             </li>
           ))}
@@ -104,13 +115,19 @@ export function EinblickAnzeige({
       </section>
 
       <section id="e-einblick-bruecke" aria-labelledby="h-einblick-bruecke">
-        <h2 id="h-einblick-bruecke">Brücke</h2>
+        <h2 id="h-einblick-bruecke">{uebersetze(sprache, "Brücke", "Bridge")}</h2>
         <p data-testid="einblick-bruecke">
-          {e.bruecke.schreiben ? "KIs dürfen schreiben." : "KIs dürfen nur lesen."}{" "}
-          {e.bruecke.aktionen === 0 ? "Bisher hat keine etwas geschrieben." : `${e.bruecke.aktionen} Schreibaktionen bisher.`}
+          {e.bruecke.schreiben
+            ? uebersetze(sprache, "KIs dürfen schreiben.", "AIs may write.")
+            : uebersetze(sprache, "KIs dürfen nur lesen.", "AIs are read-only.")}{" "}
+          {e.bruecke.aktionen === 0
+            ? uebersetze(sprache, "Bisher hat keine etwas geschrieben.", "None has written anything yet.")
+            : sprache === "en"
+              ? `${e.bruecke.aktionen} write actions so far.`
+              : `${e.bruecke.aktionen} Schreibaktionen bisher.`}
         </p>
         {e.bruecke.letzte.length > 0 && (
-          <ul className="einblick-liste" aria-label="Letzte Schreibaktionen">
+          <ul className="einblick-liste" aria-label={uebersetze(sprache, "Letzte Schreibaktionen", "Recent write actions")}>
             {e.bruecke.letzte.map((s, i) => (
               <li key={`${s.t}-${i}`}>
                 <span className="mono">{s.pfad}</span>
@@ -124,34 +141,44 @@ export function EinblickAnzeige({
       </section>
 
       <section id="e-einblick-ki" aria-labelledby="h-einblick-ki">
-        <h2 id="h-einblick-ki">KI-Aufrufe</h2>
+        <h2 id="h-einblick-ki">{uebersetze(sprache, "KI-Aufrufe", "AI calls")}</h2>
         {ki.aufrufe === 0 ? (
-          <p className="gedaempft">Noch keine.</p>
+          <p className="gedaempft">{uebersetze(sprache, "Noch keine.", "None yet.")}</p>
         ) : (
           <>
             <p data-testid="einblick-ki">
-              {`${ki.aufrufe} Aufrufe, zusammen ${usdText(ki.ausgegeben_usd)}`}
+              {sprache === "en"
+                ? `${ki.aufrufe} calls, total ${usdText(ki.ausgegeben_usd, sprache)}`
+                : `${ki.aufrufe} Aufrufe, zusammen ${usdText(ki.ausgegeben_usd, sprache)}`}
               {ki.budget_usd === null
                 ? "."
                 : ki.zeitraum
-                  ? ` · Budget ${usdText(ki.budget_usd)} pro ${ki.zeitraum === "woche" ? "Woche" : "Monat"}.`
-                  : ` von ${usdText(ki.budget_usd)} Budget.`}
+                  ? sprache === "en"
+                    ? ` · Budget ${usdText(ki.budget_usd, sprache)} per ${ki.zeitraum === "woche" ? "week" : "month"}.`
+                    : ` · Budget ${usdText(ki.budget_usd, sprache)} pro ${ki.zeitraum === "woche" ? "Woche" : "Monat"}.`
+                  : sprache === "en"
+                    ? ` of ${usdText(ki.budget_usd, sprache)} budget.`
+                    : ` von ${usdText(ki.budget_usd, sprache)} Budget.`}
             </p>
-            <ul className="einblick-liste" aria-label="Kosten nach Zweck">
+            <ul className="einblick-liste" aria-label={uebersetze(sprache, "Kosten nach Zweck", "Cost by purpose")}>
               {ki.posten.map((p) => (
                 <li key={`${p.zweck}-${p.modell}`}>
-                  <span>{ZWECK[p.zweck] ?? p.zweck}</span>
-                  <span className="klein gedaempft">{`${p.aufrufe}-mal, ${usdText(p.kosten_usd)}, ${p.modell}`}</span>
+                  <span>{nachschlagen(ZWECK, p.zweck, sprache)}</span>
+                  <span className="klein gedaempft">
+                    {sprache === "en"
+                      ? `${p.aufrufe}×, ${usdText(p.kosten_usd, sprache)}, ${p.modell}`
+                      : `${p.aufrufe}-mal, ${usdText(p.kosten_usd, sprache)}, ${p.modell}`}
+                  </span>
                 </li>
               ))}
             </ul>
-            <h3>Zuletzt</h3>
-            <ul className="einblick-liste" aria-label="Letzte KI-Aufrufe">
+            <h3>{uebersetze(sprache, "Zuletzt", "Recent")}</h3>
+            <ul className="einblick-liste" aria-label={uebersetze(sprache, "Letzte KI-Aufrufe", "Recent AI calls")}>
               {ki.letzte.map((a, i) => (
                 <li key={`${a.t}-${i}`}>
-                  <span>{ZWECK[a.zweck] ?? a.zweck}</span>
+                  <span>{nachschlagen(ZWECK, a.zweck, sprache)}</span>
                   <span className="klein gedaempft">
-                    {`${zeitpunktText(a.t, jetzt)}, ${usdText(a.kosten_usd)}${a.offen ? ", ohne Abschluss" : ""}`}
+                    {`${zeitpunktText(a.t, jetzt)}, ${usdText(a.kosten_usd, sprache)}${a.offen ? uebersetze(sprache, ", ohne Abschluss", ", unfinished") : ""}`}
                   </span>
                 </li>
               ))}
@@ -161,11 +188,11 @@ export function EinblickAnzeige({
       </section>
 
       <section id="e-einblick-fehler" aria-labelledby="h-einblick-fehler">
-        <h2 id="h-einblick-fehler">Fehler</h2>
+        <h2 id="h-einblick-fehler">{uebersetze(sprache, "Fehler", "Errors")}</h2>
         {fehler.length === 0 ? (
-          <p className="gedaempft">Nichts aufgefallen.</p>
+          <p className="gedaempft">{uebersetze(sprache, "Nichts aufgefallen.", "Nothing unusual.")}</p>
         ) : (
-          <ul className="einblick-liste" aria-label="Fehler" data-testid="einblick-fehler">
+          <ul className="einblick-liste" aria-label={uebersetze(sprache, "Fehler", "Errors")} data-testid="einblick-fehler">
             {fehler.map((f) => (
               <li key={f} className="mono klein">
                 {f}
@@ -173,22 +200,33 @@ export function EinblickAnzeige({
             ))}
           </ul>
         )}
-        {e.fehler_weitere > 0 && <p className="klein gedaempft">{`Und ${e.fehler_weitere} weitere.`}</p>}
+        {e.fehler_weitere > 0 && (
+          <p className="klein gedaempft">
+            {sprache === "en" ? `And ${e.fehler_weitere} more.` : `Und ${e.fehler_weitere} weitere.`}
+          </p>
+        )}
       </section>
 
       <section id="e-einblick-zeiten" aria-labelledby="h-einblick-zeiten">
-        <h2 id="h-einblick-zeiten">Zeiten und App-Log</h2>
+        <h2 id="h-einblick-zeiten">{uebersetze(sprache, "Zeiten und App-Log", "Timings and app log")}</h2>
         <p className="klein gedaempft">
-          Wie lange Tutor, Abgleich und Stimme gebraucht haben. Kopieren und schicken, oder die ganze Datei anhängen:
+          {uebersetze(
+            sprache,
+            "Wie lange Tutor, Abgleich und Stimme gebraucht haben. Kopieren und schicken, oder die ganze Datei anhängen:",
+            "How long tutor, sync, and voice took. Copy and share, or attach the full file:",
+          )}
         </p>
         <p className="mono pfad" data-testid="einblick-applog-datei">
           {bereinige(e.app_log.datei)}
         </p>
         {e.app_log.tutor_zeiten === null && e.app_log.zeilen.length === 0 ? (
-          <p className="gedaempft">Noch nichts gemessen.</p>
+          <p className="gedaempft">{uebersetze(sprache, "Noch nichts gemessen.", "Nothing measured yet.")}</p>
         ) : (
           <>
-            <KopierKnopf text={zeitenText(e)} ariaLabel="Zeiten und App-Log kopieren" />
+            <KopierKnopf
+              text={zeitenText(e)}
+              ariaLabel={uebersetze(sprache, "Zeiten und App-Log kopieren", "Copy timings and app log")}
+            />
             <pre className="mono klein" data-testid="einblick-zeiten">
               {zeitenText(e)}
             </pre>
@@ -200,6 +238,7 @@ export function EinblickAnzeige({
 }
 
 export function SeiteEinblick() {
+  const [sprache] = useAppSprache();
   const [stand] = useLaden(einblickStand);
   const [sync] = useLaden(syncStatus);
   const [backup] = useLaden(backupStatus);
@@ -213,8 +252,10 @@ export function SeiteEinblick() {
         {stand.art === "da" && (
           <p className="klein gedaempft" data-testid="einblick-sync-zuletzt">
             {stand.wert.sync_zuletzt
-              ? `Zuletzt mit dem Server gesprochen: ${zeitpunktText(stand.wert.sync_zuletzt, jetzt)}.`
-              : "Dieses Gerät hat noch nicht abgeglichen."}
+              ? sprache === "en"
+                ? `Last contacted server: ${zeitpunktText(stand.wert.sync_zuletzt, jetzt)}.`
+                : `Zuletzt mit dem Server gesprochen: ${zeitpunktText(stand.wert.sync_zuletzt, jetzt)}.`
+              : uebersetze(sprache, "Dieses Gerät hat noch nicht abgeglichen.", "This device has not synced yet.")}
           </p>
         )}
       </section>
