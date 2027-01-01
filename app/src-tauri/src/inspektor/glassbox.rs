@@ -83,16 +83,26 @@ impl Quelle {
         *self.abo.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
+    fn spiegel_zeile(&self, zug: &GlasboxZug) -> SpiegelZeile {
+        let (antwort, ansicht) = {
+            let p = self.puffer.lock().unwrap_or_else(|e| e.into_inner());
+            let antwort = zug.ausgabe.as_ref().and_then(|a| p.blob(&a.blob_id));
+            let ansicht = p
+                .eintraege
+                .iter()
+                .rev()
+                .find(|e| e.zug.seq == zug.seq)
+                .and_then(|e| e.assembler_kontext.as_deref())
+                .and_then(ansicht_aus_kontext);
+            (antwort, ansicht)
+        };
+        SpiegelZeile::aus_zug(zug, antwort.as_deref(), ansicht)
+    }
+
     /// Called by the worker for every ingested or completed turn.
     pub(super) fn melde(&self, zug: &GlasboxZug) {
         if ist_inspektor_aktiv() {
-            let antwort = zug.ausgabe.as_ref().and_then(|a| {
-                let p = self.puffer.lock().unwrap_or_else(|e| e.into_inner());
-                p.blob(&a.blob_id)
-            });
-            let cache = cache_messung(zug, antwort.as_deref());
-            let zeile = SpiegelZeile::aus_zug(zug, cache, None);
-            globaler_spiegel().spiegeln(zeile);
+            globaler_spiegel().spiegeln(self.spiegel_zeile(zug));
         }
         let mut platz = self.abo.lock().unwrap_or_else(|e| e.into_inner());
         let Some(abo) = platz.as_mut() else { return };
@@ -151,9 +161,115 @@ impl Quelle {
     }
 }
 
-/// Reads the cache usage the provider reported: from the CLI `usage`, or from the captured HTTP
-/// answer (one JSON object or SSE `data:` lines of Anthropic, OpenAI Responses and Gemini).
-pub(super) fn cache_messung(zug: &GlasboxZug, antwort: Option<&[u8]>) -> Option<CacheMessung> {
+/// Extracts the view segment from an assembler context key (`<session>:<view>:<purpose>`).
+fn ansicht_aus_kontext(kontext: &str) -> Option<String> {
+    let mut teile = kontext.rsplitn(3, ':');
+    let letzte = teile.next()?;
+    let mitte = teile.next();
+    let roh = match (mitte, teile.next()) {
+        // `<session>:<view>:<purpose>` (even if `<session>` is empty or contains `:`).
+        (Some(ansicht), Some(_)) => ansicht,
+        // `<session>:<view>` or bare `<view>`.
+        _ => letzte,
+    };
+    let bereinigt = roh.trim();
+    (!bereinigt.is_empty()).then(|| bereinigt.to_string())
+}
+
+/// Provider-reported token counts extracted from an HTTP JSON or SSE response (never estimated).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct HttpUsage {
+    eingabe: Option<u64>,
+    ausgabe: Option<u64>,
+    cache_treffer: Option<u64>,
+    thinking: Option<u64>,
+}
+
+fn usage_aus_json(v: &serde_json::Value) -> Option<HttpUsage> {
+    let u = [
+        &v["usage"],
+        &v["message"]["usage"],
+        &v["message_delta"]["usage"],
+        &v["response"]["usage"],
+        &v["usageMetadata"],
+    ]
+    .into_iter()
+    .find(|u| u.is_object())?;
+
+    let eingabe = if let Some(inp) = u["input_tokens"].as_u64() {
+        // Anthropic counts cached tokens beside `input_tokens`; OpenAI counts them inside.
+        let gelesen = u["cache_read_input_tokens"].as_u64().unwrap_or(0);
+        let geschrieben = u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+        Some(inp.saturating_add(gelesen).saturating_add(geschrieben))
+    } else {
+        u["prompt_tokens"]
+            .as_u64()
+            .or_else(|| u["promptTokenCount"].as_u64())
+    };
+
+    let ausgabe = u["output_tokens"]
+        .as_u64()
+        .or_else(|| u["completion_tokens"].as_u64())
+        .or_else(|| u["candidatesTokenCount"].as_u64());
+
+    let raw_treffer = u["cache_read_input_tokens"]
+        .as_u64()
+        .or_else(|| u["input_tokens_details"]["cached_tokens"].as_u64())
+        .or_else(|| u["prompt_tokens_details"]["cached_tokens"].as_u64())
+        .or_else(|| u["cachedContentTokenCount"].as_u64());
+    let cache_treffer = raw_treffer.filter(|&t| eingabe.is_some_and(|e| e > 0 && t <= e));
+
+    let thinking = u["thoughtsTokenCount"]
+        .as_u64()
+        .or_else(|| u["output_tokens_details"]["reasoning_tokens"].as_u64())
+        .or_else(|| u["completion_tokens_details"]["reasoning_tokens"].as_u64());
+
+    let usage = HttpUsage {
+        eingabe,
+        ausgabe,
+        cache_treffer,
+        thinking,
+    };
+    (usage != HttpUsage::default()).then_some(usage)
+}
+
+/// Extracts real provider-reported usage from a captured HTTP JSON body or SSE `data:` stream.
+fn http_usage(antwort: &[u8]) -> Option<HttpUsage> {
+    let text = std::str::from_utf8(antwort).ok()?;
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
+        return usage_aus_json(&v);
+    }
+    // From the end: the last report of a stream is the complete one, while Anthropic splits
+    // input/cache (`message_start`) and final output (`message_delta`) across two events.
+    let mut gesamt = HttpUsage::default();
+    for zeile in text
+        .lines()
+        .rev()
+        .filter_map(|z| z.strip_prefix("data:"))
+        .filter(|z| z.contains("\"usage"))
+    {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(zeile) else {
+            continue;
+        };
+        let Some(teil) = usage_aus_json(&v) else {
+            continue;
+        };
+        gesamt.eingabe = gesamt.eingabe.or(teil.eingabe);
+        gesamt.ausgabe = gesamt.ausgabe.or(teil.ausgabe);
+        gesamt.cache_treffer = gesamt.cache_treffer.or(teil.cache_treffer);
+        gesamt.thinking = gesamt.thinking.or(teil.thinking);
+        if gesamt.eingabe.is_some()
+            && gesamt.ausgabe.is_some()
+            && gesamt.cache_treffer.is_some()
+            && gesamt.thinking.is_some()
+        {
+            break;
+        }
+    }
+    (gesamt != HttpUsage::default()).then_some(gesamt)
+}
+
+fn cache_messung_aus(zug: &GlasboxZug, http: Option<HttpUsage>) -> Option<CacheMessung> {
     let messung = |treffer: u64, eingabe: u64| {
         (eingabe > 0 && treffer <= eingabe).then_some(CacheMessung { treffer, eingabe })
     };
@@ -161,34 +277,19 @@ pub(super) fn cache_messung(zug: &GlasboxZug, antwort: Option<&[u8]>) -> Option<
         let u = zug.cli_usage.as_ref()?;
         return messung(u.cache_treffer?, u.tokens_ein);
     }
-    let aus_json = |v: serde_json::Value| {
-        let u = [&v["usage"], &v["message"]["usage"], &v["response"]["usage"]]
-            .into_iter()
-            .chain([&v["usageMetadata"]])
-            .find(|u| u.is_object())?;
-        if let Some(gelesen) = u["cache_read_input_tokens"].as_u64() {
-            // Anthropic counts the cached tokens beside `input_tokens`, the others inside.
-            let geschrieben = u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
-            return messung(gelesen, u["input_tokens"].as_u64()? + gelesen + geschrieben);
-        }
-        if let Some(gelesen) = u["input_tokens_details"]["cached_tokens"].as_u64() {
-            return messung(gelesen, u["input_tokens"].as_u64()?);
-        }
-        messung(
-            u["cachedContentTokenCount"].as_u64()?,
-            u["promptTokenCount"].as_u64()?,
-        )
+    let u = http?;
+    messung(u.cache_treffer?, u.eingabe?)
+}
+
+/// Reads the cache usage the provider reported: from the CLI `usage`, or from the captured HTTP
+/// answer (one JSON object or SSE `data:` lines of Anthropic, OpenAI Responses and Gemini).
+pub(super) fn cache_messung(zug: &GlasboxZug, antwort: Option<&[u8]>) -> Option<CacheMessung> {
+    let http = if zug.wahrheits_grenze == WahrheitsGrenze::CliSubprocessStdio {
+        None
+    } else {
+        antwort.and_then(http_usage)
     };
-    let text = std::str::from_utf8(antwort?).ok()?;
-    if let Ok(v) = serde_json::from_str(text) {
-        return aus_json(v);
-    }
-    // From the end: the last report of a stream is the complete one.
-    text.lines()
-        .rev()
-        .filter_map(|z| z.strip_prefix("data:"))
-        .filter(|z| z.contains("\"usage"))
-        .find_map(|z| aus_json(serde_json::from_str(z).ok()?))
+    cache_messung_aus(zug, http)
 }
 
 /// The part of a turn that belongs to one step of the window; `None` for an unknown step.
@@ -448,11 +549,13 @@ fn spiegel_vorschau(v: &PayloadVorschau) -> SpiegelVorschau {
 }
 
 impl SpiegelZeile {
-    fn aus_zug(
-        zug: &GlasboxZug,
-        cache: Option<CacheMessung>,
-        aktive_ansicht: Option<String>,
-    ) -> Self {
+    fn aus_zug(zug: &GlasboxZug, antwort: Option<&[u8]>, aktive_ansicht: Option<String>) -> Self {
+        let http = if zug.wahrheits_grenze == WahrheitsGrenze::CliSubprocessStdio {
+            None
+        } else {
+            antwort.and_then(http_usage)
+        };
+        let cache = cache_messung_aus(zug, http);
         let asm = zug.assembler.as_ref();
         let praefix = asm
             .map(|a| {
@@ -472,12 +575,22 @@ impl SpiegelZeile {
                 .cli_usage
                 .as_ref()
                 .map(|u| u.tokens_ein)
+                .or_else(|| http.and_then(|u| u.eingabe))
                 .or_else(|| cache.map(|c| c.eingabe)),
-            ausgabe: zug.cli_usage.as_ref().map(|u| u.tokens_aus),
+            ausgabe: zug
+                .cli_usage
+                .as_ref()
+                .map(|u| u.tokens_aus)
+                .or_else(|| http.and_then(|u| u.ausgabe)),
             cache_treffer: cache
                 .map(|c| c.treffer)
-                .or_else(|| zug.cli_usage.as_ref().and_then(|u| u.cache_treffer)),
-            thinking: zug.cli_usage.as_ref().and_then(|u| u.thinking_tokens),
+                .or_else(|| zug.cli_usage.as_ref().and_then(|u| u.cache_treffer))
+                .or_else(|| http.and_then(|u| u.cache_treffer)),
+            thinking: zug
+                .cli_usage
+                .as_ref()
+                .and_then(|u| u.thinking_tokens)
+                .or_else(|| http.and_then(|u| u.thinking)),
             praefix,
         };
         let gedaechtnis = asm
@@ -633,10 +746,16 @@ impl SpiegelDatei {
         {
             alt.1 = zeile;
         } else {
-            if self.eintraege.len() >= SPIEGEL_MAX_ZUEGE {
+            // Keep previous-session (`None`) lines untouched in front; sort current-session `Some(seq)` ascending.
+            let pos = self
+                .eintraege
+                .iter()
+                .position(|(s, _)| s.is_some_and(|s| s > seq))
+                .unwrap_or(self.eintraege.len());
+            self.eintraege.insert(pos, (Some(seq), zeile));
+            while self.eintraege.len() > SPIEGEL_MAX_ZUEGE {
                 self.eintraege.pop_front();
             }
-            self.eintraege.push_back((Some(seq), zeile));
         }
         let mut puffer = String::new();
         for (_, z) in &self.eintraege {
@@ -766,6 +885,7 @@ mod tests {
             dauer_ms: 12,
             erstes_wort_ms: None,
             fehler: None,
+            lauf_id: None,
         })
     }
 
@@ -1055,8 +1175,11 @@ mod tests {
             }),
             ..Default::default()
         });
-        let cache = cache_messung(&zug, Some(antwort.as_bytes()));
-        spiegel.spiegeln(SpiegelZeile::aus_zug(&zug, cache, Some("tutor".into())));
+        spiegel.spiegeln(SpiegelZeile::aus_zug(
+            &zug,
+            Some(antwort.as_bytes()),
+            Some("tutor".into()),
+        ));
         spiegel.warte_leer();
 
         let inhalt = fs::read_to_string(&pfad).unwrap();
@@ -1138,5 +1261,238 @@ mod tests {
             })
             .collect();
         assert_eq!(ansichten, ["sitzung-1-a", "sitzung-1-b", "sitzung-2-a"]);
+    }
+
+    #[test]
+    fn http_usage_extrahiert_gemini_anthropic_openai_und_spiegel_uebernimmt_sie() {
+        let gemini_json = r#"{"usageMetadata":{"promptTokenCount":400,"cachedContentTokenCount":300,"candidatesTokenCount":120,"thoughtsTokenCount":55}}"#;
+        assert_eq!(
+            http_usage(gemini_json.as_bytes()),
+            Some(HttpUsage {
+                eingabe: Some(400),
+                ausgabe: Some(120),
+                cache_treffer: Some(300),
+                thinking: Some(55),
+            })
+        );
+
+        let gemini_sse = concat!(
+            r#"data: {"usageMetadata":{"promptTokenCount":400,"candidatesTokenCount":10}}"#,
+            "\n\n",
+            r#"data: {"usageMetadata":{"promptTokenCount":400,"cachedContentTokenCount":250,"candidatesTokenCount":95,"thoughtsTokenCount":31}}"#,
+            "\n\n",
+        );
+        assert_eq!(
+            http_usage(gemini_sse.as_bytes()),
+            Some(HttpUsage {
+                eingabe: Some(400),
+                ausgabe: Some(95),
+                cache_treffer: Some(250),
+                thinking: Some(31),
+            })
+        );
+
+        let anthropic_sse = concat!(
+            "event: message_start\n",
+            r#"data: {"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":80,"cache_creation_input_tokens":10,"output_tokens":1}}}"#,
+            "\n\n",
+            r#"data: {"type":"message_delta","usage":{"output_tokens":42}}"#,
+            "\n\n",
+        );
+        assert_eq!(
+            http_usage(anthropic_sse.as_bytes()),
+            Some(HttpUsage {
+                eingabe: Some(100),
+                ausgabe: Some(42),
+                cache_treffer: Some(80),
+                thinking: None,
+            })
+        );
+
+        let anthropic_json = r#"{"usage":{"input_tokens":50,"output_tokens":17}}"#;
+        assert_eq!(
+            http_usage(anthropic_json.as_bytes()),
+            Some(HttpUsage {
+                eingabe: Some(50),
+                ausgabe: Some(17),
+                cache_treffer: None,
+                thinking: None,
+            })
+        );
+
+        let openai_responses_sse = r#"data: {"type":"response.completed","response":{"usage":{"input_tokens":500,"output_tokens":88,"input_tokens_details":{"cached_tokens":200},"output_tokens_details":{"reasoning_tokens":24}}}}"#;
+        assert_eq!(
+            http_usage(openai_responses_sse.as_bytes()),
+            Some(HttpUsage {
+                eingabe: Some(500),
+                ausgabe: Some(88),
+                cache_treffer: Some(200),
+                thinking: Some(24),
+            })
+        );
+
+        let openai_chat_json = r#"{"usage":{"prompt_tokens":120,"completion_tokens":33,"prompt_tokens_details":{"cached_tokens":60},"completion_tokens_details":{"reasoning_tokens":11}}}"#;
+        assert_eq!(
+            http_usage(openai_chat_json.as_bytes()),
+            Some(HttpUsage {
+                eingabe: Some(120),
+                ausgabe: Some(33),
+                cache_treffer: Some(60),
+                thinking: Some(11),
+            })
+        );
+
+        // SpiegelZeile uses HTTP usage as fallback when cli_usage is absent.
+        let zug_http = GlasboxPuffer::default().aufnehmen(http(gemini_json), None);
+        let spiegel_http = serde_json::to_value(SpiegelZeile::aus_zug(
+            &zug_http,
+            Some(gemini_json.as_bytes()),
+            Some("tutor".into()),
+        ))
+        .unwrap();
+        assert_eq!(spiegel_http["tokens"]["eingabe"], 400);
+        assert_eq!(spiegel_http["tokens"]["ausgabe"], 120);
+        assert_eq!(spiegel_http["tokens"]["cache_treffer"], 300);
+        assert_eq!(spiegel_http["tokens"]["thinking"], 55);
+
+        // CLI usage keeps precedence on CliSubprocessStdio turns.
+        let zug_cli = GlasboxPuffer::default().aufnehmen(
+            GlasboxRohZug::Cli(CliSubprozessAufnahme {
+                programm: "claude".into(),
+                flags: vec![],
+                modell: "claude-sonnet".into(),
+                stdin: Bytes::from_static(b"hi"),
+                stdout_jsonl: Bytes::from_static(gemini_json.as_bytes()),
+                stdout_gekappt: false,
+                usage: Some(CliUsage {
+                    tokens_ein: 77,
+                    tokens_aus: 19,
+                    cache_treffer: Some(50),
+                    thinking_tokens: Some(7),
+                }),
+                dauer_ms: 10,
+                erstes_wort_ms: None,
+                exit_code: Some(0),
+                fehler: None,
+                lauf_id: None,
+            }),
+            None,
+        );
+        let spiegel_cli = serde_json::to_value(SpiegelZeile::aus_zug(
+            &zug_cli,
+            Some(gemini_json.as_bytes()),
+            None,
+        ))
+        .unwrap();
+        assert_eq!(spiegel_cli["tokens"]["eingabe"], 77);
+        assert_eq!(spiegel_cli["tokens"]["ausgabe"], 19);
+        assert_eq!(spiegel_cli["tokens"]["cache_treffer"], 50);
+        assert_eq!(spiegel_cli["tokens"]["thinking"], 7);
+    }
+
+    #[test]
+    fn quelle_melde_reicht_aktive_ansicht_aus_assembler_kontext_durch() {
+        assert_eq!(
+            ansicht_aus_kontext("sitzung-a:brett:Gespraech").as_deref(),
+            Some("brett")
+        );
+        assert_eq!(
+            ansicht_aus_kontext(":tutor:Gespraech").as_deref(),
+            Some("tutor")
+        );
+        assert_eq!(
+            ansicht_aus_kontext("sitzung-1:claude-cli:Gespraech").as_deref(),
+            Some("claude-cli")
+        );
+        assert_eq!(ansicht_aus_kontext("sitzung-a::Gespraech"), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let pfad = dir.path().join("brainfog").join(SPIEGEL_DATEI);
+        let spiegel = CacheSpiegel::neu(Some(pfad.clone()), true);
+        let dienst = GlasboxDienst::<tauri::test::MockRuntime>::starten(64);
+        let quelle = dienst.quelle();
+
+        let gemini_antwort = r#"{"usageMetadata":{"promptTokenCount":90,"cachedContentTokenCount":60,"candidatesTokenCount":35,"thoughtsTokenCount":12}}"#;
+        let zug = {
+            let mut p = quelle.puffer.lock().unwrap();
+            p.aufnehmen(http(gemini_antwort), None);
+            p.aufnehmen(
+                GlasboxRohZug::Assembler(GlasboxAssemblerAufnahme {
+                    modell: "test-modell".into(),
+                    anbieter: None,
+                    kontext_schluessel: Some("sitzung-a:brett:Gespraech".into()),
+                    runden_anzahl: 1,
+                    bericht: ZugAssemblerBericht::default(),
+                    zeit_ms: 1_000,
+                    lauf_id: None,
+                }),
+                None,
+            )
+        };
+        spiegel.spiegeln(quelle.spiegel_zeile(&zug));
+        spiegel.warte_leer();
+
+        let inhalt = fs::read_to_string(&pfad).unwrap();
+        let obj: serde_json::Value = serde_json::from_str(inhalt.trim()).unwrap();
+        assert_eq!(obj["aktive_ansicht"], "brett");
+        assert_eq!(obj["tokens"]["eingabe"], 90);
+        assert_eq!(obj["tokens"]["ausgabe"], 35);
+        assert_eq!(obj["tokens"]["cache_treffer"], 60);
+        assert_eq!(obj["tokens"]["thinking"], 12);
+    }
+
+    #[test]
+    fn spiegel_sortiert_nachtraegliches_seq_update_innerhalb_laufender_sitzung_ein() {
+        let dir = tempfile::tempdir().unwrap();
+        let pfad = dir.path().join("brainfog").join(SPIEGEL_DATEI);
+
+        // Previous session entries stay untouched in front.
+        let s1 = CacheSpiegel::neu(Some(pfad.clone()), true);
+        let mut p1 = GlasboxPuffer::default();
+        for ansicht in ["alt-1", "alt-2"] {
+            let zug = p1.aufnehmen(http("{}"), None);
+            s1.spiegeln(SpiegelZeile::aus_zug(&zug, None, Some(ansicht.into())));
+        }
+        s1.warte_leer();
+
+        // New session writes seq 3, then late seq 1, then seq 2, then enriches seq 1 in place.
+        let s2 = CacheSpiegel::neu(Some(pfad.clone()), true);
+        let mut p2 = GlasboxPuffer::default();
+        let z1 = p2.aufnehmen(http("{}"), None);
+        let z2 = p2.aufnehmen(http("{}"), None);
+        let z3 = p2.aufnehmen(http("{}"), None);
+        assert_eq!((z1.seq, z2.seq, z3.seq), (1, 2, 3));
+
+        s2.spiegeln(SpiegelZeile::aus_zug(&z3, None, Some("neu-3".into())));
+        s2.spiegeln(SpiegelZeile::aus_zug(&z1, None, Some("neu-1".into())));
+        s2.spiegeln(SpiegelZeile::aus_zug(&z2, None, Some("neu-2".into())));
+        s2.spiegeln(SpiegelZeile::aus_zug(
+            &z1,
+            None,
+            Some("neu-1-aktualisiert".into()),
+        ));
+        s2.warte_leer();
+
+        let inhalt = fs::read_to_string(&pfad).unwrap();
+        let paare: Vec<(u64, String)> = inhalt
+            .lines()
+            .map(|z| {
+                let v: serde_json::Value = serde_json::from_str(z).unwrap();
+                (
+                    v["seq"].as_u64().unwrap(),
+                    v["aktive_ansicht"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            paare,
+            [
+                (1, "alt-1".to_string()),
+                (2, "alt-2".to_string()),
+                (1, "neu-1-aktualisiert".to_string()),
+                (2, "neu-2".to_string()),
+                (3, "neu-3".to_string()),
+            ]
+        );
     }
 }

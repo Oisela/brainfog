@@ -125,8 +125,8 @@ pub use sync_transport::{
 };
 pub use vorlesung::{abschnitte_anfrage, abschnitte_erstellen, Gegliedert, ABSCHNITTE_MAX_TOKENS};
 pub use wiretap::{
-    bereinige_endpunkt, serialisiere_einmal, HttpWireAufnahme, WahrheitsGrenze, Wiretap,
-    MAX_WIRETAP_ANTWORT_BYTES,
+    aktuelle_lauf_id, bereinige_endpunkt, mit_lauf_id, naechste_lauf_id, serialisiere_einmal,
+    HttpWireAufnahme, WahrheitsGrenze, Wiretap, MAX_WIRETAP_ANTWORT_BYTES,
 };
 
 pub const API_URL: &str = "https://api.anthropic.com";
