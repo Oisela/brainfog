@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Brain Fog Web Clipper</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <h1>Brain Fog Clipper</h1>
+        <p class="subtitle">Markierung speichern / Save web highlight</p>
+      </header>
+
+      <form id="clip-form" novalidate>
+        <label class="field">
+          <span>Titel / Title</span>
+          <input id="titel" name="titel" type="text" maxlength="300" required />
+        </label>
+
+        <label class="field">
+          <span>URL</span>
+          <input id="url" name="url" type="url" required />
+        </label>
+
+        <label class="field">
+          <span>Markierter Text / Quote</span>
+          <textarea
+            id="zitat"
+            name="zitat"
+            rows="4"
+            placeholder="Textstelle hier einfuegen oder im Web markieren..."
+            required
+          ></textarea>
+        </label>
+
+        <label class="field">
+          <span>Notiz (optional) / Note</span>
+          <textarea
+            id="notiz"
+            name="notiz"
+            rows="2"
+            placeholder="Eigener Gedanke zur Stelle..."
+          ></textarea>
+        </label>
+
+        <label class="field">
+          <span>Tags (Komma-getrennt / comma-separated)</span>
+          <input id="tags" name="tags" type="text" placeholder="physik, optik" />
+        </label>
+
+        <div class="actions">
+          <button id="send-btn" type="submit" class="btn primary">
+            An Brain Fog senden
+          </button>
+          <button id="download-btn" type="button" class="btn secondary">
+            Als .md laden
+          </button>
+        </div>
+      </form>
+
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+
+      <details class="settings">
+        <summary>Einstellungen / Settings</summary>
+        <label class="field inline">
+          <span>Lokaler Port</span>
+          <input id="port" type="number" min="1" max="65535" value="17420" />
+        </label>
+      </details>
+    </main>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

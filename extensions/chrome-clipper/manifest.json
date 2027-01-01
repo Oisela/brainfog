@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Brain Fog Web Clipper",
+  "version": "0.1.0",
+  "description": "Markierte Stellen im Web direkt als Markdown-Clip in Brain Fog speichern.",
+  "permissions": [
+    "contextMenus",
+    "activeTab",
+    "storage",
+    "downloads"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "In Brain Fog merken"
+  }
+}
