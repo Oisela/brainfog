@@ -45,6 +45,7 @@ import UpdateHinweis from "../update/UpdateHinweis";
 import { Kopfzeile } from "./Kopfzeile";
 import { ReiterLinks } from "./ReiterLinks";
 import { TESTVAULT_TAG_EVENT } from "./TestvaultRahmen";
+import { RundgangDialog } from "../einfuehrung/RundgangDialog";
 import { TastaturHilfe } from "../tastatur/TastaturHilfe";
 import { aktionFuer, wendeAn, type ShellZustand } from "./tastatur";
 
@@ -89,6 +90,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
   const [knotenZiel, setKnotenZiel] = useState<string | null>(null);
   const [leistenKlick, setLeistenKlick] = useState(0);
   const [fachOffen, setFachOffen] = useState<FachOffen | null>(null);
+  const [rundgangOffen, setRundgangOffen] = useState(false);
   const vaultRoot = useContext(VaultContext)?.vault.root;
   const notizNavigation: NotizNavigation = useMemo(
     () => ({
@@ -353,7 +355,16 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
       <PausenUhr gesperrt={z.feedback} />
       {/* Global probe service so `wb_probe_bitte` is always answered on every page. */}
       <ProbeLaeufer />
-      <TastaturHilfe fallbackFokus={() => hauptRef.current} />
+      <TastaturHilfe
+        fallbackFokus={() => hauptRef.current}
+        onOeffneRundgang={() => setRundgangOffen(true)}
+      />
+      <RundgangDialog
+        offen={rundgangOffen}
+        onSchliessen={() => setRundgangOffen(false)}
+        onOeffneBereich={waehle}
+        fallbackFokus={() => hauptRef.current}
+      />
     </div>
   );
 }

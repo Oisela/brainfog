@@ -16,7 +16,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s3);
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
   padding-bottom: var(--s2);
   border-bottom: 1px solid var(--rule);
   flex: none;
@@ -43,6 +44,14 @@
   font-size: var(--t-xs);
   line-height: var(--lh-xs);
   color: var(--muted);
+}
+
+.tastatur-hilfe-aktionen {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  flex: none;
 }
 
 .tastatur-hilfe-zu {

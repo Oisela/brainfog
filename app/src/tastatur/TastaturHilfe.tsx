@@ -22,6 +22,8 @@ export interface TastaturHilfeProps {
   fallbackFokus?: () => HTMLElement | null;
   /** Optional initial open state (primarily for tests/previews). */
   initialOffen?: boolean;
+  /** Optional callback to open the in-app tour & lesson tutorial from the help dialog. */
+  onOeffneRundgang?: () => void;
 }
 
 const HILFE_EINTRAG: TastaturHilfeEintrag = {
@@ -175,7 +177,7 @@ export function istHilfeTaste(
   return e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey;
 }
 
-export function TastaturHilfe({ fallbackFokus, initialOffen = false }: TastaturHilfeProps) {
+export function TastaturHilfe({ fallbackFokus, initialOffen = false, onOeffneRundgang }: TastaturHilfeProps) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [offen, setOffen] = useState(initialOffen);
@@ -232,15 +234,29 @@ export function TastaturHilfe({ fallbackFokus, initialOffen = false }: TastaturH
             )}
           </span>
         </div>
-        <button
-          ref={schliessenRef}
-          type="button"
-          className="tastatur-hilfe-zu"
-          aria-label={t("Tastaturkürzel schließen", "Close keyboard shortcuts")}
-          onClick={() => setOffen(false)}
-        >
-          {t("Schließen", "Close")}
-        </button>
+        <div className="tastatur-hilfe-aktionen">
+          {onOeffneRundgang && (
+            <button
+              type="button"
+              className="verweis tastatur-hilfe-rundgang"
+              onClick={() => {
+                setOffen(false);
+                onOeffneRundgang();
+              }}
+            >
+              {t("App-Rundgang & Lektion-Tutorial", "App tour & lesson tutorial")}
+            </button>
+          )}
+          <button
+            ref={schliessenRef}
+            type="button"
+            className="tastatur-hilfe-zu"
+            aria-label={t("Tastaturkürzel schließen", "Close keyboard shortcuts")}
+            onClick={() => setOffen(false)}
+          >
+            {t("Schließen", "Close")}
+          </button>
+        </div>
       </div>
       <div className="tastatur-hilfe-raster">
         {gruppen.map((gruppe) => (
