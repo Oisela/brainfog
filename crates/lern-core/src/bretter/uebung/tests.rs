@@ -5908,9 +5908,10 @@ fn backward_fading_persists_on_vault_sheet_and_progresses_across_exercises() {
         schritt_verdeckt(&b1.kopf.id),
         vec![false, false, false, false]
     );
-    // Enter part 1a and mark it read/finished: must log wb_ansatz `gezeigt` so it counts as `mit_hilfe`.
-    weiter(&v, &b1.kopf.id, um()).unwrap();
-    weiter(&v, &b1.kopf.id, um()).unwrap();
+    // Enter part 1a and walk through its 3 pre-opened stages, then finish 1a: must log wb_ansatz `gezeigt`.
+    for _ in 0..5 {
+        weiter(&v, &b1.kopf.id, um()).unwrap();
+    }
     let log1 = protokoll::lesen(&v, Some(&b1.kopf.id)).unwrap();
     let a1 = log1.iter().find(|e| e["art"] == "wb_ansatz").unwrap();
     assert_eq!(a1["urteil"], json!("gezeigt"));
@@ -5928,13 +5929,16 @@ fn backward_fading_persists_on_vault_sheet_and_progresses_across_exercises() {
         schritt_verdeckt(&b2.kopf.id),
         vec![false, false, false, true]
     );
-    // With step lines already open, Weiter skips the blank-slate approach gate and uncovers the last line.
+    // With step lines already open, Weiter skips the blank-slate approach gate, walks through the
+    // 2 pre-opened stages first, and then uncovers the last line.
     weiter(&v, &b2.kopf.id, um()).unwrap();
     let nach_weiter = weiter(&v, &b2.kopf.id, um()).unwrap();
     assert!(
         !nach_weiter.contains("Wie fängst du an?"),
         "must not re-ask approach when steps are already open: {nach_weiter}"
     );
+    weiter(&v, &b2.kopf.id, um()).unwrap();
+    weiter(&v, &b2.kopf.id, um()).unwrap();
     assert_eq!(
         schritt_verdeckt(&b2.kopf.id),
         vec![false, false, false, false]
@@ -5969,10 +5973,11 @@ fn backward_fading_persists_on_vault_sheet_and_progresses_across_exercises() {
         .map(|z| z.verdeckt)
         .collect::<Vec<_>>();
     assert_eq!(nach_klick_verdeckt, vec![false, false, false, true]);
-    // Finish part 1a with help -> attempt #3.
+    // Finish part 1a with help (enter 1a, walk through 2 pre-opened stages, advance) -> attempt #3.
     aufdecken_aufgabe(&v, sheet3.id, Some("1"), um()).unwrap();
-    weiter(&v, &b3.kopf.id, um()).unwrap();
-    weiter(&v, &b3.kopf.id, um()).unwrap();
+    for _ in 0..4 {
+        weiter(&v, &b3.kopf.id, um()).unwrap();
+    }
 
     // Fourth exercise after 3 worked attempts: FreieAufgabe (all step lines covered again).
     let b4 = beginne(&v, &w, &mit_thema, um()).unwrap();
@@ -6336,4 +6341,355 @@ fn vorbereiten_with_theory_first_omits_vorlagen_block_and_raw_html() {
     }
     let ohne = vorbereiten(&v, &wunsch(&blatt, true, false)).unwrap();
     assert!(!ohne.auftrag.contains("# Vorlagen der Erklärkachel"));
+}
+
+/// Karte 3444: in VollBeispiel (without script lines in Given), clicking Weiter after entering 1a
+/// must walk through every pre-opened Schritt stage of 1a one by one instead of jumping straight
+/// to 1b, and `naechster_auftrag_vorschau` must match every step identically.
+#[test]
+fn vollbeispiel_ohne_skript_geht_schrittstufen_durch_statt_zu_ueberspringen() {
+    let (_d, _drive, v, blatt) = vault();
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, &format!("Thema: neu\n{}", loesung::tests::ANTWORT)).unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+
+    // Click 1: enter 1a.
+    let (z1, v1) = naechster_auftrag_vorschau(&v, &b.kopf.id).unwrap().unwrap();
+    assert_eq!(
+        z1,
+        plan::PrefetchZiel::UebungPunkt {
+            schritt: 0,
+            teil: Some(0)
+        }
+    );
+    let a1 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert_eq!(a1, v1);
+    assert_eq!(
+        plan::lauf(&v, &b.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(0)))
+    );
+
+    // Clicks 2..4: walk through the 3 pre-opened Schritt stages of 1a (Ansatz, Zwischen, Ergebnis).
+    for (nr, erwartet) in [(1, "dF = -S"), (2, "a = b"), (3, "\\partial S")] {
+        let (ziel, vorschau) = naechster_auftrag_vorschau(&v, &b.kopf.id).unwrap().unwrap();
+        assert_eq!(
+            ziel,
+            plan::PrefetchZiel::UebungZeile {
+                schritt: 0,
+                teil: Some(0),
+                zeile_nr: nr
+            }
+        );
+        let a = weiter(&v, &b.kopf.id, um()).unwrap();
+        assert_eq!(a, vorschau, "prefetch mismatch on stage {nr}");
+        assert!(
+            a.contains(erwartet),
+            "stage {nr} should discuss `{erwartet}`, got: {a}"
+        );
+        assert_eq!(
+            plan::lauf(&v, &b.kopf.id).unwrap().unwrap().bei,
+            Some((0, Some(0))),
+            "must stay on 1a during stage {nr}"
+        );
+    }
+
+    // Click 5: all stages of 1a walked through -> advance to 1b.
+    let (z5, v5) = naechster_auftrag_vorschau(&v, &b.kopf.id).unwrap().unwrap();
+    assert_eq!(
+        z5,
+        plan::PrefetchZiel::UebungPunkt {
+            schritt: 0,
+            teil: Some(1)
+        }
+    );
+    let a5 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert_eq!(a5, v5);
+    assert_eq!(
+        plan::lauf(&v, &b.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(1)))
+    );
+}
+
+/// Karte 3444: in VollBeispiel WITH a covered script formula in Given, Click 2 uncovers the script
+/// formula and Click 3+ still walks through every pre-opened Schritt stage of 1a instead of
+/// jumping directly to 1b.
+#[test]
+fn vollbeispiel_mit_skript_zeile_in_gegeben_ueberspringt_schritte_nicht() {
+    let (_d, _drive, v, blatt) = vault();
+    let antwort = "Thema: neu\nTitel: Blatt 5\n\
+        1. Aufgabe 1: Isotherme Expansion\n   - a) Zeige die Relation\n   - b) Berechne ΔS\n\n\
+        Aufgabe 1: n = 1 mol; Theorie: Skriptum S. 12\n\
+        ```loesung\n\
+        {\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$n = 1\\\\,\\\\mathrm{mol}$\", \"schicht\": \"ansatz\"},\
+          {\"art\": \"formel\", \"formel\": \"$F = U - TS$\", \"schicht\": \"ansatz\", \"skript\": {\"quelle\": \"Skript.pdf\", \"seite\": 12}}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Maxwell\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$dF = -S\\\\,dT - p\\\\,dV$\", \"schicht\": \"ansatz\"},\
+          {\"art\": \"ergebnis\", \"formel\": \"$\\\\left(\\\\frac{\\\\partial S}{\\\\partial V}\\\\right)_T = \\\\left(\\\\frac{\\\\partial p}{\\\\partial T}\\\\right)_V$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"b\", \"art\": \"schritt\", \"titel\": \"Entropie\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$\\\\Delta S = 5{,}76\\\\,\\\\mathrm{J/K}$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let w = wunsch(&blatt, true, false);
+    let plan = plan_fuer(&v, &w, antwort).unwrap();
+    let b = beginne(&v, &w, &plan, um()).unwrap();
+
+    // Click 1: enter 1a.
+    weiter(&v, &b.kopf.id, um()).unwrap();
+    assert_eq!(
+        plan::lauf(&v, &b.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(0)))
+    );
+
+    // Click 2: uncovers the script formula in Given (`F = U - TS`), stays on 1a.
+    let (z2, v2) = naechster_auftrag_vorschau(&v, &b.kopf.id).unwrap().unwrap();
+    assert_eq!(
+        z2,
+        plan::PrefetchZiel::UebungZeile {
+            schritt: 0,
+            teil: Some(0),
+            zeile_nr: 1
+        }
+    );
+    let a2 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert_eq!(a2, v2);
+    assert!(a2.contains("F = U - TS"), "{a2}");
+    assert_eq!(
+        plan::lauf(&v, &b.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(0)))
+    );
+
+    // Click 3: must walk through Schritt stage 1 (`dF = -S dT - p dV`), NOT jump to 1b!
+    let (z3, v3) = naechster_auftrag_vorschau(&v, &b.kopf.id).unwrap().unwrap();
+    assert_eq!(
+        z3,
+        plan::PrefetchZiel::UebungZeile {
+            schritt: 0,
+            teil: Some(0),
+            zeile_nr: 2
+        }
+    );
+    let a3 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert_eq!(a3, v3);
+    assert!(a3.contains("dF = -S"), "{a3}");
+    assert_eq!(
+        plan::lauf(&v, &b.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(0)))
+    );
+
+    // Click 4: walks through Schritt stage 2 (Ergebnis), stays on 1a.
+    let (z4, v4) = naechster_auftrag_vorschau(&v, &b.kopf.id).unwrap().unwrap();
+    assert_eq!(
+        z4,
+        plan::PrefetchZiel::UebungZeile {
+            schritt: 0,
+            teil: Some(0),
+            zeile_nr: 3
+        }
+    );
+    let a4 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert_eq!(a4, v4);
+    assert!(a4.contains("\\partial S"), "{a4}");
+    assert_eq!(
+        plan::lauf(&v, &b.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(0)))
+    );
+
+    // Click 5: now advances to 1b.
+    let (z5, v5) = naechster_auftrag_vorschau(&v, &b.kopf.id).unwrap().unwrap();
+    assert_eq!(
+        z5,
+        plan::PrefetchZiel::UebungPunkt {
+            schritt: 0,
+            teil: Some(1)
+        }
+    );
+    let a5 = weiter(&v, &b.kopf.id, um()).unwrap();
+    assert_eq!(a5, v5);
+    assert_eq!(
+        plan::lauf(&v, &b.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(1)))
+    );
+}
+
+/// Karte 3444: in LetzterSchrittFehlt, Weiter walks through the pre-opened prefix stages first
+/// before uncovering the covered last step, and `naechster_auftrag_vorschau` matches every click.
+#[test]
+fn letzter_schritt_fehlt_geht_voroffene_stufen_vor_verdecktem_schluss_durch() {
+    let (_d, _drive, v, blatt) = vault();
+    let fach = crate::objekte::create(&v, crate::objekte::Typ::Fach, "T3", None).unwrap();
+    let thema = crate::objekte::create(&v, crate::objekte::Typ::Thema, "Entropie", fach.id())
+        .unwrap()
+        .id()
+        .unwrap()
+        .to_string();
+
+    let mut w = wunsch(&blatt, true, false);
+    w.cortex = None;
+    let mit_thema = plan_fuer(
+        &v,
+        &w,
+        &format!("Thema: {thema}\n{}", loesung::tests::ANTWORT),
+    )
+    .unwrap();
+    // Complete one worked attempt (VollBeispiel) so the next board gets LetzterSchrittFehlt.
+    let b1 = beginne(&v, &w, &mit_thema, um()).unwrap();
+    for _ in 0..5 {
+        weiter(&v, &b1.kopf.id, um()).unwrap();
+    }
+
+    let b2 = beginne(&v, &w, &mit_thema, um()).unwrap();
+    assert_eq!(
+        plan::stand(&v, &b2.kopf.id)
+            .unwrap()
+            .unwrap()
+            .ausblend_stufe,
+        Some(crate::gehirn::AusblendStufe::LetzterSchrittFehlt)
+    );
+    let schritt_verdeckt = || {
+        blatt::zum_brett(&v, &b2.kopf.id)
+            .unwrap()
+            .unwrap()
+            .abschnitte
+            .into_iter()
+            .filter(|a| {
+                a.art == crate::loesungsblatt::AbschnittArt::Schritt
+                    && a.aufgabe.as_deref() == Some("1")
+                    && a.teil.as_deref() == Some("a")
+            })
+            .flat_map(|a| a.zeilen)
+            .map(|z| z.verdeckt)
+            .collect::<Vec<_>>()
+    };
+
+    // Click 1: enter 1a.
+    weiter(&v, &b2.kopf.id, um()).unwrap();
+    // Click 2: pre-opened stage 1 (Ansatz), last line stays covered.
+    let (_, v2) = naechster_auftrag_vorschau(&v, &b2.kopf.id)
+        .unwrap()
+        .unwrap();
+    let a2 = weiter(&v, &b2.kopf.id, um()).unwrap();
+    assert_eq!(a2, v2);
+    assert!(a2.contains("dF = -S"), "{a2}");
+    assert_eq!(schritt_verdeckt(), vec![false, false, false, true]);
+
+    // Click 3: pre-opened stage 2 (Zwischen), last line still covered.
+    let (_, v3) = naechster_auftrag_vorschau(&v, &b2.kopf.id)
+        .unwrap()
+        .unwrap();
+    let a3 = weiter(&v, &b2.kopf.id, um()).unwrap();
+    assert_eq!(a3, v3);
+    assert!(a3.contains("a = b"), "{a3}");
+    assert_eq!(schritt_verdeckt(), vec![false, false, false, true]);
+
+    // Click 4: uncovers the covered final result line.
+    let (_, v4) = naechster_auftrag_vorschau(&v, &b2.kopf.id)
+        .unwrap()
+        .unwrap();
+    let a4 = weiter(&v, &b2.kopf.id, um()).unwrap();
+    assert_eq!(a4, v4);
+    assert!(a4.contains("\\partial S"), "{a4}");
+    assert_eq!(schritt_verdeckt(), vec![false, false, false, false]);
+    assert_eq!(
+        plan::lauf(&v, &b2.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(0)))
+    );
+
+    // Click 5: advances to 1b.
+    let (z5, v5) = naechster_auftrag_vorschau(&v, &b2.kopf.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        z5,
+        plan::PrefetchZiel::UebungPunkt {
+            schritt: 0,
+            teil: Some(1)
+        }
+    );
+    let a5 = weiter(&v, &b2.kopf.id, um()).unwrap();
+    assert_eq!(a5, v5);
+    assert_eq!(
+        plan::lauf(&v, &b2.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(1)))
+    );
+}
+
+/// Karte 3444 (Nachbesserung): clicking „Aufdecken“ (on the running task or on another task)
+/// after walking through a pre-opened stage via Weiter must not swallow that completed Weiter
+/// or repeat the stage on the next Weiter.
+#[test]
+fn aufdecken_klick_nach_voroffenem_weiter_wiederholt_stufe_nicht() {
+    let (_d, _drive, v, blatt) = vault();
+    let fach = crate::objekte::create(&v, crate::objekte::Typ::Fach, "T3", None).unwrap();
+    let thema = crate::objekte::create(&v, crate::objekte::Typ::Thema, "Entropie", fach.id())
+        .unwrap()
+        .id()
+        .unwrap()
+        .to_string();
+
+    let mut w = wunsch(&blatt, true, false);
+    w.cortex = None;
+    let mit_thema = plan_fuer(
+        &v,
+        &w,
+        &format!("Thema: {thema}\n{}", loesung::tests::ANTWORT),
+    )
+    .unwrap();
+    // Finish one worked attempt so the next boards start at LetzterSchrittFehlt.
+    let b1 = beginne(&v, &w, &mit_thema, um()).unwrap();
+    for _ in 0..5 {
+        weiter(&v, &b1.kopf.id, um()).unwrap();
+    }
+
+    // Case 1: Aufdecken on the current task (`wb_uebung(hilfe)` + `wb_blatt_aufgedeckt(klick)`).
+    let b2 = beginne(&v, &w, &mit_thema, um()).unwrap();
+    let sheet2 = blatt::zum_brett(&v, &b2.kopf.id).unwrap().unwrap();
+    // Click 1: enter 1a. Click 2: walk through pre-opened stage 1 (`dF = -S`).
+    weiter(&v, &b2.kopf.id, um()).unwrap();
+    let a2 = weiter(&v, &b2.kopf.id, um()).unwrap();
+    assert!(a2.contains("dF = -S"), "{a2}");
+    // Learner clicks „Aufdecken“ on task 1 -> uncovers the covered final line of 1a.
+    aufdecken_aufgabe(&v, sheet2.id, Some("1"), um()).unwrap();
+    // Next Weiter must move to pre-opened stage 2 (`a = b`), NOT repeat stage 1 (`dF = -S`).
+    let (_, v3) = naechster_auftrag_vorschau(&v, &b2.kopf.id)
+        .unwrap()
+        .unwrap();
+    let a3 = weiter(&v, &b2.kopf.id, um()).unwrap();
+    assert_eq!(a3, v3);
+    assert!(a3.contains("a = b"), "must advance to stage 2, got: {a3}");
+    assert!(!a3.contains("dF = -S"), "must not repeat stage 1: {a3}");
+    // All lines open and both pre-opened stages walked through -> next Weiter advances to 1b.
+    let (z4, v4) = naechster_auftrag_vorschau(&v, &b2.kopf.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        z4,
+        plan::PrefetchZiel::UebungPunkt {
+            schritt: 0,
+            teil: Some(1)
+        }
+    );
+    let a4 = weiter(&v, &b2.kopf.id, um()).unwrap();
+    assert_eq!(a4, v4);
+    assert_eq!(
+        plan::lauf(&v, &b2.kopf.id).unwrap().unwrap().bei,
+        Some((0, Some(1)))
+    );
+
+    // Case 2: Aufdecken on a DIFFERENT task (`wb_blatt_aufgedeckt(klick)` without `wb_uebung`).
+    let b3 = beginne(&v, &w, &mit_thema, um()).unwrap();
+    let sheet3 = blatt::zum_brett(&v, &b3.kopf.id).unwrap().unwrap();
+    weiter(&v, &b3.kopf.id, um()).unwrap();
+    let a2 = weiter(&v, &b3.kopf.id, um()).unwrap();
+    assert!(a2.contains("dF = -S"), "{a2}");
+    // Learner clicks „Aufdecken“ on task 2 (foreign task -> no wb_uebung logged).
+    aufdecken_aufgabe(&v, sheet3.id, Some("2"), um()).unwrap();
+    // Next Weiter on 1a must still advance to stage 2 (`a = b`), NOT repeat stage 1.
+    let (_, v3) = naechster_auftrag_vorschau(&v, &b3.kopf.id)
+        .unwrap()
+        .unwrap();
+    let a3 = weiter(&v, &b3.kopf.id, um()).unwrap();
+    assert_eq!(a3, v3);
+    assert!(a3.contains("a = b"), "must advance to stage 2, got: {a3}");
+    assert!(!a3.contains("dF = -S"), "must not repeat stage 1: {a3}");
 }

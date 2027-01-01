@@ -1003,6 +1003,36 @@ pub(super) fn hat_offenen_schritt(b: &Loesungsblatt, l: &Lauf, s: usize, t: Opti
         .any(|z| !z.verdeckt)
 }
 
+/// The `Schritt` stages already uncovered at Go by backward fading (`blende_rueckwaerts_aus`),
+/// grouped into contiguous `(abschnitt, schicht)` runs like `kern::naechste_stufe`. Empty when
+/// no backward fading applies (`None` or `FreieAufgabe`).
+pub(super) fn voroffene_stufen(
+    abschnitte: &[&Abschnitt],
+    stufe: Option<crate::gehirn::AusblendStufe>,
+) -> Vec<Vec<Id>> {
+    let Some(k) = stufe.and_then(crate::gehirn::AusblendStufe::offene_schritte) else {
+        return Vec::new();
+    };
+    let zeilen: Vec<(Id, Option<Schicht>, Id)> = abschnitte
+        .iter()
+        .filter(|a| a.art == AbschnittArt::Schritt)
+        .flat_map(|a| a.zeilen.iter().map(move |z| (a.id, z.schicht, z.id)))
+        .collect();
+    let ab = zeilen.len().saturating_sub(k);
+    let mut stufen: Vec<Vec<Id>> = Vec::new();
+    let mut letzte: Option<(Id, Option<Schicht>)> = None;
+    for (a_id, schicht, z_id) in &zeilen[..ab] {
+        let schluessel = (*a_id, *schicht);
+        if letzte == Some(schluessel) {
+            stufen.last_mut().unwrap().push(*z_id);
+        } else {
+            stufen.push(vec![*z_id]);
+            letzte = Some(schluessel);
+        }
+    }
+    stufen
+}
+
 /// Lays the prepared sheet on the new board of the exercise at Go, applying optional backward
 /// fading (#2123), with its tile; the sheet's title is the board's.
 #[allow(clippy::too_many_arguments)]
