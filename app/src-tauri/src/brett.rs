@@ -407,7 +407,7 @@ where
     Err("Zu viele Weiterleitungen.".to_string())
 }
 
-async fn web_kachel_abrufen(
+pub(crate) async fn web_kachel_abrufen(
     url: &str,
     max_bytes: usize,
     no_proxy: bool,

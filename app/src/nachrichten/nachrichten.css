@@ -33,6 +33,9 @@ button.nachrichten-einstellen {
   text-underline-offset: 3px;
   text-decoration-color: var(--rule);
 }
+button.nachrichten-feeds {
+  margin-left: auto;
+}
 button.nachrichten-einstellen:hover {
   background: none;
   color: inherit;

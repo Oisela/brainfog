@@ -16,6 +16,7 @@
     { "id": "lernen", "titel": "Lernen", "titelEn": "Learn", "ort": "faecher" },
     { "id": "ablage", "titel": "Ablage", "titelEn": "Archive", "ort": "dateien" },
     { "id": "notizen", "titel": "Notizen", "titelEn": "Notes", "ort": "dateien" },
+    { "id": "rss", "titel": "Feeds", "titelEn": "Feeds", "ort": "gehirn" },
     { "id": "bau", "titel": "Bau", "titelEn": "Build", "ort": "einstellungen" }
   ]
 }
