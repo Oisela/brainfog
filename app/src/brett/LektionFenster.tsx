@@ -52,7 +52,6 @@ import { explorerApi } from "../explorer/api";
 import { meldeAppFehler } from "../feedback/konsole";
 import type { FreiKontext } from "../tutor/frei/api";
 import { freiSteuerung } from "../tutor/frei/steuerung";
-import { zettelApi } from "../zettel/zettel.api";
 import type { LektionBegonnen } from "../../../typen/LektionBegonnen";
 import type { LektionNaehe } from "../../../typen/LektionNaehe";
 import type { LektionPlan } from "../../../typen/LektionPlan";
@@ -727,17 +726,13 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
         await merkeAbspiel(b.kopf.id, b.plan, v.abschnitte);
       }
       await plan.lies(b.kopf.id);
-      // 0.8, I3: when the brain filled a prior-knowledge slip, Hans asks first before step 1.
-      const z = await zettelApi.stand(b.kopf.id).catch(() => null);
-      // The slip's own buttons set Hans' sentence (ZettelKnoepfe).
       // SL2: from another page the tutor does not start to talk; it begins when he is on the page Tutor.
       // BG1: after Go the first dot of a lesson is a bigger preparation; exercises never show the old „Start“ box (NO9c).
       const istUebung = plan.stand(b.kopf.id)?.ablauf === "uebung";
-      if (!(z?.zettelart === "vorwissen" && z.offen))
-        await tutorWartet.starte(b.kopf.id, () => {
-          if (!istUebung) halten.gross(b.kopf.id);
-          return planWeiter(b.kopf.id);
-        });
+      await tutorWartet.starte(b.kopf.id, () => {
+        if (!istUebung) halten.gross(b.kopf.id);
+        return planWeiter(b.kopf.id);
+      });
     } catch (e) {
       if (!offen.current) {
         meldeAppFehler("lektion", e);

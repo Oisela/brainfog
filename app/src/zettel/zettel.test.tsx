@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -464,7 +465,7 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
     await zeige(<ZettelImTutor ansicht="tutor" />);
     const imTutor1 = wo.querySelector("[data-testid=zettel-tutor]")!;
     expect(imTutor1.querySelector(".zettel-hinweis")?.textContent).toBe(
-      "Tippe an, was du schon kannst — dann starten",
+      "Tippe an, was du schon kannst — dann starten wir.",
     );
     expect(imTutor1.querySelector("[data-testid=zettel-suche]")).toBeNull();
     expect(imTutor1.querySelector("[data-testid=zettel-filter-alle]")).toBeNull();
@@ -748,6 +749,28 @@ describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
     );
     expect(imTutor.querySelectorAll("ul > li")).toHaveLength(3);
     expect(imTutor.querySelector("ul > li")?.textContent).toContain("Brennweite");
+  });
+
+  it("aligns .zettel-tutor flush above .hans-leiste in the bottom bar without affecting .hans-seite (Karte 3524)", () => {
+    const zettelCss = readFileSync("src/zettel/zettel.css", "utf8");
+    const hansLeisteCss = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+    const tutorSeiteCss = readFileSync("src/tutor/tutor-seite.css", "utf8");
+
+    expect(zettelCss).toMatch(
+      /\.hans-unten:not\(\.hans-seite\)\s*>\s*\.zettel-tutor\s*\{[^}]*width:\s*min\(100%,\s*1040px\);[^}]*box-sizing:\s*border-box;[^}]*margin:\s*0;[^}]*border-bottom:\s*0;[^}]*border-radius:\s*var\(--r-md\)\s+var\(--r-md\)\s+0\s+0;/,
+    );
+    expect(zettelCss).toMatch(
+      /@media\s*\(max-width:\s*760px\)\s*\{\s*\.hans-unten:not\(\.hans-seite\)\s*>\s*\.zettel-tutor\s*\{[^}]*border-radius:\s*0;[^}]*border-left:\s*0;[^}]*border-right:\s*0;/,
+    );
+    expect(hansLeisteCss).toMatch(
+      /\.hans-unten:not\(\.hans-seite\):has\(>\s*\.zettel-tutor\)\s*>\s*\.hans-leiste\s*\{[^}]*border-top-left-radius:\s*0;[^}]*border-top-right-radius:\s*0;/,
+    );
+    expect(tutorSeiteCss).toMatch(
+      /\.shell:not\(:has\(>\s*\.hans-unten\.hans-seite\)\):has\(\.tutor-whiteboard\)\s+\.zettel-tutor\s*\{[^}]*width:\s*min\(74%,\s*900px\);/,
+    );
+    expect(tutorSeiteCss).toMatch(
+      /\.shell:not\(:has\(>\s*\.hans-unten\.hans-seite\)\):has\(\.tutor-whiteboard\)\s+\.hans-unten:has\(>\s*\.zettel-tutor\)\s+\.hans-leiste\s*\{[^}]*border-radius:\s*0\s+0\s+var\(--r-md\)\s+var\(--r-md\);/,
+    );
   });
 });
 

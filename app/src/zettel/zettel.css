@@ -158,6 +158,22 @@
   box-shadow: var(--schatten-menue);
   overflow: hidden;
 }
+/* Bottom bar (Weg A, Karte 3524): flush above .hans-leiste in one shared frame. */
+.hans-unten:not(.hans-seite) > .zettel-tutor {
+  width: min(100%, 1040px);
+  box-sizing: border-box;
+  margin: 0;
+  border-bottom: 0;
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  box-shadow: none;
+}
+@media (max-width: 760px) {
+  .hans-unten:not(.hans-seite) > .zettel-tutor {
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+  }
+}
 .zettel-tutor-kopf {
   display: flex;
   align-items: center;
