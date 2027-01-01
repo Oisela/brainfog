@@ -156,6 +156,13 @@ describe("video view of a web tile (#1873)", () => {
     expect((knopf("Notiz ablegen") as HTMLButtonElement).disabled).toBe(true);
     await absenden("Zeit im Video");
     expect(ab).toHaveLength(1);
+
+    // A read-only board takes no note, so the text stays.
+    box.className = "brett-raum";
+    await schreib("Zeit im Video", "1:30");
+    await absenden("Notiz zu dieser Stelle");
+    expect(ab).toHaveLength(1);
+    expect(feld("Notiz zu dieser Stelle").value).toBe("x");
   });
 
   it("lists the notes in the order of the video and jumps to them", async () => {

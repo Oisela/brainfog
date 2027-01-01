@@ -55,7 +55,8 @@ export function VideoLeiste({
   hilfe: boolean;
   notizen: readonly VideoNotiz[];
   onSprung: (sekunde: number) => void;
-  onNotiz: (sekunde: number, text: string) => void;
+  /** `false`: the board is read-only, so what he wrote stays in the field. */
+  onNotiz: (sekunde: number, text: string) => boolean;
   onFrage: (sekunde: number, entwurf: string) => void;
 }) {
   const [sprache] = useAppSprache();
@@ -69,7 +70,7 @@ export function VideoLeiste({
     if (bei === null || (leer && zeit === null)) return;
     // Enter on a typed time without a note goes there.
     if (leer) onSprung(bei);
-    else onNotiz(bei, text.trim());
+    else if (!onNotiz(bei, text.trim())) return;
     setText("");
     setZeit(null);
   };

@@ -646,7 +646,11 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
           hilfe={live && gueltigeSekunde(liveStand?.sekunde) === null}
           notizen={notizen}
           onSprung={springe}
-          onNotiz={(bei, text) => ziehe({ url: videoUrl(video.id, bei), auszug: text, stelle: 0 })}
+          onNotiz={(bei, text) => {
+            if (nurLesen()) return false;
+            ziehe({ url: videoUrl(video.id, bei), auszug: text, stelle: 0 });
+            return true;
+          }}
           onFrage={frageTutor}
         />
       )}
