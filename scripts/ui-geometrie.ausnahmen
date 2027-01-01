@@ -9,3 +9,66 @@
 
 # Oberfläche aus dem UI-Entwicklermodus (3. und 4. 12.): bewusst so gebaut, er bessert dort nach.
 leer | einstellungen | akzent-punkt | Farbpunkte der Akzentfarbe: die Farbe ist das Symbol, der Name steht im aria-label
+
+# Bestandsfunde AT-05 (neue Viewports 1280x720/800x720, DE+EN, AT-03-Audits):
+# Eigene Folge-Karten für Kontrast, 800px-Layout, 24px-Trefferflächen und EN-Übersetzung.
+abgeschnitten | * | span.baum-titel | Bestandsfund AT-05 (800 px): „Whiteboards“ im Explorer-Baum abgeschnitten
+platzhalter | * | textarea[data-testid="frei-feld"] | Bestandsfund AT-05 (800 px): Platzhalter im Tutor-Eingabefeld breiter als Feld
+klein | gehirn | cw-c3d-seg-btn | Bestandsfund AT-05: 3D-Zeitraum-Segmentknöpfe sind 22 px hoch (< 24 px)
+
+kontrast:text | dateien | span.explorer-typ-filter-zahl | Bestandsfund AT-05: Zähler-Badge im Datei-Typfilter unter 4,5:1
+kontrast:grafik | * | button.kopf-verbrauch[data-testid="api-verbrauch-badge"] | Bestandsfund AT-05: Randkontrast API-Verbrauch-Badge unter 3,0:1
+kontrast:grafik | * | button.reiter-klapp | Bestandsfund AT-05: Randkontrast Verlauf-Klappknopf unter 3,0:1
+kontrast:grafik | * | button.hans-spalte-knopf[data-testid="dateien-tutor-klappen"] | Bestandsfund AT-05: Randkontrast Tutor-Klappknopf unter 3,0:1
+kontrast:grafik | * | button.eh-zu[data-testid="erwartungs-hinweis-zu"] | Bestandsfund AT-05: Randkontrast Lernhinweis-Schließen unter 3,0:1
+kontrast:grafik | * | input.reiter-suche | Bestandsfund AT-05: Randkontrast Verlauf-Suche unter 3,0:1
+kontrast:grafik | dateien | input.explorer-suche | Bestandsfund AT-05: Randkontrast Dateisuche unter 3,0:1
+kontrast:grafik | dateien | button.coach-korrigieren[data-testid="coach-korrigieren"] | Bestandsfund AT-05: Randkontrast Coach-Korrigieren unter 3,0:1
+kontrast:grafik | faecher | select | Bestandsfund AT-05: Randkontrast Cortex-Auswahl unter 3,0:1
+kontrast:grafik | faecher | button[data-testid="plan-wizard-oeffnen"] | Bestandsfund AT-05: Randkontrast Plan-Anpassen unter 3,0:1
+kontrast:grafik | faecher | button[data-testid="neue-pruefung"] | Bestandsfund AT-05: Randkontrast Neuer-Cortex unter 3,0:1
+kontrast:grafik | faecher | button[data-testid="neues-gebiet"] | Bestandsfund AT-05: Randkontrast Neuer-Bereich unter 3,0:1
+kontrast:grafik | gehirn | button.gehirn-filter-knopf[data-testid="gehirn-filter-knopf"] | Bestandsfund AT-05: Randkontrast Gehirn-Filter unter 3,0:1
+kontrast:grafik | gehirn | button.cw-c3d-tool-btn | Bestandsfund AT-05: Randkontrast 3D-Werkzeugknöpfe unter 3,0:1
+kontrast:grafik | gehirn | button.cw-c3d-region-chip | Bestandsfund AT-05: Randkontrast 3D-Regions-Chips unter 3,0:1
+kontrast:grafik | einstellungen | button#tab-darstellung[data-testid="einstellungen-darstellung"] | Bestandsfund AT-05: Randkontrast Darstellung-Tab unter 3,0:1
+kontrast:grafik | tutor-seite | button.tutor-start-btn | Bestandsfund AT-05: Randkontrast Tutor-Startknöpfe unter 3,0:1
+
+sprache:format | dateien | button.coach-info-knopf[data-testid="coach-info-knopf"] | Bestandsfund AT-05: deutscher Tooltip (Strg+) im Schreib-Coach auf EN
+
+sprache:lexikon | dateien | section.explorer-vault | Bestandsfund AT-05: Beispiel-Vault-Name „dateien“ auf EN
+sprache:lexikon | dateien | h2.explorer-vault-name | Bestandsfund AT-05: Beispiel-Vault-Name „dateien“ auf EN
+sprache:lexikon | dateien | button.baum-ordner | Bestandsfund AT-05: deutscher Ordnername „Lektionen“ im Beispiel-Vault auf EN
+sprache:lexikon | dateien | span.baum-titel | Bestandsfund AT-05: deutscher Ordnername „Lektionen“ im Beispiel-Vault auf EN
+sprache:lexikon | dateien | button[data-testid="md-schreiben"] | Bestandsfund AT-05: deutscher Tooltip „Notiz bearbeiten“ auf EN
+sprache:lexikon | dateien | span.auswahl | Bestandsfund AT-05: deutsches aria-label „Stufe“ im Schreib-Coach auf EN
+sprache:lexikon | dateien | button.coach-info-knopf[data-testid="coach-info-knopf"] | Bestandsfund AT-05: deutscher Hilfetext im Schreib-Coach auf EN
+sprache:lexikon | dateien | button.coach-einstellungen-knopf[data-testid="coach-einstellungen-knopf"] | Bestandsfund AT-05: deutscher Tooltip Schreib-Coach-Einstellungen auf EN
+sprache:lexikon | faecher | span.klein.gedaempft | Bestandsfund AT-05: deutscher Dateizähler „Dateien“ auf EN
+sprache:lexikon | gehirn | div.reiter.gehirn-reiter | Bestandsfund AT-05: deutsches aria-label „Darstellung“ auf EN
+sprache:lexikon | tutor | button.wb-kopf-symbol.mit-symbol | Bestandsfund AT-05: deutsche Whiteboard-Kopf-Tooltips auf EN
+sprache:lexikon | tutor | button.brett-abdecken-schalter[data-testid="brett-abdecken-schalter"] | Bestandsfund AT-05: deutscher Tooltip Abdecken-Schalter auf EN
+sprache:lexikon | tutor | button.eh-zu[data-testid="erwartungs-hinweis-zu"] | Bestandsfund AT-05: deutsches aria-label Lernhinweis-Schließen auf EN
+
+sprache:umlaut | * | span.hans-status-text | Bestandsfund AT-05: „API-Schlüssel“ im Tutor-Status auf EN
+sprache:umlaut | * | button.tutor-symbol.live-knopf | Bestandsfund AT-05: deutscher Live-Modus-Tooltip auf EN
+sprache:umlaut | dateien | button.baum-ordner | Bestandsfund AT-05: Beispiel-Ordner „Übungen“ auf EN
+sprache:umlaut | dateien | span.baum-titel | Bestandsfund AT-05: Beispiel-Ordner „Übungen“ auf EN
+sprache:umlaut | dateien | button.klein.explorer-md-zoom-wert[data-testid="md-zoom-reset"] | Bestandsfund AT-05: deutsches aria-label Zoom-Reset auf EN
+sprache:umlaut | dateien | button.klein[data-testid="md-zoom-groesser"] | Bestandsfund AT-05: deutsches aria-label Vergrößern auf EN
+sprache:umlaut | dateien | div.cm-line | Bestandsfund AT-05: deutscher Beispiel-Notizinhalt im Editor auf EN
+sprache:umlaut | dateien | button[data-testid="coach-stufe-woerter"] | Bestandsfund AT-05: deutsches Label „Wörter“ im Schreib-Coach auf EN
+sprache:umlaut | dateien | button[data-testid="coach-stufe-saetze"] | Bestandsfund AT-05: deutsches Label „Sätze“ im Schreib-Coach auf EN
+sprache:umlaut | dateien | button.coach-info-knopf[data-testid="coach-info-knopf"] | Bestandsfund AT-05: deutscher Hilfetext im Schreib-Coach auf EN
+sprache:umlaut | dateien | button.coach-einstellungen-knopf[data-testid="coach-einstellungen-knopf"] | Bestandsfund AT-05: deutscher Tooltip Schreib-Coach-Einstellungen auf EN
+sprache:umlaut | dateien | button[data-testid="coach-ueberdenken"] | Bestandsfund AT-05: deutsches Label „Überdenken“ im Schreib-Coach auf EN
+sprache:umlaut | dateien | span.coach-woerter[data-testid="coach-woerter"] | Bestandsfund AT-05: deutscher Wortzähler „Wörter“ im Schreib-Coach auf EN
+sprache:umlaut | dateien | button.verweis[data-testid="coach-ueben"] | Bestandsfund AT-05: deutsches Label „Üben“ im Schreib-Coach auf EN
+sprache:umlaut | dateien | span | Bestandsfund AT-05: deutscher Wortzähler-Span „6 Wörter“ im Schreib-Coach auf EN
+sprache:umlaut | gehirn | p.cw-klein.cw-muted.cw-c3d-inspector-desc | Bestandsfund AT-05: deutscher Beispiel-Inspektor-Text im 3D-Gehirn auf EN
+sprache:umlaut | tutor | button.wb-kopf-symbol.mit-symbol | Bestandsfund AT-05: deutsche Whiteboard-Kopf-Tooltips auf EN
+sprache:umlaut | tutor | span.brett-zoom | Bestandsfund AT-05: deutsches aria-label Zoom-Reset auf EN
+sprache:umlaut | tutor | p.eh-text | Bestandsfund AT-05: deutscher Lernhinweis-Text auf EN
+sprache:umlaut | tutor | button.eh-zu[data-testid="erwartungs-hinweis-zu"] | Bestandsfund AT-05: deutsches aria-label Lernhinweis-Schließen auf EN
+sprache:umlaut | tutor | button | Bestandsfund AT-05: deutsches aria-label „Vergrößern“ im Whiteboard-Zoom auf EN
+
