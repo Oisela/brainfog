@@ -963,6 +963,29 @@ pub fn lauf_mit(
     )
 }
 
+thread_local! {
+    static AKTUELLE_CLI_LAUF_ID: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+struct CliLaufIdGuard(Option<u64>);
+
+impl CliLaufIdGuard {
+    fn neu(id: u64) -> Self {
+        let vorher = AKTUELLE_CLI_LAUF_ID.with(|cell| cell.replace(Some(id)));
+        Self(vorher)
+    }
+}
+
+impl Drop for CliLaufIdGuard {
+    fn drop(&mut self) {
+        AKTUELLE_CLI_LAUF_ID.with(|cell| cell.set(self.0));
+    }
+}
+
+fn aktuelle_cli_lauf_id() -> Option<u64> {
+    AKTUELLE_CLI_LAUF_ID.with(std::cell::Cell::get)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn lauf_innen(
     mut befehl: Command,
@@ -1017,6 +1040,7 @@ fn lauf_innen(
                 erstes_wort_ms: None,
                 exit_code: None,
                 fehler: Some(msg.clone()),
+                lauf_id: aktuelle_cli_lauf_id(),
             });
             return Err(msg);
         }
@@ -1044,6 +1068,7 @@ fn lauf_innen(
             erstes_wort_ms: None,
             exit_code: None,
             fehler: Some(ABGEBROCHEN.into()),
+            lauf_id: aktuelle_cli_lauf_id(),
         });
         return Err(ABGEBROCHEN.into());
     }
@@ -1230,6 +1255,7 @@ fn lauf_innen(
         erstes_wort_ms,
         exit_code,
         fehler: ergebnis.as_ref().err().cloned(),
+        lauf_id: aktuelle_cli_lauf_id(),
     });
     ergebnis
 }
@@ -1507,7 +1533,9 @@ pub async fn frage(
     let puls = phasen.puls(&kanal);
     let kanal_verbrauch = kanal.clone();
     let vault_log = vault.clone();
+    let glasbox_lauf_id = lern_ki_http::naechste_lauf_id();
     let mut a = tauri::async_runtime::spawn_blocking(move || {
+        let _glasbox_guard = CliLaufIdGuard::neu(glasbox_lauf_id);
         let _dateien = dateien;
         let vorn = kanal.clone();
         // Checked and placed like the real call, written by nobody: what it would refuse never shows.
@@ -1630,6 +1658,7 @@ pub async fn frage(
         Some("claude-cli"),
         Some(kontext_schluessel),
         1,
+        Some(glasbox_lauf_id),
         lern_core::assembler_abgleich::ZugAssemblerBericht {
             gedaechtnisse: lern_core::assembler_abgleich::buchhaltung_aus_kandidaten(skill_kand),
             praefix_balken,

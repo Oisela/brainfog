@@ -2125,49 +2125,53 @@ where
         asm_verdicts,
     );
     let max_such_runden = max_such_runden_fuer(zweck, phasen.pre_retrieval().is_some());
-    let mut a = bis_abbruch(abbruch, async {
-        let optionen = FreiOptionen {
-            aufwand: Some(aufwand),
-            system_skript_kontext: &rk.system_skript_kontext,
-            system_zusatz: &system_zusatz,
-            zusatz_werkzeug: denker
-                .as_mut()
-                .map(|d| d as &mut (dyn ZusatzWerkzeug + Send)),
-            didaktik: didaktik.as_ref(),
-            assembler_vorlauf: Some(&assembler_vorlauf),
-            max_such_runden,
-        };
-        let r = if plan_pflicht {
-            Box::pin(vorbereiten_zug_mit_optionen(
-                anbieter,
-                vault,
-                &mut kasten,
-                &wahl,
-                &rk.text,
-                verlauf,
-                frage,
-                bilder,
-                optionen,
-                &mut senden,
-            ))
-            .await
-        } else {
-            Box::pin(frei_zug_mit_optionen(
-                anbieter,
-                vault,
-                &mut kasten,
-                &wahl,
-                &rk.text,
-                verlauf,
-                frage,
-                bilder,
-                optionen,
-                &mut senden,
-            ))
-            .await
-        };
-        r.map_err(|e| e.to_string())
-    })
+    let lauf_id = lern_ki_http::naechste_lauf_id();
+    let mut a = bis_abbruch(
+        abbruch,
+        lern_ki_http::mit_lauf_id(lauf_id, async {
+            let optionen = FreiOptionen {
+                aufwand: Some(aufwand),
+                system_skript_kontext: &rk.system_skript_kontext,
+                system_zusatz: &system_zusatz,
+                zusatz_werkzeug: denker
+                    .as_mut()
+                    .map(|d| d as &mut (dyn ZusatzWerkzeug + Send)),
+                didaktik: didaktik.as_ref(),
+                assembler_vorlauf: Some(&assembler_vorlauf),
+                max_such_runden,
+            };
+            let r = if plan_pflicht {
+                Box::pin(vorbereiten_zug_mit_optionen(
+                    anbieter,
+                    vault,
+                    &mut kasten,
+                    &wahl,
+                    &rk.text,
+                    verlauf,
+                    frage,
+                    bilder,
+                    optionen,
+                    &mut senden,
+                ))
+                .await
+            } else {
+                Box::pin(frei_zug_mit_optionen(
+                    anbieter,
+                    vault,
+                    &mut kasten,
+                    &wahl,
+                    &rk.text,
+                    verlauf,
+                    frage,
+                    bilder,
+                    optionen,
+                    &mut senden,
+                ))
+                .await
+            };
+            r.map_err(|e| e.to_string())
+        }),
+    )
     .await?;
     if let Some(bericht) = a.assembler_bericht.take() {
         let sitzung_key = sitzung.map(|id| id.to_string()).unwrap_or_default();
@@ -2177,6 +2181,7 @@ where
             None,
             Some(kontext_schluessel),
             a.runden.len().max(1),
+            Some(lauf_id),
             bericht,
         );
     }

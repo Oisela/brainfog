@@ -885,6 +885,7 @@ mod tests {
             dauer_ms: 12,
             erstes_wort_ms: None,
             fehler: None,
+            lauf_id: None,
         })
     }
 

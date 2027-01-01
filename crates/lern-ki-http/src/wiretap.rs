@@ -4,12 +4,40 @@
 //! same backing buffer) for `reqwest` and the optional wiretap sink. When no wiretap is attached,
 //! response chunks are not buffered.
 
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+static NAECHSTE_LAUF_ID: AtomicU64 = AtomicU64::new(1);
+
+tokio::task_local! {
+    static AKTUELLE_LAUF_ID: u64;
+}
+
+/// Returns a process-unique, monotonically increasing run ID (>= 1) to correlate
+/// wire captures with their owning turn's assembler report.
+pub fn naechste_lauf_id() -> u64 {
+    NAECHSTE_LAUF_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Runs `fut` inside a task-local scope tagged with `lauf_id` so every HTTP wiretap
+/// fired on this task automatically records `lauf_id: Some(lauf_id)`.
+pub async fn mit_lauf_id<F, T>(lauf_id: u64, fut: F) -> T
+where
+    F: Future<Output = T>,
+{
+    AKTUELLE_LAUF_ID.scope(lauf_id, fut).await
+}
+
+/// Returns the active task-local run ID, or `None` outside a `mit_lauf_id` scope.
+pub fn aktuelle_lauf_id() -> Option<u64> {
+    AKTUELLE_LAUF_ID.try_with(|id| *id).ok()
+}
 
 /// Safety cap for buffered response wire bytes per call so runaway streams cannot OOM RAM.
 pub const MAX_WIRETAP_ANTWORT_BYTES: usize = 4 * 1024 * 1024;
@@ -40,6 +68,7 @@ pub struct HttpWireAufnahme {
     pub dauer_ms: u64,
     pub erstes_wort_ms: Option<u64>,
     pub fehler: Option<String>,
+    pub lauf_id: Option<u64>,
 }
 
 /// Non-failing observer invoked with the zero-copy HTTP wire capture of a provider call.
@@ -138,6 +167,7 @@ pub(crate) fn melde_http_wire(
         dauer_ms,
         erstes_wort_ms,
         fehler,
+        lauf_id: aktuelle_lauf_id(),
     });
 }
 
@@ -630,6 +660,99 @@ mod tests {
                 list[0].response_body.as_deref(),
                 Some(body_gem_400.as_bytes())
             );
+            assert_eq!(list[0].lauf_id, None);
         }
+    }
+
+    #[tokio::test]
+    async fn mit_lauf_id_trennt_parallele_http_aufnahmen() {
+        assert_eq!(aktuelle_lauf_id(), None);
+        let id_a = naechste_lauf_id();
+        let id_b = naechste_lauf_id();
+        assert!(id_a >= 1 && id_b > id_a);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let sse = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":2,\"candidatesTokenCount\":1}}\n\n";
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    sse.len(),
+                    sse
+                );
+                tokio::spawn(async move {
+                    let _ = lese_http_body(&mut sock).await;
+                    sock.write_all(resp.as_bytes()).await.unwrap();
+                });
+            }
+        });
+
+        let gesehen: Arc<Mutex<Vec<HttpWireAufnahme>>> = Arc::new(Mutex::new(Vec::new()));
+        let baue_client = |sink: Arc<Mutex<Vec<HttpWireAufnahme>>>| {
+            Gemini::neu(
+                "AIzaTestKey",
+                GeminiKonfig {
+                    basis_url: format!("http://{addr}"),
+                    modell: "gemini-test".into(),
+                    max_tokens: 64,
+                    aufwand: None,
+                },
+            )
+            .unwrap()
+            .mit_wiretap(Arc::new(move |a| sink.lock().unwrap().push(a)))
+        };
+
+        let client_a = baue_client(Arc::clone(&gesehen));
+        let client_b = baue_client(Arc::clone(&gesehen));
+        let bitte_a = Bitte {
+            system: "Sys".into(),
+            nachrichten: vec![Nachricht::nutzer("Lauf-A")],
+            werkzeuge: Vec::new(),
+            wahl: Wahl::Auto,
+        };
+        let bitte_b = Bitte {
+            system: "Sys".into(),
+            nachrichten: vec![Nachricht::nutzer("Lauf-B")],
+            werkzeuge: Vec::new(),
+            wahl: Wahl::Auto,
+        };
+
+        let (res_a, res_b) = tokio::join!(
+            mit_lauf_id(id_a, async {
+                assert_eq!(aktuelle_lauf_id(), Some(id_a));
+                client_a.sende_bitte(&bitte_a, &mut |_| {}).await
+            }),
+            mit_lauf_id(id_b, async {
+                assert_eq!(aktuelle_lauf_id(), Some(id_b));
+                client_b.sende_bitte(&bitte_b, &mut |_| {}).await
+            }),
+        );
+        res_a.unwrap();
+        res_b.unwrap();
+        server.await.unwrap();
+        assert_eq!(aktuelle_lauf_id(), None);
+
+        let aufnahmen = gesehen.lock().unwrap();
+        assert_eq!(aufnahmen.len(), 2);
+        let a = aufnahmen
+            .iter()
+            .find(|x| {
+                std::str::from_utf8(&x.request_body)
+                    .unwrap()
+                    .contains("Lauf-A")
+            })
+            .unwrap();
+        let b = aufnahmen
+            .iter()
+            .find(|x| {
+                std::str::from_utf8(&x.request_body)
+                    .unwrap()
+                    .contains("Lauf-B")
+            })
+            .unwrap();
+        assert_eq!(a.lauf_id, Some(id_a));
+        assert_eq!(b.lauf_id, Some(id_b));
     }
 }
