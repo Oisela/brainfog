@@ -1,4 +1,76 @@
 {
+  "0.8.98": [
+    {
+      "id": "globale-befehlspalette-strg-k-0898",
+      "titel": "Globale Befehlspalette (Strg+K)",
+      "titel_en": "Global command palette (Ctrl+K)",
+      "kurz": "Per Tastatur blitzschnell in jede Ansicht und zentrale Aktion springen.",
+      "kurz_en": "Jump straight to any view or core action from the keyboard.",
+      "satz": "Mit Strg+K (oder Cmd+K) öffnest du überall in der App eine globale Befehlspalette, um direkt zwischen Ansichten zu wechseln und wichtige Aktionen ohne Maus auszulösen.",
+      "satz_en": "Press Ctrl+K (or Cmd+K) anywhere in the app to open a global command palette for switching views and triggering key actions right from the keyboard.",
+      "ziel": "heute",
+      "probier": "Drücke Strg+K (oder Cmd+K) und tippe eine Ansicht oder Aktion ein, um direkt dorthin zu springen.",
+      "probier_en": "Press Ctrl+K (or Cmd+K) and type a view or action name to jump straight there.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "youtube-lernansicht-zeitstempel-notizen-0898",
+      "titel": "YouTube-Lernansicht mit Zeitstempel-Notizen",
+      "titel_en": "YouTube learning view with timestamped notes",
+      "kurz": "YouTube-Videos im Whiteboard abspielen, Zeitstempel notieren & direkt hinspringen.",
+      "kurz_en": "Play YouTube videos on your whiteboard, jot timestamped notes & jump back.",
+      "satz": "Du kannst YouTube-Videos jetzt direkt in einer isolierten Web-Kachel abspielen, Notizen mit exaktem Zeitstempel festhalten, per Klick an jede Stelle springen und den Video-Kontext an den Tutor weitergeben.",
+      "satz_en": "Play YouTube videos directly inside an isolated web tile, take notes linked to exact timestamps, click any timestamp to seek right back, and share the video context with the tutor.",
+      "ziel": "lernen",
+      "probier": "Öffne ein Whiteboard, füge einen YouTube-Link in eine Web-Kachel ein und lege eine Notiz mit aktuellem Zeitstempel an.",
+      "probier_en": "Open a whiteboard, paste a YouTube link into a web tile, and create a note tagged with the current timestamp.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "wissensgraph-reinspringen-neugier-0898",
+      "titel": "Reinspringen, Schnellsuche & Neugier-Sprung im Wissensgraph",
+      "titel_en": "Jump-in, quick search & curiosity hop in the knowledge graph",
+      "kurz": "Knoten blitzschnell suchen, per Überrasch-mich-Sprung entdecken & Spur verfolgen.",
+      "kurz_en": "Search nodes instantly, hop via surprise-me & follow your trail.",
+      "satz": "Im Gehirn hilft dir jetzt eine kompakte Neugier-Leiste mit Schnellsuche, Überrasch-mich-Sprung, verwandten Nachbar-Chips und Spur-Verlauf dabei, spielerisch in dein Wissen einzutauchen.",
+      "satz_en": "In Brain, a compact curiosity bar with quick search, surprise-me jumps, related neighbor chips, and a trail history lets you explore your knowledge effortlessly.",
+      "ziel": "gehirn",
+      "probier": "Öffne das Gehirn und probiere oben die Schnellsuche oder den Überrasch-mich-Sprung aus.",
+      "probier_en": "Open Brain and try the quick search or the surprise-me button at the top.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "wissensgraph-second-brain-filter-0898",
+      "titel": "Second-Brain-Filter & 2-Hop-Verbindungen im Wissensgraph",
+      "titel_en": "Second-Brain filters & 2-hop connections in the knowledge graph",
+      "kurz": "Hubs, isolierte Zettel & Können filtern und indirekte 2-Hop-Bezüge sehen.",
+      "kurz_en": "Filter hubs, isolated notes & mastery and reveal indirect 2-hop links.",
+      "satz": "Im Wissensgraph kannst du jetzt gezielt nach Hubs, isolierten Notizen und Können-Stand filtern sowie 2-Hop-Verbindungen hervorheben, um Brücken zwischen deinen Themen zu entdecken.",
+      "satz_en": "Filter your knowledge graph by hubs, isolated notes, and mastery level, and highlight 2-hop connections to uncover bridges across your topics.",
+      "ziel": "gehirn",
+      "probier": "Öffne das Gehirn, wähle einen Second-Brain-Filter (z. B. Hubs oder Isoliert) und klicke einen Knoten an, um 2-Hop-Verbindungen zu sehen.",
+      "probier_en": "Open Brain, pick a Second-Brain filter (such as Hubs or Isolated), and click a node to see its 2-hop connections.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "web-clipper-chrome-erweiterung-0898",
+      "titel": "Web-Clipper Kern-Ingest & Chrome-Erweiterung (MV3)",
+      "titel_en": "Web Clipper core ingest & Chrome extension (MV3)",
+      "kurz": "Web-Ausschnitte als Markdown-Clips direkt in den Eingang übernehmen.",
+      "kurz_en": "Capture web clippings as Markdown notes straight into your inbox.",
+      "satz": "Der neue Web-Clipper nimmt Web-Ausschnitte über die mitgelieferte Chrome-Erweiterung (Manifest V3) samt lokalem Endpunkt und Markdown-Download-Fallback sauber mit YAML-Frontmatter in deinem Eingang auf.",
+      "satz_en": "The new Web Clipper pairs a Manifest V3 Chrome extension with a local ingest endpoint and Markdown download fallback to save web clippings cleanly with YAML frontmatter into your inbox.",
+      "ziel": "eingang",
+      "probier": "Öffne den Eingang oder wirf einen Blick in extensions/chrome-clipper, um Web-Clips als Markdown im Eingang zu sammeln.",
+      "probier_en": "Open Inbox or check out extensions/chrome-clipper to collect web clips as Markdown in your inbox.",
+      "art": "feature",
+      "grafik": "dokument"
+    }
+  ],
   "0.8.97": [
     {
       "id": "minibrowser-whiteboard-kachel-0897",
