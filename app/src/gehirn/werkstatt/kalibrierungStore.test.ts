@@ -283,6 +283,7 @@ describe("kalibrierungStore", () => {
     expect(g2.daten.eintraege["herleitung-fluss"]?.luecken).toEqual(["rechenbruecke_fehlt", "grafik_unklar"]);
 
     tauriWindow.__TAURI_INTERNALS__ = {};
+    invokeMock.mockClear();
     invokeMock
       .mockResolvedValueOnce({ version: 1, eintraege: [] })
       .mockResolvedValueOnce("cortex/g3-ab-praeferenzen.json");

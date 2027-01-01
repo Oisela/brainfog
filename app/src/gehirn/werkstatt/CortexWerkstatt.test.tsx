@@ -1113,6 +1113,13 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     });
     await klickText(/Admin-A\/B-Training/);
 
+    const sel = host.querySelector<HTMLSelectElement>('select[aria-label="Vorlage wählen"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(sel, "geometrie-schnitt");
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
     const checkBox = host.querySelector('[data-testid="ab-verstaendnis-check"]')!;
     expect(checkBox).toBeTruthy();
     expect(checkBox.textContent).toContain("Prüffrage (mit dieser Kachel lösbar?):");
@@ -1134,12 +1141,14 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     await klickText(/Direktbeschriftung \+ 90°-Marker/);
     await klickText(/Standard aktualisieren & Weiter/);
 
-    const gespeichert = JSON.parse(localStorage.getItem("brainfog.g2.kalibrierung.v1") || "{}");
-    const eintrag = gespeichert.eintraege?.["geometrie-schnitt"];
-    expect(eintrag?.verstaendnis).toBe("teilweise");
-    expect(eintrag?.wussteSchon).toBe(true);
-    expect(eintrag?.luecken).toEqual(["rechenbruecke_fehlt"]);
-    expect(eintrag?.prueffrage).toContain("Brewster-Winkel");
+    await vi.waitFor(() => {
+      const gespeichert = JSON.parse(localStorage.getItem("brainfog.g2.kalibrierung.v1") || "{}");
+      const eintrag = gespeichert.eintraege?.["geometrie-schnitt"];
+      expect(eintrag?.verstaendnis).toBe("teilweise");
+      expect(eintrag?.wussteSchon).toBe(true);
+      expect(eintrag?.luecken).toEqual(["rechenbruecke_fehlt"]);
+      expect(eintrag?.prueffrage).toContain("Brewster-Winkel");
+    });
   });
 });
 
