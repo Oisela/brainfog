@@ -8,7 +8,6 @@ import { hatKiZugang } from "../pruefung/MuendlichDialog";
 import { gruppiereModelle, modelleAusVerbindungen } from "./ModellAuswahl";
 import {
   istKostenpflichtig,
-  ohne,
   standardVerbindung,
   type ServerBefund,
   type Verbindung,
@@ -197,13 +196,32 @@ describe("own model server in the settings", () => {
     expect(optionen(detail, "v-heim-normal")).toEqual(["qwen3:8b (nicht mehr auf dem Server)", "llama3.2:3b"]);
   });
 
-  it("can be removed although the free tutor uses it, and nobody takes over silently", async () => {
-    const { api, stand } = fake([API, HEIM], {}, { frei: "heim", gefuehrt: "heim" });
-    const detail = await oeffne(await zeige(api));
+  it("stays, with the reason of the shell shown, while a tutor still uses it", async () => {
+    const { api, stand } = fake([API, HEIM], {}, { frei: "heim" });
+    const grund = "„Ollama“ ist noch gewählt für den freien Tutor.";
+    api.speichern.mockRejectedValueOnce(grund);
+    const div = await zeige(api);
+    const detail = await oeffne(div);
     await klick(detail, "Löschen …");
     await klick(detail, "Löschen");
-    expect(stand.daten.verbindungen.map((v) => v.id)).toEqual(["api"]);
-    expect(stand.daten.tutoren.frei).toBeUndefined();
+    expect(div.textContent).toContain(grund);
+    expect(div.querySelector('[data-testid="verbindung-heim"]')).not.toBeNull();
+    expect(stand.daten.tutoren.frei).toBe("heim");
+    // Opened again, it asks again before it deletes.
+    expect(knopf(await oeffne(div), "Löschen …")).toBeDefined();
+  });
+
+  it("keeps a name typed while the check is running", async () => {
+    const { api, stand } = fake([API], {});
+    let fertig = (_: ServerBefund) => {};
+    api.serverPruefen.mockReturnValueOnce(new Promise<ServerBefund>((ok) => (fertig = ok)));
+    const form = await neuesFormular(await zeige(api));
+    await tippe(feld(form, "vneu-adresse"), "http://nas:11434");
+    await klick(form, "Verbindung prüfen");
+    await tippe(feld(form, "vneu-name"), "Mein NAS");
+    await act(async () => fertig({ adresse: "http://nas:11434", modelle: ["qwen3:8b"], offen: false }));
+    await klick(form, "Anlegen");
+    expect(stand.daten.verbindungen[1].name).toBe("Mein NAS");
   });
 });
 
@@ -230,6 +248,5 @@ describe("own model server everywhere else", () => {
     expect(fallbackListe(daten, ARTEN).map((v) => v.id)).toEqual(["heim", "api"]);
     expect(standardVerbindung(daten, { heim: false, api: true })?.id).toBe("heim");
     expect(hatKiZugang({ daten: { ...daten, verbindungen: [API, HEIM] }, arten: ARTEN, schluessel_da: {} })).toBe(true);
-    expect(ohne(daten, "heim").tutoren.frei).toBeUndefined();
   });
 });

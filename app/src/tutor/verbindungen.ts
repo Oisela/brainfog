@@ -283,13 +283,12 @@ export function nutzer(daten: Verbindungen, id: string): string {
 }
 
 /**
- * Without the connection: tutors that named it fall back to the first LLM connection left. After an
- * own server they stay without one until he picks: what was meant for it must not move to a provider.
+ * Without the connection: tutors that named it fall back to the first LLM connection left. The shell
+ * refuses to delete an own server that a tutor still uses (`pruefe_loeschen`).
  */
 export function ohne(daten: Verbindungen, id: string): Verbindungen {
   const verbindungen = daten.verbindungen.filter((v) => v.id !== id);
-  const eigener = daten.verbindungen.some((v) => v.id === id && v.art === ART_EIGENER_SERVER);
-  const erste = eigener ? undefined : verbindungen.find((v) => v.art !== "elevenlabs")?.id;
+  const erste = verbindungen.find((v) => v.art !== "elevenlabs")?.id;
   const frei = daten.tutoren.frei === id ? erste : daten.tutoren.frei;
   const gefuehrt = daten.tutoren.gefuehrt === id ? undefined : daten.tutoren.gefuehrt;
   const vorbereiten = daten.tutoren.vorbereiten === id ? undefined : daten.tutoren.vorbereiten;

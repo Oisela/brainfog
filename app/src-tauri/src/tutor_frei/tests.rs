@@ -1590,6 +1590,67 @@ fn explicit_model_pick_is_respected_and_falls_back_cleanly_on_limit_or_outage() 
     assert!(!s2.gesperrt("api-zwei", jetzt));
 }
 
+/// A switched-off own server is only one link of the chain; chosen itself, it is the whole chain.
+#[test]
+fn an_own_server_that_is_off_hands_back_to_the_next_provider_only_as_a_fallback() {
+    use lern_core::limit::{AusweichGrund, FallbackKosten, Sperren};
+    use lern_core::verbindungen::{Alt, Verbindungen};
+
+    const AUS: &str = "Dein eigener Modell-Server ist nicht erreichbar. Läuft er, und stimmt die Adresse unter Einstellungen › Verbindungen?";
+    let dir = tempfile::tempdir().unwrap();
+    let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+    for (id, art) in [("chatgpt", "openai-abo"), ("heim", "eigener-server")] {
+        let mut v = alle.verbindungen[0].clone();
+        (v.id, v.name, v.art) = (id.into(), id.into(), art.into());
+        v.schluessel = None;
+        alle.verbindungen.push(v);
+    }
+    alle.fallback.kostenpflichtig_erlauben = true;
+    let jetzt = Local::now().fixed_offset();
+    let bei = |ersatz: Option<&Ersatz>, fehler: &str, s: &mut Sperren, v: &mut Vec<String>| {
+        let kosten = FallbackKosten::default();
+        bei_limit_in(
+            dir.path(),
+            Zweck::Gespraech,
+            None,
+            ersatz,
+            fehler,
+            s,
+            jetzt,
+            kosten,
+            v,
+        )
+        .0
+    };
+
+    alle.tutoren.frei = Some("chatgpt".into());
+    alle.speichere(dir.path()).unwrap();
+    let (mut s, mut versucht) = (Sperren::default(), Vec::new());
+    let heim = bei(None, "Zu viele Anfragen.", &mut s, &mut versucht).unwrap();
+    assert_eq!(heim.id, "heim");
+    let api = bei(Some(&heim), AUS, &mut s, &mut versucht).unwrap();
+    assert_eq!(api.id, "api");
+    assert_eq!(s.grund("heim", jetzt), Some(AusweichGrund::Ausfall));
+
+    alle.tutoren.frei = Some("heim".into());
+    alle.speichere(dir.path()).unwrap();
+    let (mut s, mut versucht) = (Sperren::default(), Vec::new());
+    assert_eq!(bei(None, AUS, &mut s, &mut versucht), None);
+    // Nor on the next question, while the outage is still remembered.
+    assert_eq!(
+        vorab_ausweichen_in(
+            dir.path(),
+            Zweck::Gespraech,
+            None,
+            &s,
+            jetzt,
+            FallbackKosten::default(),
+            &mut Vec::new()
+        ),
+        None
+    );
+}
+
 /// 3026: when the fallback fails too, the message names the reason of the chosen connection
 /// and the one of every fallback, never a key; a cut-off stays the plain cut-off.
 #[test]

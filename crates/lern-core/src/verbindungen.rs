@@ -461,6 +461,37 @@ impl Verbindungen {
             .ok_or_else(|| OHNE_VERBINDUNG.to_string())
     }
 
+    /// An own server goes only after every tutor on it has another connection. An empty place would
+    /// fall back to `frei` or the standard key, and its work would move to a provider unasked.
+    pub fn pruefe_loeschen(&self, nachher: &Verbindungen) -> Result<(), String> {
+        for v in self.verbindungen.iter().filter(|v| v.ist_eigener_server()) {
+            if nachher
+                .verbindungen
+                .iter()
+                .any(|n| n.id == v.id && n.ist_eigener_server())
+            {
+                continue;
+            }
+            let nutzt = |t| self.fuer(t).is_ok_and(|x| x.id == v.id);
+            let wo = match (
+                nutzt(Tutor::Frei),
+                nutzt(Tutor::Vorbereiten),
+                nutzt(Tutor::Gefuehrt),
+            ) {
+                (false, false, false) => continue,
+                (true, false, false) => "den freien Tutor",
+                (false, true, false) => "die Vorbereitung",
+                (false, false, true) => "den geführten Tutor",
+                (true, true, false) => "den freien Tutor und die Vorbereitung",
+                (true, false, true) => "den freien und den geführten Tutor",
+                (false, true, true) => "die Vorbereitung und den geführten Tutor",
+                (true, true, true) => "den freien Tutor, die Vorbereitung und den geführten Tutor",
+            };
+            return Err(format!("„{}“ ist noch gewählt für {wo}. Wähle dort zuerst eine andere Verbindung, dann kannst du sie löschen.", v.name));
+        }
+        Ok(())
+    }
+
     /// Connection for standard app tasks (corrections, generated exams, sheets, lesson panel):
     /// uses [`Self::fuer`] first so a single-key setup (e.g. OpenRouter alone) covers every role,
     /// and falls back to a legacy [`STANDARD_KONTO`] connection if the tutor slot is unset.

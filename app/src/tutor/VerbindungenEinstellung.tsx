@@ -1104,7 +1104,14 @@ function VerbindungZeile({
                     ? t("Mit ihrem Schlüssel löschen?", "Delete along with its key?")
                     : t("Wirklich löschen?", "Really delete?")}
                 </span>
-                <button type="button" onClick={onLoesche}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    // The shell may refuse; the row then stays and must ask again next time.
+                    setFrage(false);
+                    onLoesche();
+                  }}
+                >
                   {t("Löschen", "Delete")}
                 </button>
                 <button
@@ -1359,7 +1366,7 @@ function NeueVerbindung({
           v={entwurf}
           api={api}
           onGeprueft={(v, k) => {
-            setEntwurf({ ...v, name: entwurf.name });
+            setEntwurf((e) => ({ ...v, name: e?.name ?? v.name }));
             setKey(k);
           }}
           onModelle={(modelle) => setEntwurf({ ...entwurf, modelle })}

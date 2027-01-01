@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use lern_core::dialog::{Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugDef};
 use lern_core::ki;
+use lern_core::limit::ausweich_grund;
 use lern_ki_http::{
     bezahlt, gesagt, server_modelle, Anbieter, ChatSammler, HttpFehler, HttpWireAufnahme, OpenAi,
 };
@@ -244,10 +245,23 @@ async fn refusals_of_the_server_are_said_in_plain_words() {
     ] {
         let f = frage(&url).await.unwrap_err().to_string();
         assert!(f.contains(erwartet), "{f}");
+        // As a fallback of a provider, a server that cannot answer must not end the chain; only a
+        // refused request would fail elsewhere, too.
+        assert_eq!(
+            ausweich_grund(&f).is_some(),
+            !erwartet.starts_with("abgelehnt"),
+            "{f}"
+        );
     }
     let (_sperre, zu) = crate::geschlossener_port();
     let f = frage(&zu).await.unwrap_err().to_string();
     assert!(f.contains("nicht erreichbar"), "{f}");
+    assert!(ausweich_grund(&f).is_some());
+    // Closed without an answer.
+    let (stumm, _) = server(vec![String::new()]).await;
+    let f = frage(&stumm).await.unwrap_err().to_string();
+    assert!(f.contains("nicht rechtzeitig geantwortet"), "{f}");
+    assert!(ausweich_grund(&f).is_some());
 }
 
 #[tokio::test]
@@ -264,6 +278,7 @@ async fn a_redirect_never_carries_the_key_to_another_host() {
         .to_string();
     for f in [liste, chat] {
         assert!(f.contains("leitet auf eine andere Adresse um"), "{f}");
+        assert!(ausweich_grund(&f).is_some());
     }
     let niemand = tokio::time::timeout(std::time::Duration::from_millis(200), fremd.accept()).await;
     assert!(niemand.is_err(), "the other host was asked");

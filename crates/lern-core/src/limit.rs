@@ -77,6 +77,15 @@ pub fn ist_ausfall(meldung: &str) -> bool {
             "nichts gesagt und wurde beendet",
             "anbieter nicht erreichbar",
             "timed out",
+            // An own server (`lern_ki_http::eigener_server`) joins the fallback order by itself, so
+            // one that is off or wrongly set up must not end the chain of a provider.
+            "eigener modell-server ist nicht erreichbar",
+            "eigener modell-server hat nicht rechtzeitig geantwortet",
+            "eigener modell-server hat den zugriff abgelehnt",
+            "eigener modell-server leitet auf eine andere adresse um",
+            "eigener modell-server meldet einen fehler",
+            "kann auf deinem server keine werkzeuge aufrufen",
+            "gibt es auf deinem server nicht",
         ]
         .iter()
         .any(|s| k.contains(s))

@@ -1448,6 +1448,12 @@ pub async fn verbindungen_neu_anlegen(
     )
 }
 
+/// What must hold before `nachher` replaces `vorher`.
+fn speichern_pruefen(vorher: &Verbindungen, nachher: &Verbindungen) -> Result<(), String> {
+    pruefe(nachher)?;
+    vorher.pruefe_loeschen(nachher)
+}
+
 /// Stores the settings at once. A connection that went takes its own key along, never the one the
 /// rest of the app reads.
 #[tauri::command]
@@ -1457,9 +1463,9 @@ pub async fn verbindungen_speichern(
 ) -> Result<(), String> {
     let sprache = crate::sprache_von(&app);
     crate::lokal_async(sprache, async {
-        pruefe(&daten)?;
         let ordner = daten_ordner(&app)?;
         let vorher = lade_aus(&ordner)?;
+        speichern_pruefen(&vorher, &daten)?;
         // Before the new address is stored: the key must never reach another server.
         for alt in adresse_gewechselt(&vorher, &daten) {
             blockierend(move || key_entfernen_aus(&alt)).await?;
@@ -2978,5 +2984,72 @@ mod tests {
             standard_verbindung_aus(dir.path(), Tutor::Frei).unwrap().id,
             "heim"
         );
+    }
+
+    #[test]
+    fn an_own_server_in_use_cannot_be_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut alle = mit_heim("http://localhost:11434", false);
+        let speichern = |vorher: &Verbindungen, nachher: &Verbindungen| {
+            vorher.speichere(dir.path()).unwrap();
+            speichern_pruefen(vorher, nachher)?;
+            nachher.speichere(dir.path()).map_err(|e| e.to_string())
+        };
+        let ohne = |v: &Verbindungen| {
+            let mut n = v.clone();
+            n.verbindungen.retain(|x| x.id != "heim");
+            for t in [
+                &mut n.tutoren.frei,
+                &mut n.tutoren.vorbereiten,
+                &mut n.tutoren.gefuehrt,
+            ] {
+                if t.as_deref() == Some("heim") {
+                    *t = None;
+                }
+            }
+            n
+        };
+        for (frei, vorbereiten, gefuehrt, wo) in [
+            (
+                "heim",
+                None,
+                None,
+                "den freien Tutor, die Vorbereitung und den geführten Tutor",
+            ),
+            ("heim", Some("api"), Some("api"), "den freien Tutor"),
+            (
+                "heim",
+                None,
+                Some("api"),
+                "den freien Tutor und die Vorbereitung",
+            ),
+            ("api", Some("heim"), None, "die Vorbereitung"),
+            ("api", None, Some("heim"), "den geführten Tutor"),
+        ] {
+            alle.tutoren.frei = Some(frei.into());
+            alle.tutoren.vorbereiten = vorbereiten.map(Into::into);
+            alle.tutoren.gefuehrt = gefuehrt.map(Into::into);
+            let fehler = speichern(&alle, &ohne(&alle)).unwrap_err();
+            assert!(fehler.contains(&format!("für {wo}.")), "{fehler}");
+            // Nothing of it reaches the provider: the tasks still run on the own server.
+            for t in [Tutor::Frei, Tutor::Vorbereiten, Tutor::Gefuehrt] {
+                assert_eq!(
+                    standard_verbindung_aus(dir.path(), t).unwrap().id,
+                    alle.fuer(t).unwrap().id
+                );
+            }
+        }
+        // The same ID under another kind is a deletion, too.
+        let mut anders = alle.clone();
+        anders.verbindungen[1].art = ART_API.into();
+        assert!(speichern(&alle, &anders).is_err());
+
+        // Free again, it goes; and a provider's connection goes as before, in use or not.
+        alle.tutoren.gefuehrt = None;
+        speichern(&alle, &ohne(&alle)).unwrap();
+        let mut api_weg = alle.clone();
+        api_weg.verbindungen.retain(|v| v.id == "heim");
+        api_weg.tutoren.frei = Some("heim".into());
+        speichern(&alle, &api_weg).unwrap();
     }
 }
