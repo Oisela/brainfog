@@ -362,3 +362,136 @@ button.cortex-kachel-chip[aria-pressed="true"] {
   color: var(--ink);
   background: var(--faint);
 }
+
+/* Cortex v2 hub: calm progress bar, multi-source badges, chapter/exercise lists (#3553). */
+.cortex-zentrale-ueberblick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3) var(--s4);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  min-width: 0;
+}
+.cortex-zentrale-fortschritt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  flex: 1 1 16em;
+  min-width: 0;
+}
+.cortex-zentrale-fortschritt-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-width: 0;
+}
+.cortex-zentrale-quellen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+.cortex-quelle-badge {
+  color: var(--ink);
+}
+.cortex-zentrale-zahl {
+  font-variant-numeric: tabular-nums;
+}
+.cortex-zentrale-bereich {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+}
+.cortex-zentrale-modus-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+}
+.cortex-punkt-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+.cortex-punkt-zeile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--rule);
+  min-width: 0;
+}
+.cortex-punkt-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+}
+.cortex-punkt-titel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  flex: 1 1 14em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cortex-punkt-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  flex: 0 0 auto;
+}
+.cortex-punkt-material,
+.cortex-aufgaben-offen,
+.cortex-unterpunkte {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+}
+.cortex-material-link,
+.cortex-material-lektion {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+.cortex-themen-fortschritt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s1);
+  min-width: 0;
+}
+.cortex-thema-material-zelle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+.cortex-fallback-leiste {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  min-width: 0;
+}
