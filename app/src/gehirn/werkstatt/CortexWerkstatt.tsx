@@ -143,17 +143,25 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
     setLog((prev) => [
       {
         id: `log-${Date.now()}`,
-        zeit: "Gerade eben",
-        ausloeser: "Manuelle Bearbeitung in Cortex-Werkstatt",
+        zeit: t("Gerade eben", "Just now"),
+        ausloeser: t("Manuelle Bearbeitung in Cortex-Werkstatt", "Manual edit in Cortex Workshop"),
         phase: "Curator",
-        gedanke: `Baustein ${id} direkt vom Nutzer angepasst.`,
-        ergebnis: `Neuer Titel: „${neuTitel}“ — sofort im Live-Assembler wirksam.`,
+        gedanke: t(`Baustein ${id} direkt vom Nutzer angepasst.`, `Block ${id} edited directly by user.`),
+        ergebnis: t(
+          `Neuer Titel: „${neuTitel}“ — sofort im Live-Assembler wirksam.`,
+          `New title: “${neuTitel}” — active immediately in Live Assembler.`,
+        ),
         aktion: "schaerfen",
         rueckgaengigMoeglich: true,
       },
       ...prev,
     ]);
-    zeigeHinweis(`Baustein „${neuTitel}“ aktualisiert — im Live-Assembler sofort aktiv.`);
+    zeigeHinweis(
+      t(
+        `Baustein „${neuTitel}“ aktualisiert — im Live-Assembler sofort aktiv.`,
+        `Block “${neuTitel}” updated — active immediately in Live Assembler.`,
+      ),
+    );
   }
 
   function handleHinzufuegen(neu: Omit<DeltaBaustein, "id" | "hilfreich" | "geschadet" | "erstellt">) {
@@ -162,23 +170,26 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
       id: `custom-${Date.now()}`,
       hilfreich: 1,
       geschadet: 0,
-      erstellt: "Gerade eben",
+      erstellt: t("Gerade eben", "Just now"),
     };
     setBausteine((prev) => [eintrag, ...prev]);
     setLog((prev) => [
       {
         id: `log-${Date.now()}`,
-        zeit: "Gerade eben",
+        zeit: t("Gerade eben", "Just now"),
         ausloeser: neu.quelle,
         phase: "Curator",
-        gedanke: `Neuer atomarer Delta-Baustein in Schicht „${neu.ebene}“ ergänzt.`,
-        ergebnis: `„${neu.titel}“ aktiv im Cortex-Assembler.`,
+        gedanke: t(
+          `Neuer atomarer Delta-Baustein in Schicht „${neu.ebene}“ ergänzt.`,
+          `Added new atomic delta block in layer “${neu.ebene}”.`,
+        ),
+        ergebnis: t(`„${neu.titel}“ aktiv im Cortex-Assembler.`, `“${neu.titel}” active in Cortex Assembler.`),
         aktion: "neu",
         rueckgaengigMoeglich: true,
       },
       ...prev,
     ]);
-    zeigeHinweis(`Neuer Baustein „${neu.titel}“ in den Cortex übernommen.`);
+    zeigeHinweis(t(`Neuer Baustein „${neu.titel}“ in den Cortex übernommen.`, `Added new block “${neu.titel}” to Cortex.`));
   }
 
   function handleResetGold() {
@@ -187,24 +198,37 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
     setLog((prev) => [
       {
         id: `log-${Date.now()}`,
-        zeit: "Gerade eben",
-        ausloeser: "1-Klick-Reset auf Gold-Standard",
+        zeit: t("Gerade eben", "Just now"),
+        ausloeser: t("1-Klick-Reset auf Gold-Standard", "1-click reset to Gold Standard"),
         phase: "Curator",
-        gedanke: "Alle persönlichen, fachspezifischen und Modell-Zusatz-Bausteine auf Werkseinstellung zurückgesetzt.",
-        ergebnis: "Fester Gold-Kern + Modus-Bausteine wiederhergestellt (Snapshot gespeichert).",
+        gedanke: t(
+          "Alle persönlichen, fachspezifischen und Modell-Zusatz-Bausteine auf Werkseinstellung zurückgesetzt.",
+          "Reset all personal, subject-specific, and model-specific blocks to defaults.",
+        ),
+        ergebnis: t(
+          "Fester Gold-Kern + Modus-Bausteine wiederhergestellt (Snapshot gespeichert).",
+          "Restored fixed Gold Core + mode blocks (snapshot saved).",
+        ),
         aktion: "abgeloest",
         rueckgaengigMoeglich: false,
       },
       ...prev,
     ]);
-    zeigeHinweis("Auf Gold-Standard zurückgesetzt — über „Stand vor Reset wiederherstellen“ jederzeit rückholbar.");
+    zeigeHinweis(
+      t(
+        "Auf Gold-Standard zurückgesetzt — über „Stand vor Reset wiederherstellen“ jederzeit rückholbar.",
+        "Reset to Gold Standard — reversible anytime via “Restore state before reset”.",
+      ),
+    );
   }
 
   function handleRestoreSnapshot() {
     if (!resetSnapshot) return;
     setBausteine(resetSnapshot);
     setResetSnapshot(null);
-    zeigeHinweis("Stand vor dem Gold-Reset vollständig wiederhergestellt.");
+    zeigeHinweis(
+      t("Stand vor dem Gold-Reset vollständig wiederhergestellt.", "Fully restored state before the Gold reset."),
+    );
   }
 
   function handleAllesZuruecksetzen() {
@@ -213,7 +237,7 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
     setDiffs(INITIAL_DIFFS);
     setLog(INITIAL_REFLECTOR_LOG);
     setKalibriertKeys(new Set());
-    zeigeHinweis("Prototyp-Beispieldaten wieder auf Anfangszustand gesetzt.");
+    zeigeHinweis(t("Prototyp-Beispieldaten wieder auf Anfangszustand gesetzt.", "Reset sample data to initial state."));
   }
 
   function handleDiffUebernehmen(id: string) {
@@ -236,7 +260,7 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
           geschadet: 0,
           aktiv: true,
           quelle: `Curator-Diff (${diff.quelle})`,
-          erstellt: "Gerade eben",
+          erstellt: t("Gerade eben", "Just now"),
         },
         ...prev,
       ]);
@@ -257,17 +281,20 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
     setLog((prev) => [
       {
         id: `log-${Date.now()}`,
-        zeit: "Gerade eben",
-        ausloeser: `Diff bestätigt (${diff.quelle})`,
+        zeit: t("Gerade eben", "Just now"),
+        ausloeser: t(`Diff bestätigt (${diff.quelle})`, `Diff confirmed (${diff.quelle})`),
         phase: "Curator",
         gedanke: diff.reflectorGedanke,
-        ergebnis: `Übernommen: „${diff.neuTitel}“ → Live-Assembler aktualisiert.`,
+        ergebnis: t(
+          `Übernommen: „${diff.neuTitel}“ → Live-Assembler aktualisiert.`,
+          `Applied: “${diff.neuTitel}” → Live Assembler updated.`,
+        ),
         aktion: diff.aktion === "zusammenlegen" ? "schaerfen" : diff.aktion,
         rueckgaengigMoeglich: true,
       },
       ...prev,
     ]);
-    zeigeHinweis(`Diff „${diff.neuTitel}“ in den Cortex übernommen.`);
+    zeigeHinweis(t(`Diff „${diff.neuTitel}“ in den Cortex übernommen.`, `Applied diff “${diff.neuTitel}” to Cortex.`));
   }
 
   function handleDiffVerwerfen(id: string) {
@@ -277,11 +304,14 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
     setLog((prev) => [
       {
         id: `log-${Date.now()}`,
-        zeit: "Gerade eben",
-        ausloeser: `Diff verworfen (${diff.neuTitel})`,
+        zeit: t("Gerade eben", "Just now"),
+        ausloeser: t(`Diff verworfen (${diff.neuTitel})`, `Diff rejected (${diff.neuTitel})`),
         phase: "Curator",
-        gedanke: "Nutzer hat den Vorschlag abgelehnt — keine Änderung am Playbook.",
-        ergebnis: "Cortex unverändert.",
+        gedanke: t(
+          "Nutzer hat den Vorschlag abgelehnt — keine Änderung am Playbook.",
+          "User rejected the suggestion — no change to the playbook.",
+        ),
+        ergebnis: t("Cortex unverändert.", "Cortex unchanged."),
         aktion: "verworfen",
         rueckgaengigMoeglich: false,
       },
@@ -299,21 +329,33 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
       setLog((prev) => [
         {
           id: `log-${Date.now()}`,
-          zeit: "Gerade eben",
-          ausloeser: `Abschluss-Feedback (${eingabe.fach} · ${eingabe.einheit}: 👍 gut ohne Notiz)`,
+          zeit: t("Gerade eben", "Just now"),
+          ausloeser: t(
+            `Abschluss-Feedback (${eingabe.fach} · ${eingabe.einheit}: 👍 gut ohne Notiz)`,
+            `Completion feedback (${eingabe.fach} · ${eingabe.einheit}: 👍 good without note)`,
+          ),
           phase: "Reflector",
-          gedanke: "Positives Signal ohne Änderungswunsch → bestehende Bausteine bleiben stabil, kein unnötiger Rewrite.",
-          ergebnis: "Gold-Standard unverändert (Anti-Drift-Schutz).",
+          gedanke: t(
+            "Positives Signal ohne Änderungswunsch → bestehende Bausteine bleiben stabil, kein unnötiger Rewrite.",
+            "Positive signal without change request → existing blocks stay stable, no unnecessary rewrite.",
+          ),
+          ergebnis: t("Gold-Standard unverändert (Anti-Drift-Schutz).", "Gold Standard unchanged (anti-drift protection)."),
           aktion: "zaehler",
           rueckgaengigMoeglich: false,
         },
         ...prev,
       ]);
-      zeigeHinweis("👍 ohne Notiz geloggt — Playbook bleibt bewusst stabil (kein Drift).");
+      zeigeHinweis(
+        t(
+          "👍 ohne Notiz geloggt — Playbook bleibt bewusst stabil (kein Drift).",
+          "Logged 👍 without note — playbook intentionally stays stable (no drift).",
+        ),
+      );
       return;
     }
 
-    const fachText = eingabe.fach === "optik" ? "Optik" : eingabe.fach === "analysis-3" ? "Analysis III" : "QM";
+    const fachText = eingabe.fach === "optik" ? t("Optik", "Optics") : eingabe.fach === "analysis-3" ? "Analysis III" : "QM";
+    const einheitText = eingabe.einheit === "lektion" ? t("Lektion", "Lesson") : t("Übung", "Exercise");
     const aktivImFach = bausteine.filter((b) => b.aktiv && b.ebene === "fach" && b.fach === eingabe.fach).length;
     const neuDiff: DiffVorschlag = {
       id: `diff-fb-${Date.now()}`,
@@ -322,43 +364,76 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
       zielFach: eingabe.fach,
       zielModus: eingabe.einheit,
       zielModell: "alle",
-      quelle: `Abschluss ${fachText} (${eingabe.einheit}, ${eingabe.bewertung})`,
+      quelle: t(
+        `Abschluss ${fachText} (${eingabe.einheit}, ${eingabe.bewertung})`,
+        `Completion ${fachText} (${einheitText}, ${eingabe.bewertung})`,
+      ),
       reflectorGedanke:
         eingabe.notiz ||
-        `Rückmeldung „${eingabe.bewertung}“ ohne Detail — Reflector schlägt vor, den letzten Schritt im ${fachText}-Cortex klarer zu strukturieren.`,
+        t(
+          `Rückmeldung „${eingabe.bewertung}“ ohne Detail — Reflector schlägt vor, den letzten Schritt im ${fachText}-Cortex klarer zu strukturieren.`,
+          `Feedback “${eingabe.bewertung}” without detail — Reflector suggests structuring the last step in the ${fachText} Cortex more clearly.`,
+        ),
       altText: null,
-      neuTitel: `${fachText}: Rückmeldung aus ${eingabe.einheit === "lektion" ? "Lektion" : "Übung"} umsetzen`,
+      neuTitel: t(
+        `${fachText}: Rückmeldung aus ${eingabe.einheit === "lektion" ? "Lektion" : "Übung"} umsetzen`,
+        `${fachText}: Apply feedback from ${einheitText}`,
+      ),
       neuText:
         eingabe.notiz ||
-        `Im Fach ${fachText} bei ${eingabe.einheit} jeden Übergang nummerieren und direkt im Bild markieren.`,
-      budgetEffekt: `${fachText}-Cortex: ${aktivImFach} → ${aktivImFach + 1} / 15 Bausteine`,
+        t(
+          `Im Fach ${fachText} bei ${eingabe.einheit} jeden Übergang nummerieren und direkt im Bild markieren.`,
+          `In ${fachText} (${einheitText}), number every transition and annotate it directly in the figure.`,
+        ),
+      budgetEffekt: t(
+        `${fachText}-Cortex: ${aktivImFach} → ${aktivImFach + 1} / 15 Bausteine`,
+        `${fachText} Cortex: ${aktivImFach} → ${aktivImFach + 1} / 15 blocks`,
+      ),
       status: "offen",
-      zeit: "Gerade eben",
+      zeit: t("Gerade eben", "Just now"),
     };
     setDiffs((prev) => [neuDiff, ...prev]);
     setLog((prev) => [
       {
         id: `log-${Date.now()}`,
-        zeit: "Gerade eben",
-        ausloeser: `Abschluss-Feedback (${fachText} · ${eingabe.einheit} · ${eingabe.bewertung})`,
+        zeit: t("Gerade eben", "Just now"),
+        ausloeser: t(
+          `Abschluss-Feedback (${fachText} · ${eingabe.einheit} · ${eingabe.bewertung})`,
+          `Completion feedback (${fachText} · ${einheitText} · ${eingabe.bewertung})`,
+        ),
         phase: "Reflector",
         gedanke: neuDiff.reflectorGedanke,
-        ergebnis: `Offener Curator-Diff „${neuDiff.neuTitel}“ erzeugt.`,
+        ergebnis: t(
+          `Offener Curator-Diff „${neuDiff.neuTitel}“ erzeugt.`,
+          `Created open Curator diff “${neuDiff.neuTitel}”.`,
+        ),
         aktion: neuDiff.aktion === "zaehler" ? "zaehler" : "neu",
         rueckgaengigMoeglich: false,
       },
       ...prev,
     ]);
-    zeigeHinweis(`Reflector-Lauf fertig: neuer Diff-Vorschlag für ${fachText} angelegt.`);
+    zeigeHinweis(
+      t(
+        `Reflector-Lauf fertig: neuer Diff-Vorschlag für ${fachText} angelegt.`,
+        `Reflector run finished: created new diff suggestion for ${fachText}.`,
+      ),
+    );
   }
 
   function handleRollbackLog(logId: string) {
     setLog((prev) =>
       prev.map((e) =>
-        e.id === logId ? { ...e, rueckgaengigMoeglich: false, ergebnis: `${e.ergebnis} (zurückgerollt)` } : e,
+        e.id === logId
+          ? { ...e, rueckgaengigMoeglich: false, ergebnis: `${e.ergebnis} ${t("(zurückgerollt)", "(rolled back)")}` }
+          : e,
       ),
     );
-    zeigeHinweis("Eintrag als zurückgerollt markiert (im echten Vault: Append-Only-Rücknahme-Event).");
+    zeigeHinweis(
+      t(
+        "Eintrag als zurückgerollt markiert (im echten Vault: Append-Only-Rücknahme-Event).",
+        "Marked entry as rolled back (in the live vault: append-only undo event).",
+      ),
+    );
   }
 
   const tabs: { id: TabId; name: string; badge?: string }[] = istWerkstatt
@@ -385,39 +460,25 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
       className={`cw-seite${istWerkstatt ? " cw-seite-eingebettet" : ""}`}
       data-testid={istWerkstatt ? "tutor-werkstatt" : "cortex-werkstatt"}
     >
-      <header className="cw-kopfzeile">
-        <div>
-          <div className="cw-tags">
-            <span className="cw-pille cw-pille-info">
-              {istWerkstatt
-                ? t("Einstellungen · Tutor-Werkstatt (Tiefe & Admin)", "Settings · Tutor Workshop (Deep & Admin)")
-                : t("Neues Gehirn · Cortex (Alltags-Ansicht)", "New Brain · Cortex (Daily View)")}
-            </span>
-            <span className="cw-pille cw-pille-neutral">
-              {t("Basis: CX1–CX3 (v0.8.32) + ACE / Mayer / Sweller", "Base: CX1–CX3 (v0.8.32) + ACE / Mayer / Sweller")}
-            </span>
-          </div>
-          <h1>{istWerkstatt ? t("Tutor-Werkstatt", "Tutor Workshop") : t("Gehirn & Cortex", "Brain & Cortex")}</h1>
-          <p className="cw-klein cw-muted">
-            {istWerkstatt
-              ? t(
-                  `Übersicht (G1–G6), Live-Assembler mit Auto-Modus & Modell-IDs, Regeln & Playbook, ${VORLAGEN_KATALOG.length} Vorlagen + echte Kacheln, 90°-Flowchart, Admin-A/B, Individuelles A/B, Curator-Test und System-Prüfstand.`,
-                  `Overview (G1–G6), Live Assembler with auto mode & model IDs, Rules & Playbook, ${VORLAGEN_KATALOG.length} templates + live tiles, 90° flowchart, Admin A/B, Personal A/B, Curator Simulator, and System Diagnostics.`,
-                )
-              : t(
-                  "Sieh auf einen Blick, was dein Cortex gerade gelernt hat, welche Fächer sitzen, was automatisch aktualisiert wurde (mit 1-Klick-Undo) und kalibriere deinen Lernstil im A/B-Training.",
-                  "See at a glance what your Cortex just learned, which subjects are solid, what was updated automatically (with 1-click undo), and calibrate your learning style in A/B training.",
-                )}
-          </p>
+      {istWerkstatt ? (
+        <div className="cw-aktionen">
+          <button type="button" className="cw-knopf" onClick={handleAllesZuruecksetzen}>
+            {t("Beispieldaten zurücksetzen", "Reset sample data")}
+          </button>
         </div>
-        {istWerkstatt && (
-          <div className="cw-aktionen">
-            <button type="button" className="cw-knopf" onClick={handleAllesZuruecksetzen}>
-              {t("Beispieldaten zurücksetzen", "Reset sample data")}
-            </button>
+      ) : (
+        <header className="cw-kopfzeile">
+          <div>
+            <h1>{t("Gehirn & Cortex", "Brain & Cortex")}</h1>
+            <p className="cw-klein cw-muted">
+              {t(
+                "Sieh auf einen Blick, was dein Cortex gerade gelernt hat, welche Fächer sitzen, was automatisch aktualisiert wurde (mit 1-Klick-Undo) und kalibriere deinen Lernstil im A/B-Training.",
+                "See at a glance what your Cortex just learned, which subjects are solid, what was updated automatically (with 1-click undo), and calibrate your learning style in A/B training.",
+              )}
+            </p>
           </div>
-        )}
-      </header>
+        </header>
+      )}
 
       {meldung && (
         <div className="cw-toast" role="status">
@@ -587,22 +648,40 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
               }).then(({ repoGespeichert }) => {
                 if (repoGespeichert) {
                   zeigeHinweis(
-                    `✓ Dauerhaft im Repo gespeichert: cortex/g2-kalibrierung.json (${info.vorlageKey}, ${info.confidence} %)`,
+                    t(
+                      `✓ Dauerhaft im Repo gespeichert: cortex/g2-kalibrierung.json (${info.vorlageKey}, ${info.confidence} %)`,
+                      `✓ Saved permanently to repo: cortex/g2-kalibrierung.json (${info.vorlageKey}, ${info.confidence}%)`,
+                    ),
                   );
                 }
               });
               setLog((prev) => [
                 {
                   id: `log-${Date.now()}`,
-                  zeit: "Gerade eben",
-                  ausloeser: `Admin-A/B (${info.vorlageKey}, Runde ${info.runde}, ${info.confidence} %)`,
+                  zeit: t("Gerade eben", "Just now"),
+                  ausloeser: t(
+                    `Admin-A/B (${info.vorlageKey}, Runde ${info.runde}, ${info.confidence} %)`,
+                    `Admin A/B (${info.vorlageKey}, round ${info.runde}, ${info.confidence}%)`,
+                  ),
                   phase: "Curator",
                   gedanke: info.codeFixNoetig
-                    ? `Confidence nach ${info.runde} Runden noch < 75 % → als Code-/Vorlagen-Fix markiert.`
-                    : `Standard-Vorlage kalibriert. Feedback: ${info.feedback}`,
+                    ? t(
+                        `Confidence nach ${info.runde} Runden noch < 75 % → als Code-/Vorlagen-Fix markiert.`,
+                        `Confidence after ${info.runde} rounds still < 75% → marked as code/template fix.`,
+                      )
+                    : t(
+                        `Standard-Vorlage kalibriert. Feedback: ${info.feedback}`,
+                        `Default template calibrated. Feedback: ${info.feedback}`,
+                      ),
                   ergebnis: info.codeFixNoetig
-                    ? "Markiert als ‚Code-/Vorlagen-Fix nötig‘ (Repo-Aufgabe)."
-                    : `Vorlage ‚${info.vorlageKey}‘ im Katalog als kalibriert markiert.`,
+                    ? t(
+                        "Markiert als ‚Code-/Vorlagen-Fix nötig‘ (Repo-Aufgabe).",
+                        "Marked as ‘Code/template fix needed’ (repo task).",
+                      )
+                    : t(
+                        `Vorlage ‚${info.vorlageKey}‘ im Katalog als kalibriert markiert.`,
+                        `Marked template ‘${info.vorlageKey}’ as calibrated in catalog.`,
+                      ),
                   aktion: info.codeFixNoetig ? "verworfen" : "neu",
                   rueckgaengigMoeglich: !info.codeFixNoetig,
                 },
@@ -612,7 +691,10 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
             onIndividuellAbgeschlossen={(regel, confidence) => {
               handleHinzufuegen(regel);
               zeigeHinweis(
-                `Individuelles A/B (${confidence} %) gespeichert → neuer persönlicher Baustein „${regel.titel}“ im Cortex aktiv.`,
+                t(
+                  `Individuelles A/B (${confidence} %) gespeichert → neuer persönlicher Baustein „${regel.titel}“ im Cortex aktiv.`,
+                  `Saved personal A/B (${confidence}%) → new personal block “${regel.titel}” active in Cortex.`,
+                ),
               );
             }}
           />
