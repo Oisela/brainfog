@@ -6567,3 +6567,191 @@ fn bf_t25_didaktik_formel_gate_wires_into_tutor_kasten() {
     });
     assert!(!erlaubt.fehler, "{}", erlaubt.text);
 }
+
+/// Karte 3526: internal preparation runs (`Zweck::Vorbereiten`) must neither pull in prior
+/// live-chat history nor leave the internal preparation prompt in `verlauf` for subsequent
+/// `Zweck::Gespraech` turns, while free background questions (`ist_getippt == true`) still
+/// see their snapshotted history (#2005).
+#[test]
+fn vorbereiten_neither_pulls_old_verlauf_nor_pollutes_next_gespraech_verlauf() {
+    use lern_core::dialog::{Bitte, Stop, Teil, Zug};
+    use lern_ki_http::HttpFehler;
+
+    struct MitschnittAnbieter {
+        bitten: std::sync::Mutex<Vec<Bitte>>,
+        antwort: String,
+    }
+    impl Anbieter for MitschnittAnbieter {
+        fn modell_name(&self) -> &str {
+            "test-prep"
+        }
+        fn antwort_grenze(&self) -> u32 {
+            4096
+        }
+        fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+            100
+        }
+        fn kostet(&self) -> bool {
+            false
+        }
+        fn sende_bitte(
+            &self,
+            bitte: &Bitte,
+            text: &mut (dyn FnMut(&str) + Send),
+        ) -> impl std::future::Future<Output = Result<Zug, HttpFehler>> + Send {
+            self.bitten.lock().unwrap().push(bitte.clone());
+            text(&self.antwort);
+            std::future::ready(Ok(Zug {
+                modell: "test-prep".into(),
+                text: self.antwort.clone(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: lern_core::ki::Verbrauch::default(),
+                roh: None,
+            }))
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::init(dir.path()).unwrap();
+    vault.set_device("pc").unwrap();
+    let tutor = TutorState::default();
+    let kontext = FreiKontext {
+        ansicht: TUTOR.into(),
+        ..FreiKontext::default()
+    };
+
+    // Seed an existing live-chat exchange to verify internal preparation does not pull it in.
+    let stand = tutor.frei_stand.load(Ordering::SeqCst);
+    merke(
+        &tutor,
+        &vault,
+        stand,
+        Local::now().fixed_offset(),
+        "Alte Live-Frage",
+        "Alte Live-Antwort",
+        "test-live",
+        "low",
+        None,
+    )
+    .unwrap();
+
+    assert!(
+        verlauf_fuer_runde(&tutor, &kontext, Zweck::Vorbereiten, false).is_empty(),
+        "internal preparation must not pull prior live-chat history"
+    );
+    assert!(
+        verlauf_fuer_runde(&tutor, &kontext, Zweck::Bauen, false).is_empty(),
+        "background build must not pull prior live-chat history"
+    );
+    assert_eq!(
+        verlauf_fuer_runde(&tutor, &kontext, Zweck::Vorbereiten, true).len(),
+        1,
+        "free background question (#2005) still reads its snapshotted history"
+    );
+    assert_eq!(
+        verlauf_fuer_runde(&tutor, &kontext, Zweck::Gespraech, true).len(),
+        1
+    );
+
+    let kanal = Channel::new(|_| Ok(()));
+    let (_tx, mut abbruch) = tokio::sync::watch::channel(());
+    let erste_kachel = ErsteKachel::default();
+    let prep_prompt = "Bereite eine Lektion vor: Kinematik (interner 6k-Prompt)";
+    let prep_anbieter = MitschnittAnbieter {
+        bitten: std::sync::Mutex::new(Vec::new()),
+        antwort: "Titel: Kinematik\n1. Ort und Geschwindigkeit".into(),
+    };
+    let prep_verlauf = verlauf_fuer_runde(&tutor, &kontext, Zweck::Vorbereiten, false);
+    let prep_erg = tauri::async_runtime::block_on(api_frage(
+        &prep_anbieter,
+        &tutor,
+        &vault,
+        "test-prep",
+        "medium",
+        &prep_verlauf,
+        prep_prompt,
+        "",
+        &kontext,
+        &[],
+        None,
+        &kanal,
+        &mut abbruch,
+        &Phasen::neu(Instant::now(), 0),
+        None,
+        &erste_kachel,
+        Zweck::Vorbereiten,
+        false,
+        "",
+        None,
+        None::<fn(&str) -> Result<MitschnittAnbieter, HttpFehler>>,
+    ))
+    .unwrap();
+    assert!(prep_erg.text.contains("Titel: Kinematik"));
+
+    // The preparation prompt must not be persisted into `tutor.frei` (`verlauf`).
+    let nach_prep = tutor.frei.lock().unwrap().verlauf().to_vec();
+    assert_eq!(nach_prep.len(), 1);
+    assert_eq!(nach_prep[0].frage, "Alte Live-Frage");
+    assert!(
+        nach_prep
+            .iter()
+            .all(|a| !a.frage.contains("Bereite eine Lektion vor")),
+        "internal preparation prompt leaked into live verlauf: {nach_prep:?}"
+    );
+
+    // Next live-chat turn (`Zweck::Gespraech`) must not receive the preparation prompt.
+    let live_anbieter = MitschnittAnbieter {
+        bitten: std::sync::Mutex::new(Vec::new()),
+        antwort: "Schritt 1 kurz erklärt.".into(),
+    };
+    let live_verlauf = verlauf_fuer_runde(&tutor, &kontext, Zweck::Gespraech, true);
+    let live_erg = tauri::async_runtime::block_on(api_frage(
+        &live_anbieter,
+        &tutor,
+        &vault,
+        "test-live",
+        "low",
+        &live_verlauf,
+        "Erkläre Schritt 1 bitte kurz.",
+        "Erkläre Schritt 1 bitte kurz.",
+        &kontext,
+        &[],
+        None,
+        &kanal,
+        &mut abbruch,
+        &Phasen::neu(Instant::now(), 0),
+        None,
+        &erste_kachel,
+        Zweck::Gespraech,
+        false,
+        "",
+        None,
+        None::<fn(&str) -> Result<MitschnittAnbieter, HttpFehler>>,
+    ))
+    .unwrap();
+    assert_eq!(live_erg.text, "Schritt 1 kurz erklärt.");
+
+    let live_bitten = live_anbieter.bitten.lock().unwrap();
+    assert!(!live_bitten.is_empty());
+    let alle_texte: Vec<&str> = live_bitten
+        .iter()
+        .flat_map(|b| b.nachrichten.iter())
+        .flat_map(|n| n.teile.iter())
+        .filter_map(|t| match t {
+            Teil::Text(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        alle_texte
+            .iter()
+            .all(|t| !t.contains("Bereite eine Lektion vor") && !t.contains("Titel: Kinematik")),
+        "next Zweck::Gespraech turn dragged internal preparation prompt along: {alle_texte:?}"
+    );
+
+    // Live-chat turn itself is persisted normally.
+    let nach_live = tutor.frei.lock().unwrap().verlauf().to_vec();
+    assert_eq!(nach_live.len(), 2);
+    assert_eq!(nach_live[1].frage, "Erkläre Schritt 1 bitte kurz.");
+}

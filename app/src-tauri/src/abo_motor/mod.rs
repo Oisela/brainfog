@@ -1385,9 +1385,9 @@ fn frage_mit_witz_hinweis(frage: &str, wurf: u64) -> String {
     }
 }
 
-fn merke_geholt_im_chat(tutor: &TutorState, bauen: bool, stand: u64, geholt: &[String]) {
+fn merke_geholt_im_chat(tutor: &TutorState, ohne_chat: bool, stand: u64, geholt: &[String]) {
     if !geholt.is_empty()
-        && !bauen
+        && !ohne_chat
         && stand != crate::tutor_frei::KEIN_CHAT
         && tutor.frei_stand.load(Ordering::SeqCst) == stand
     {
@@ -1431,7 +1431,10 @@ pub async fn frage(
     abbruch: &tokio::sync::watch::Receiver<()>,
 ) -> Result<FreiErgebnis, String> {
     let beginn = phasen.beginn;
-    let bauen = zweck == crate::tutor_frei::Zweck::Bauen;
+    let ohne_chat = matches!(
+        zweck,
+        crate::tutor_frei::Zweck::Bauen | crate::tutor_frei::Zweck::Vorbereiten
+    );
     let ohne_buehne = zweck != crate::tutor_frei::Zweck::Gespraech;
     // Snapshot generation before checking `abbruch`: prior cancels do not abort this run,
     // while any cancel after this point increments `abbruch_gen` and stops this run.
@@ -1449,7 +1452,7 @@ pub async fn frage(
     let lern_mcp = crate::bruecke::programm_pfad(Some(daten)).ok_or(OHNE_LERN_MCP)?;
     let ordner = daten.join("abo-tutor");
     std::fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
-    let stand = if bauen {
+    let stand = if ohne_chat {
         crate::tutor_frei::KEIN_CHAT
     } else {
         tutor.frei_stand.load(Ordering::SeqCst)
@@ -1594,7 +1597,7 @@ pub async fn frage(
     })
     .await
     .map_err(|e| e.to_string())??;
-    merke_geholt_im_chat(tutor, bauen, stand, &a.geholt);
+    merke_geholt_im_chat(tutor, ohne_chat, stand, &a.geholt);
     if a.tokens_ein > 0 || a.tokens_aus > 0 {
         let _ = kanal_verbrauch.send(TutorStueck {
             verbrauch: Some(crate::tutor::LiveVerbrauch {
