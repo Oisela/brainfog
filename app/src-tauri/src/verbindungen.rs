@@ -846,19 +846,6 @@ pub fn standard_verbindung_bereit(app: &tauri::AppHandle, tutor: Tutor) -> (bool
     standard_verbindung_bereit_aus(&ordner, tutor)
 }
 
-/// The connection that holds the shared key, which corrections, generated exams, sheets and the
-/// lesson panel use; their costs count to its limit. `None` without one (or an unreadable file):
-/// then only the total applies.
-#[allow(dead_code)]
-pub fn standard_id(app: &tauri::AppHandle) -> Option<String> {
-    lade_aus(&daten_ordner(app).ok()?)
-        .ok()?
-        .verbindungen
-        .into_iter()
-        .find(|v| v.schluessel.as_deref() == Some(lern_core::verbindungen::STANDARD_KONTO))
-        .map(|v| v.id)
-}
-
 /// What the tutor window says it ran on: "Claude-Abo · Opus 5.5".
 pub fn bezeichnung(v: &Verbindung, modell: &str) -> String {
     let m = MODELLE
