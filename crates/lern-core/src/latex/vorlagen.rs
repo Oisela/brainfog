@@ -97,6 +97,7 @@ Hier beginnt der Text.
 \usepackage[ngerman]{{babel}}
 \usepackage{{amsmath,amssymb,siunitx,graphicx,booktabs}}
 \sisetup{{locale=DE,separate-uncertainty=true}}
+\IfFileExists{{generiert/werte.tex}}{{\input{{generiert/werte.tex}}}}{{}}
 
 \title{{{titel_text}}}
 \date{{\today}}
@@ -237,6 +238,9 @@ mod tests {
         }
         let leer = erzeugen(VorlageArt::Laborprotokoll, "   ");
         assert!(leer.inhalt.contains(r"\title{Laborprotokoll}"));
+        assert!(leer
+            .inhalt
+            .contains(r"\IfFileExists{generiert/werte.tex}{\input{generiert/werte.tex}}{}"));
 
         let bom_leer = erzeugen(VorlageArt::Minimal, "\u{FEFF} \r\n\t");
         assert!(bom_leer.inhalt.contains(r"\title{Neues Dokument}"));
