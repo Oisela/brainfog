@@ -206,8 +206,8 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
             )
       : uebersetze(
           sprache,
-          "Tippe an, was du schon kannst — dann starten",
-          "Tap what you already know — then start",
+          "Tippe an, was du schon kannst — dann starten wir.",
+          "Tap what you already know — then we'll start.",
         );
   return (
     <aside
@@ -424,8 +424,8 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
           <p className="zettel-hinweis">
             {uebersetze(
               sprache,
-              "Tippe an, was du schon kannst — dann starten",
-              "Tap what you already know — then start",
+              "Tippe an, was du schon kannst — dann starten wir.",
+              "Tap what you already know — then we'll start.",
             )}
           </p>
           {zeigeFilter && <FilterLeiste {...filter.leiste} />}

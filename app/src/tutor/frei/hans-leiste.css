@@ -20,6 +20,11 @@
   border-bottom: 0;
   border-radius: var(--r-md) var(--r-md) 0 0;
 }
+/* Flush join when a prior-knowledge slip sits directly above the bottom bar (Weg A, Karte 3524). */
+.hans-unten:not(.hans-seite):has(> .zettel-tutor) > .hans-leiste {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
 .hans-rechts {
   flex: 1;
   min-width: 0;
@@ -587,7 +592,8 @@
     padding: 0;
   }
   .hans-leiste,
-  .hans-karte {
+  .hans-karte,
+  .hans-unten:not(.hans-seite) > .zettel-tutor {
     border-radius: 0;
     border-left: 0;
     border-right: 0;

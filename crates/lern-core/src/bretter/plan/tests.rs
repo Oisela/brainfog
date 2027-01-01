@@ -1853,8 +1853,7 @@ fn lief_falsch_text_comes_from_log_only() {
 /// on its own; `beginne` fills the prior-knowledge slip from E2's table when the brain has nodes
 /// for the topic; `plan_frei` („Frei“) never opens a slip.
 #[test]
-fn lesson_start_populates_prior_knowledge_slip_from_brain_table_and_free_mode_does_not() {
-    use crate::bretter::protokoll::{VorwissenStand, ZettelArt};
+fn lesson_start_does_not_open_prior_knowledge_slip_after_preparation() {
     use crate::bretter::zettel;
 
     let (_d, _dr, v, vid) = vault();
@@ -1903,15 +1902,9 @@ fn lesson_start_populates_prior_knowledge_slip_from_brain_table_and_free_mode_do
         vorb.auftrag
     );
 
+    // Karte 3524: prior knowledge is checked before preparation, never reopened on the finished lesson.
     let b = beginne(&v, &w, &plan_aus(PLAN).unwrap(), um()).unwrap();
-    let s = zettel::stand(&v, &b.kopf.id).unwrap().unwrap();
-    assert_eq!(s.zettelart, ZettelArt::Vorwissen);
-    assert!(s.offen);
-    assert_eq!(s.eintraege.len(), 2);
-    assert!(s
-        .eintraege
-        .iter()
-        .all(|e| e.stand == Some(VorwissenStand::Neu)));
+    assert_eq!(zettel::stand(&v, &b.kopf.id).unwrap(), None);
 
     // Free mode (`plan_frei`) must NOT open any prior-knowledge slip (test point 10).
     let frei_brett = super::super::anlegen(&v, "Frei", None, None, None)
@@ -1926,8 +1919,7 @@ fn lesson_start_populates_prior_knowledge_slip_from_brain_table_and_free_mode_do
     .unwrap();
     assert_eq!(zettel::stand(&v, &frei_brett).unwrap(), None);
 
-    // A topic from another subject/Cortex must not be picked, and an ambiguous match in the same
-    // Cortex must leave the slip empty (same rule as MCP `lernstand`).
+    // A topic from another subject/Cortex or an ambiguous match also leaves the slip empty.
     let fremd_fach = Id::new();
     let fremd_thema = Id::new();
     let fremd_knoten = Id::new();
@@ -1989,13 +1981,11 @@ fn lesson_start_populates_prior_knowledge_slip_from_brain_table_and_free_mode_do
     assert_eq!(zettel::stand(&v, &b_ambig.kopf.id).unwrap(), None);
 }
 
-/// 0.8, N1 (Befund 1 of the version test, test points 9, 14): a topic of the Cortex without any
-/// statement in the brain still opens the slip (one empty circle „neu“), `wb_plan` carries the
-/// topic, and Go with unanswered questions writes no `wb_einstieg` while the slip is open. Without
-/// „Welcher Teil?“ the tutor's `Thema:` line (an ID or a title of the list) picks the topic.
+/// Karte 3524: a topic of the Cortex without statements in the brain still records `thema` on
+/// `wb_plan`, but opens no fallback prior-knowledge slip; unanswered pre-check questions log
+/// `wb_einstieg` (`uebersprungen: true`) right away.
 #[test]
-fn lesson_on_a_topic_without_statements_opens_the_slip_and_carries_the_topic() {
-    use crate::bretter::protokoll::{VorwissenStand, ZettelArt};
+fn lesson_on_a_topic_without_statements_carries_the_topic_without_slip() {
     use crate::bretter::zettel;
 
     let (_d, _dr, v, vid) = vault();
@@ -2039,15 +2029,14 @@ fn lesson_on_a_topic_without_statements_opens_the_slip_and_carries_the_topic() {
         um(),
     )
     .unwrap();
-    let s = zettel::stand(&v, &b.kopf.id).unwrap().unwrap();
-    assert_eq!(s.zettelart, ZettelArt::Vorwissen);
-    assert!(s.offen);
-    assert_eq!(s.eintraege.len(), 1);
-    assert_eq!(s.eintraege[0].text, "Gaußsches Gesetz");
-    assert_eq!(s.eintraege[0].stand, Some(VorwissenStand::Neu));
+    assert_eq!(zettel::stand(&v, &b.kopf.id).unwrap(), None);
     assert_eq!(plan_von(&b)["thema"], tid.to_string());
     let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
-    assert!(log.iter().all(|e| e["art"] != "wb_einstieg"), "{log:?}");
+    assert!(
+        log.iter()
+            .any(|e| e["art"] == "wb_einstieg" && e["uebersprungen"] == true),
+        "{log:?}"
+    );
 
     // Without „Welcher Teil?“: the tutor's pick from the list, as ID or as title.
     let auftrag = vorbereiten(&v, &wunsch(""), um(), |_| {}).unwrap().auftrag;
@@ -2059,9 +2048,9 @@ fn lesson_on_a_topic_without_statements_opens_the_slip_and_carries_the_topic() {
         let text = format!("Thema: {wahl}\nTitel: Fluss und Ladung\n1. Fluss");
         let b = beginne(&v, &wunsch(""), &plan_aus(&text).unwrap(), um()).unwrap();
         assert_eq!(plan_von(&b)["thema"], tid.to_string());
-        assert!(zettel::stand(&v, &b.kopf.id).unwrap().is_some());
+        assert_eq!(zettel::stand(&v, &b.kopf.id).unwrap(), None);
     }
-    // „neu“ stands at the plan, but there is nothing to show on a slip.
+    // „neu“ stands at the plan, and opens no slip either.
     let b = beginne(
         &v,
         &wunsch(""),

@@ -268,6 +268,13 @@
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-unten:has(> .hans-karte:not(.hans-start)) .hans-leiste {
   border-radius: 0 0 var(--r-md) var(--r-md);
 }
+/* Floating whiteboard bar (Weg A, Karte 3524): match .hans-leiste width and join into one frame. */
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-unten > .zettel-tutor {
+  width: min(74%, 900px);
+}
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-unten:has(> .zettel-tutor) .hans-leiste {
+  border-radius: 0 0 var(--r-md) var(--r-md);
+}
 /* Never over the top edge (test Z1d, E6: at 800 × 600 card and question reached past it and hid
    the board): the card ends below the head and scrolls, so does a long question. */
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) .hans-karte:not(.hans-start) {
@@ -305,7 +312,7 @@
 /* A narrow window: at 74 % the field was 113 px and the gear went into a second row (E6); the bar
    takes the width there is, as beside the PDF. */
 @media (max-width: 960px) {
-  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) :is(.hans-leiste, .hans-karte) {
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) :is(.hans-leiste, .hans-karte, .zettel-tutor) {
     width: calc(100% - 2 * var(--s4));
     max-width: 900px;
   }
@@ -320,7 +327,7 @@
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts) > .hans-unten.hans-links {
   --hans-platz: 0px;
 }
-.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten :is(.hans-leiste, .hans-karte) {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten :is(.hans-leiste, .hans-karte, .zettel-tutor) {
   max-width: min(900px, 100% - 2 * var(--hans-platz, 0px));
 }
 /* Beside the PDF the room is his side's only: kept free on both sides, the field became narrower
@@ -328,7 +335,7 @@
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts) > .hans-unten:not(.hans-ohne, .hans-links) {
   left: var(--hans-platz);
 }
-.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts) > .hans-unten:not(.hans-ohne, .hans-links) :is(.hans-leiste, .hans-karte) {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts) > .hans-unten:not(.hans-ohne, .hans-links) :is(.hans-leiste, .hans-karte, .zettel-tutor) {
   max-width: 900px;
 }
 @media (max-width: 1100px) {
@@ -340,7 +347,7 @@
   .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten:not(.hans-ohne, .hans-links) {
     left: var(--hans-platz);
   }
-  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten:not(.hans-ohne, .hans-links) :is(.hans-leiste, .hans-karte) {
+  .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard) > .hans-unten:not(.hans-ohne, .hans-links) :is(.hans-leiste, .hans-karte, .zettel-tutor) {
     max-width: 900px;
   }
 }
@@ -734,7 +741,7 @@
 .shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard.pdf-offen.pdf-rechts > .wb-rand:not(:empty)) > .hans-unten {
   right: calc(var(--wb-pdf) + var(--wb-rand));
 }
-.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard > .wb-rand:not(:empty)) :is(.hans-leiste, .hans-karte) {
+.shell:not(:has(> .hans-unten.hans-seite)):has(.tutor-whiteboard > .wb-rand:not(:empty)) :is(.hans-leiste, .hans-karte, .zettel-tutor) {
   width: min(100% - 2 * var(--s4), 900px);
 }
 /* Collapsed Zettel tab: give the whiteboard, head, PDF tab and tutor bar their full width back (AB1). */

@@ -2052,8 +2052,8 @@ pub(crate) fn pruefe_fragen(plan: &LektionPlan) -> Result<()> {
 /// With questions at the start (K7b) the plan reacts to his answers: a step whose every question
 /// he got right sits, one short dot without parts. Unless he skipped (no answer and no „weiß ich
 /// nicht mehr“), every question goes into the log of the new board, an answer after its question
-/// if he gave one, then `wb_einstieg`. The topic goes to `wb_plan` and fills the prior-knowledge
-/// slip (`docs/format/whiteboard.md`, „Thema und Vorwissen einer Lektion“).
+/// if he gave one, then `wb_einstieg`. The topic goes to `wb_plan`
+/// (`docs/format/whiteboard.md`, „Thema und Vorwissen einer Lektion“).
 pub fn beginne(
     vault: &Vault,
     w: &LektionWunsch,
@@ -2145,30 +2145,7 @@ pub fn beginne(
             &format!("Lehrskizze fehlt im Plan (Brett {})", b.kopf.id),
         );
     }
-    // 0.8, I3: populate the prior-knowledge slip from E2's brain table at the start of a lesson.
-    let mut vorwissen = false;
-    if let Some((tid, ttitel)) = thema.and_then(|t| t.id.parse::<Id>().ok().map(|id| (id, t.titel)))
-    {
-        // Logged, not raised: a failing brain must not stop the lesson, but must show (Befund 1), in
-        // the app log so a release build has it too.
-        match crate::gehirn::tabelle::tabelle(vault, jetzt, tid, Some(ttitel)) {
-            Ok(tab) => match super::zettel::vorwissen_aus_tabelle(vault, &b.kopf.id, &tab, jetzt) {
-                Ok(ids) => vorwissen = !ids.is_empty(),
-                Err(err) => crate::applog::schreibe(
-                    vault,
-                    "Lektion",
-                    &format!("Vorwissen nicht gelegt (Brett {}): {err}", b.kopf.id),
-                ),
-            },
-            Err(err) => crate::applog::schreibe(
-                vault,
-                "Lektion",
-                &format!("Gehirn-Tabelle fehlt (Thema {tid}): {err}"),
-            ),
-        }
-    }
-    // Go without an answer is no skip while the slip asks him: its own `wb_einstieg` follows.
-    if plan.fragen.is_empty() || (uebersprungen && vorwissen) {
+    if plan.fragen.is_empty() {
         return Ok(b);
     }
     schreibe_einstieg(
