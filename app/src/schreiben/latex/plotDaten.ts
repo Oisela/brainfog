@@ -1,15 +1,19 @@
 import { leseAppSprache, uebersetze, type AppSprache } from "../../einstellungen/appSprache";
 import type {
   AusgeschlossenerPunkt,
+  DatenVorschau,
   FitModell,
   ImportOptionen,
   PlotProvenance,
   PlotSpec,
   PlotTemplate,
+  ProblemZelle,
 } from "./api";
 
 const ROHDATEI_MUSTER = /^daten\/.+\.(csv|tsv|xlsx|txt)$/i;
 const PLOT_SPEC_MUSTER = /^plots\/(.+)\.plot\.json$/i;
+const DEFEKT_TEXT = /^(nan|ovl|inf|-inf|\+inf|err|#n\/a|#value!)$/i;
+const VORSCHAU_MAX_ZEILEN = 8;
 
 export type PlotSiegelStand = "ok" | "veraltet" | "fehler";
 
@@ -19,6 +23,7 @@ export interface PlotEintragStatus {
   stand: PlotSiegelStand;
   provenance: PlotProvenance | null;
   fehlerText: string | null;
+  spec?: PlotSpec | null;
 }
 
 export interface WerteMakro {
@@ -30,6 +35,23 @@ export interface WerteMakro {
   rohWert: string;
   /** Compact human-readable preview shown in CodeMirror autocomplete. */
   detail: string;
+}
+
+/** Derives the non-canonical project folder from the opened `.tex` path (avoids `\\?\C:\...` on Windows). */
+export function projektBasisOrdner(geoeffnetPfad: string, aktiveDatei: string, fallbackOrdner: string): string {
+  const normPfad = geoeffnetPfad.replace(/\\/g, "/");
+  const normAktiv = aktiveDatei.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (normAktiv && normPfad.endsWith(`/${normAktiv}`)) {
+    return normPfad.slice(0, -normAktiv.length - 1);
+  }
+  return fallbackOrdner;
+}
+
+/** Joins a project-relative path onto a non-canonical project base folder safely. */
+export function projektDateiPfad(basisOrdner: string, relPfad: string): string {
+  const sauberBasis = basisOrdner.replace(/[\\/]+$/, "");
+  const sauberRel = relPfad.replace(/^[\\/]+/, "");
+  return `${sauberBasis}/${sauberRel}`;
 }
 
 /** Extracts raw measurement files under `daten/` (`.csv`, `.tsv`, `.xlsx`, `.txt`). */
@@ -62,6 +84,128 @@ export function standardSpecPfad(rohdatei: string): string {
 /** Returns whether `generiert/werte.tex` is present in the project file list. */
 export function hatWerteTex(dateien: readonly string[]): boolean {
   return dateien.some((d) => d === "generiert/werte.tex");
+}
+
+/** Parses a raw `.plot.json` string into a `PlotSpec` if valid JSON with required fields. */
+export function parsePlotSpec(raw: string | null): PlotSpec | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<PlotSpec>;
+    if (!parsed || typeof parsed.rohdatei !== "string" || typeof parsed.template !== "string" || !parsed.spalten) {
+      return null;
+    }
+    return parsed as PlotSpec;
+  } catch {
+    return null;
+  }
+}
+
+// Compact FIPS 180-4 SHA-256 fallback for environments without `crypto.subtle` (e.g. non-secure contexts).
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+function sha256Pure(bytes: Uint8Array): string {
+  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
+  const bitLen = bytes.length * 8;
+  const padLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const buf = new Uint8Array(padLen);
+  buf.set(bytes);
+  buf[bytes.length] = 0x80;
+  const view = new DataView(buf.buffer);
+  view.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(padLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+
+  for (let off = 0; off < padLen; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + t1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (t1 + t2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((v) => v.toString(16).padStart(8, "0")).join("");
+}
+
+/** Computes lowercase 64-character SHA-256 hex digest of UTF-8 `text`. */
+export async function sha256Hex(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(text);
+  if (typeof globalThis.crypto?.subtle?.digest === "function") {
+    try {
+      const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    } catch {
+      // Fall through to pure-TS implementation.
+    }
+  }
+  return sha256Pure(bytes);
+}
+
+/** Compares current spec / raw data SHA-256 digests against a plot's provenance record. */
+export async function istPlotVeraltet(
+  provenance: PlotProvenance | null,
+  specText: string | null,
+  rohdateiText: string | null,
+): Promise<boolean> {
+  if (!provenance) return true;
+  if (specText !== null) {
+    const hash = await sha256Hex(specText);
+    if (hash !== provenance.spec_sha256) return true;
+  }
+  if (rohdateiText !== null) {
+    const hash = await sha256Hex(rohdateiText);
+    if (hash !== provenance.rohdatei_sha256) return true;
+  }
+  return false;
 }
 
 /** Computes the 3-color verification seal state for a plot. */
@@ -110,6 +254,119 @@ export function pruefsiegelKurztext(p: PlotProvenance, sprache: AppSprache = les
     teile.push(`χ²_red = ${fmtZahl(p.chi2_red, sprache)}`);
   }
   return teile.join(" · ");
+}
+
+/**
+ * Maps 1-based raw file line numbers from `DatenVorschau.problem_zellen` to
+ * exact 0-based `rIdx:cIdx` keys for `vorschau.zeilen`.
+ */
+export function problemZellenIndexSet(vorschau: DatenVorschau): Set<string> {
+  const set = new Set<string>();
+  const hatKopf = vorschau.spalten.length > 0 && !vorschau.spalten.every((s, i) => s === String(i));
+  const ersteDatenZeile = vorschau.uebersprungene_zeilen + (hatKopf ? 2 : 1);
+  for (const p of vorschau.problem_zellen) {
+    const cIdx = vorschau.spalten.indexOf(p.spalte);
+    const rIdx = p.zeile - ersteDatenZeile;
+    if (cIdx >= 0 && rIdx >= 0 && rIdx < vorschau.zeilen.length) {
+      set.add(`${rIdx}:${cIdx}`);
+    }
+  }
+  return set;
+}
+
+function spalteZeile(zeile: string, trenner: string): string[] {
+  const teile = trenner === " " ? zeile.trim().split(/\s+/) : zeile.split(trenner);
+  return teile.map((z) => z.trim().replace(/^"(.*)"$/, "$1"));
+}
+
+function istGueltigeZahl(wert: string, dezimal: string): boolean {
+  const sauber = wert.trim();
+  if (!sauber || DEFEKT_TEXT.test(sauber)) return false;
+  const norm = dezimal === "," ? sauber.replace(",", ".") : sauber;
+  // Reject German decimal comma when dot mode is selected (and vice versa).
+  if (dezimal === "." && sauber.includes(",")) return false;
+  if (dezimal === "," && /^\d+\.\d+$/.test(sauber)) return false;
+  const n = Number(norm);
+  return Number.isFinite(n);
+}
+
+function extrahiereEinheit(kopf: string): string | null {
+  const m = /(?:\[([^\]]+)\]|\(([^)]+)\))\s*$/.exec(kopf.trim());
+  const e = (m?.[1] ?? m?.[2] ?? "").trim();
+  return e || null;
+}
+
+/**
+ * Deterministically re-parses an 8-row preview from raw delimited text when the user
+ * adjusts `kopfzeilen`, `trenner`, or `dezimal` in `PlotDialog`.
+ */
+export function parseRohdatenVorschau(
+  rohText: string,
+  optionen: { kopfzeilen: number; trenner: string; dezimal: string },
+  basis?: DatenVorschau | null,
+): DatenVorschau {
+  const ueberspringen = Math.max(0, Math.floor(optionen.kopfzeilen));
+  const trenner = optionen.trenner || ";";
+  const dezimal = optionen.dezimal === "," ? "," : ".";
+  const alle = rohText.split(/\r?\n/);
+  const rest = alle.slice(ueberspringen).filter((z) => z.trim().length > 0);
+  if (rest.length === 0) {
+    return {
+      trenner,
+      dezimalzeichen: dezimal,
+      encoding: basis?.encoding ?? "UTF-8",
+      uebersprungene_zeilen: ueberspringen,
+      spalten: [],
+      einheiten: [],
+      blaetter: basis?.blaetter ?? [],
+      gewaehltes_blatt: basis?.gewaehltes_blatt ?? null,
+      zeilen: [],
+      problem_zellen: [],
+      statistik: [],
+      gesamt_zeilen: 0,
+    };
+  }
+
+  const erste = spalteZeile(rest[0], trenner);
+  const ersteIstKopf = erste.some((z) => z.length > 0 && !istGueltigeZahl(z, dezimal));
+  const spalten = ersteIstKopf ? erste.map((c, i) => c || String(i)) : erste.map((_, i) => String(i));
+  const einheiten = ersteIstKopf ? spalten.map(extrahiereEinheit) : spalten.map(() => null);
+  const datenZeilen = ersteIstKopf ? rest.slice(1) : rest;
+  const ersteDatenZeileNr = ueberspringen + (ersteIstKopf ? 2 : 1);
+
+  const zeilen: string[][] = [];
+  const problemZellen: ProblemZelle[] = [];
+  for (let i = 0; i < datenZeilen.length; i++) {
+    const zellen = spalteZeile(datenZeilen[i], trenner);
+    const padded = spalten.map((_, cIdx) => zellen[cIdx] ?? "");
+    if (zeilen.length < VORSCHAU_MAX_ZEILEN) zeilen.push(padded);
+    for (let cIdx = 0; cIdx < spalten.length; cIdx++) {
+      const wert = padded[cIdx];
+      if (!istGueltigeZahl(wert, dezimal)) {
+        problemZellen.push({
+          zeile: ersteDatenZeileNr + i,
+          spalte: spalten[cIdx],
+          wert,
+          grund: wert.trim() ? "Keine Zahl" : "Leer",
+        });
+      }
+    }
+  }
+
+  return {
+    trenner,
+    dezimalzeichen: dezimal,
+    encoding: basis?.encoding ?? "UTF-8",
+    uebersprungene_zeilen: ueberspringen,
+    spalten,
+    einheiten,
+    blaetter: basis?.blaetter ?? [],
+    gewaehltes_blatt: basis?.gewaehltes_blatt ?? null,
+    zeilen,
+    problem_zellen: problemZellen,
+    statistik: basis?.statistik ?? [],
+    gesamt_zeilen: datenZeilen.length,
+  };
 }
 
 /** Reads a balanced `{...}` group starting at `start` (pointing at `{`), returning inner text and next index. */

@@ -8,16 +8,20 @@ import { leseAppSprache, pl, uebersetze, useAppSprache, type AppSprache } from "
 import { legeVor, oeffneTutorLeiste } from "../../tutor/anfrage";
 import { CoachZeile } from "../CoachZeile";
 import { useSchreibRand, type SchreibText } from "../useSchreibRand";
-import { latexApi, latexEinstellung, type KompilierErgebnis, type LatexApi, type LatexProjekt, type LogMeldung, type PlotAusfuehrungErgebnis } from "./api";
+import { latexApi, latexEinstellung, type KompilierErgebnis, type LatexApi, type LatexProjekt, type LogMeldung, type PlotAusfuehrungErgebnis, type PlotSpec } from "./api";
 import { fuegeInEditorEin, LatexQuelle } from "./LatexArbeitsplatz";
 import { PlotDialog } from "./PlotDialog";
 import {
   bewertePlotSiegel,
   gesamtPlotStatus,
   hatWerteTex,
+  istPlotVeraltet,
   leseWerteMakros,
+  parsePlotSpec,
   plotNameAusSpec,
   plotSpecsAus,
+  projektBasisOrdner,
+  projektDateiPfad,
   pruefsiegelKurztext,
   rohdateienAus,
   siegelLabel,
@@ -176,7 +180,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
   const [plotLaeuft, setPlotLaeuft] = useState<Record<string, boolean>>({});
   const [alleRechnen, setAlleRechnen] = useState(false);
   const [werteMakros, setWerteMakros] = useState<WerteMakro[]>([]);
-  const [plotDialogZiel, setPlotDialogZiel] = useState<{ rohdatei: string; specPfad?: string } | null>(null);
+  const [plotDialogZiel, setPlotDialogZiel] = useState<{ rohdatei: string; specPfad?: string; initialSpec?: PlotSpec | null } | null>(null);
   const wurzel = useRef<HTMLDivElement>(null);
   const teileRef = useRef<HTMLDivElement>(null);
   const linksRef = useRef<HTMLDivElement>(null);
@@ -218,25 +222,28 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
   );
   const gesamtSiegel = useMemo(() => gesamtPlotStatus(plotEintraege), [plotEintraege]);
 
-  const ladeWerteMakros = (projektOrdner: string, dateien: readonly string[]) => {
+  const basisOrdner = projekt ? projektBasisOrdner(pfad, projekt.aktive_datei, projekt.projekt_ordner) : "";
+
+  const ladeWerteMakros = (ordner: string, dateien: readonly string[]) => {
     if (!hatWerteTex(dateien)) {
       setWerteMakros([]);
       return;
     }
-    latex
-      .laden(`${projektOrdner}/generiert/werte.tex`)
-      .then(
-        (w) => {
-          if (montiert.current) setWerteMakros(leseWerteMakros(w.inhalt));
-        },
-        () => {},
-      );
+    const quelle = latex.plotDateiLesen
+      ? latex.plotDateiLesen(ordner, "generiert/werte.tex")
+      : latex.laden(projektDateiPfad(ordner, "generiert/werte.tex")).then((w) => w.inhalt);
+    quelle.then(
+      (inhalt) => {
+        if (montiert.current) setWerteMakros(leseWerteMakros(inhalt));
+      },
+      () => {},
+    );
   };
 
   useEffect(() => {
     if (!projekt) return;
     let aktiv = true;
-    ladeWerteMakros(projekt.projekt_ordner, projekt.dateien);
+    ladeWerteMakros(basisOrdner, projekt.dateien);
     if (plotSpecs.length === 0) {
       setPlotStatusMap({});
       return;
@@ -245,10 +252,26 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
     Promise.all(
       plotSpecs.map(async (specPfad): Promise<PlotEintragStatus> => {
         const name = plotNameAusSpec(specPfad);
+        const specText = latex.plotDateiLesen
+          ? await latex.plotDateiLesen(basisOrdner, specPfad).catch(() => null)
+          : null;
+        const spec = parsePlotSpec(specText);
         try {
-          const prov = await latex.plotProvenanceLesen!(projekt.projekt_ordner, name);
+          const prov = await latex.plotProvenanceLesen!(basisOrdner, name);
+          const rohText =
+            spec?.rohdatei && latex.plotDateiLesen
+              ? await latex.plotDateiLesen(basisOrdner, spec.rohdatei).catch(() => null)
+              : null;
+          const veraltet = await istPlotVeraltet(prov, specText, rohText);
           const fehlerText = prov.fehler[0] ?? null;
-          return { specPfad, name, stand: bewertePlotSiegel(prov, false, fehlerText), provenance: prov, fehlerText };
+          return {
+            specPfad,
+            name,
+            stand: bewertePlotSiegel(prov, veraltet, fehlerText),
+            provenance: prov,
+            fehlerText,
+            spec,
+          };
         } catch (err) {
           const msg = String(err);
           const fehlt = /nicht gefunden|not found|no such file|os error 2/i.test(msg);
@@ -258,6 +281,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
             stand: fehlt ? "veraltet" : "fehler",
             provenance: null,
             fehlerText: fehlt ? null : msg,
+            spec,
           };
         }
       }),
@@ -270,14 +294,14 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
     return () => {
       aktiv = false;
     };
-  }, [projekt?.projekt_ordner, projekt?.dateien.join("|")]);
+  }, [basisOrdner, projekt?.dateien.join("|")]);
 
   async function rechnePlot(specPfad: string) {
     if (!projekt || !latex.plotAusfuehren) return;
     const name = plotNameAusSpec(specPfad);
     setPlotLaeuft((alt) => ({ ...alt, [specPfad]: true }));
     try {
-      const erg = await latex.plotAusfuehren(projekt.projekt_ordner, specPfad);
+      const erg = await latex.plotAusfuehren(basisOrdner, specPfad);
       if (!montiert.current) return;
       const fehlerText = !erg.ok ? erg.provenance.fehler[0] || erg.stderr.trim() || tr("Rechenfehler", "Compute error") : null;
       setPlotStatusMap((alt) => ({
@@ -288,16 +312,17 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
           stand: bewertePlotSiegel(erg.provenance, false, fehlerText),
           provenance: erg.provenance,
           fehlerText,
+          spec: alt[specPfad]?.spec ?? null,
         },
       }));
-      ladeWerteMakros(projekt.projekt_ordner, [...projekt.dateien, "generiert/werte.tex"]);
+      ladeWerteMakros(basisOrdner, [...projekt.dateien, "generiert/werte.tex"]);
       onDateienNeu?.();
     } catch (err) {
       if (!montiert.current) return;
       const msg = String(err);
       setPlotStatusMap((alt) => ({
         ...alt,
-        [specPfad]: { specPfad, name, stand: "fehler", provenance: null, fehlerText: msg },
+        [specPfad]: { specPfad, name, stand: "fehler", provenance: null, fehlerText: msg, spec: alt[specPfad]?.spec ?? null },
       }));
     } finally {
       if (montiert.current) setPlotLaeuft((alt) => ({ ...alt, [specPfad]: false }));
@@ -316,7 +341,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
     }
   }
 
-  function uebernehmePlotErgebnis(specPfad: string, erg: PlotAusfuehrungErgebnis) {
+  function uebernehmePlotErgebnis(specPfad: string, erg: PlotAusfuehrungErgebnis, spec: PlotSpec) {
     if (!projekt) return;
     const name = plotNameAusSpec(specPfad);
     const fehlerText = !erg.ok ? erg.provenance.fehler[0] || erg.stderr.trim() || tr("Rechenfehler", "Compute error") : null;
@@ -328,10 +353,22 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
         stand: bewertePlotSiegel(erg.provenance, false, fehlerText),
         provenance: erg.provenance,
         fehlerText,
+        spec,
       },
     }));
-    ladeWerteMakros(projekt.projekt_ordner, [...projekt.dateien, "generiert/werte.tex"]);
+    ladeWerteMakros(basisOrdner, [...projekt.dateien, "generiert/werte.tex"]);
     onDateienNeu?.();
+  }
+
+  async function oeffnePlotDialog(e: PlotEintragStatus) {
+    let spec = e.spec ?? null;
+    if (!spec && latex.plotDateiLesen && projekt) {
+      const raw = await latex.plotDateiLesen(basisOrdner, e.specPfad).catch(() => null);
+      spec = parsePlotSpec(raw);
+    }
+    const zielRohdatei = spec?.rohdatei || rohdateien[0];
+    if (!zielRohdatei) return;
+    setPlotDialogZiel({ rohdatei: zielRohdatei, specPfad: e.specPfad, initialSpec: spec });
   }
 
   function fuegePlotBlockEin(block: string) {
@@ -1151,13 +1188,11 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
                                       ? tr("Rechnet …", "Computing …")
                                       : tr("Neu rechnen", "Recompute")}
                                   </button>
-                                  {rohdateien.length > 0 && (
+                                  {(Boolean(e.spec?.rohdatei) || rohdateien.length > 0) && (
                                     <button
                                       type="button"
                                       className="latex-daten-btn"
-                                      onClick={() =>
-                                        setPlotDialogZiel({ rohdatei: rohdateien[0], specPfad: e.specPfad })
-                                      }
+                                      onClick={() => void oeffnePlotDialog(e)}
                                     >
                                       {tr("Öffnen", "Open")}
                                     </button>
@@ -1275,12 +1310,13 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdf
       </div>
       {plotDialogZiel && (
         <PlotDialog
-          projektOrdner={projekt.projekt_ordner}
+          projektOrdner={basisOrdner}
           rohdatei={plotDialogZiel.rohdatei}
           specPfad={plotDialogZiel.specPfad}
+          initialSpec={plotDialogZiel.initialSpec ?? null}
           initialProvenance={plotDialogZiel.specPfad ? (plotStatusMap[plotDialogZiel.specPfad]?.provenance ?? null) : null}
           latex={latex}
-          onErgebnis={(specPfad, erg) => uebernehmePlotErgebnis(specPfad, erg)}
+          onErgebnis={(specPfad, erg, spec) => uebernehmePlotErgebnis(specPfad, erg, spec)}
           onEinfuegen={fuegePlotBlockEin}
           onSchliessen={() => setPlotDialogZiel(null)}
         />

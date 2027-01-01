@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Dialog } from "../../design/Dialog";
 import { pl, uebersetze, useAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import type {
   AusgeschlossenerPunkt,
   DatenVorschau,
   FitModell,
+  ImportOptionen,
   LatexApi,
   PlotAusfuehrungErgebnis,
   PlotProvenance,
@@ -14,7 +15,9 @@ import type {
 import {
   bauePlotFigureBlock,
   bauePlotSpec,
+  parseRohdatenVorschau,
   plotNameAusSpec,
+  problemZellenIndexSet,
   pruefeExcludedPoints,
   pruefsiegelKurztext,
   siegelLabel,
@@ -39,14 +42,16 @@ const FIT_MODELLE: readonly { id: FitModell | ""; de: string; en: string }[] = [
   { id: "lorentz", de: "Lorentz-Profil", en: "Lorentzian" },
 ];
 
-const DEFEKT_WERT = /^(nan|ovl|inf|-inf|err|#n\/a|#value!)$/i;
+const DEFEKT_WERT = /^(nan|ovl|inf|-inf|\+inf|err|#n\/a|#value!)$/i;
 
 export interface PlotDialogProps {
   projektOrdner: string;
   rohdatei: string;
   specPfad?: string;
+  initialSpec?: PlotSpec | null;
   initialProvenance?: PlotProvenance | null;
   latex: LatexApi;
+  onSpecSpeichern?: (specPfad: string, spec: PlotSpec) => Promise<void>;
   onErgebnis?: (specPfad: string, ergebnis: PlotAusfuehrungErgebnis, spec: PlotSpec) => void;
   onEinfuegen: (latexBlock: string) => void;
   onSchliessen: () => void;
@@ -63,8 +68,10 @@ export function PlotDialog({
   projektOrdner,
   rohdatei,
   specPfad: initialSpecPfad,
+  initialSpec = null,
   initialProvenance = null,
   latex,
+  onSpecSpeichern,
   onErgebnis,
   onEinfuegen,
   onSchliessen,
@@ -73,28 +80,38 @@ export function PlotDialog({
   const tr = (de: string, en: string) => uebersetze(sprache, de, en);
   const specPfad = initialSpecPfad ?? standardSpecPfad(rohdatei);
   const plotName = plotNameAusSpec(specPfad);
+  const montiert = useRef(true);
 
-  const [vorschau, setVorschau] = useState<DatenVorschau | null>(null);
+  const [basisVorschau, setBasisVorschau] = useState<DatenVorschau | null>(null);
+  const [rohText, setRohText] = useState<string | null>(null);
   const [laedtVorschau, setLaedtVorschau] = useState(true);
   const [vorschauFehler, setVorschauFehler] = useState<string | null>(null);
 
   // 3 simple import correction controls (+ optional .xlsx sheet)
-  const [kopfzeilen, setKopfzeilen] = useState(0);
-  const [trenner, setTrenner] = useState(";");
-  const [dezimal, setDezimal] = useState(".");
-  const [blatt, setBlatt] = useState<string | null>(null);
+  const [kopfzeilen, setKopfzeilen] = useState(initialSpec?.import?.ueberspringe_zeilen ?? 0);
+  const [trenner, setTrenner] = useState(initialSpec?.import?.trenner ?? ";");
+  const [dezimal, setDezimal] = useState(initialSpec?.import?.dezimal ?? ".");
+  const [blatt, setBlatt] = useState<string | null>(initialSpec?.import?.blatt ?? null);
+  const [importGeaendert, setImportGeaendert] = useState(
+    Boolean(
+      initialSpec?.import &&
+        (initialSpec.import.trenner ||
+          initialSpec.import.dezimal ||
+          initialSpec.import.ueberspringe_zeilen !== undefined),
+    ),
+  );
 
-  // Plot configuration
-  const [template, setTemplate] = useState<PlotTemplate>("xy_fit");
-  const [xSpalte, setXSpalte] = useState("");
-  const [ySpalte, setYSpalte] = useState("");
-  const [dxSpalte, setDxSpalte] = useState("");
-  const [dySpalte, setDySpalte] = useState("");
-  const [xEinheit, setXEinheit] = useState("");
-  const [yEinheit, setYEinheit] = useState("");
-  const [fit, setFit] = useState<FitModell | "">("linear");
-  const [titel, setTitel] = useState("");
-  const [excluded, setExcluded] = useState<AusgeschlossenerPunkt[]>([]);
+  // Plot configuration (pre-populated from existing spec when editing)
+  const [template, setTemplate] = useState<PlotTemplate>(initialSpec?.template ?? "xy_fit");
+  const [xSpalte, setXSpalte] = useState(initialSpec?.spalten.x ?? "");
+  const [ySpalte, setYSpalte] = useState(initialSpec?.spalten.y ?? "");
+  const [dxSpalte, setDxSpalte] = useState(initialSpec?.spalten.dx ?? "");
+  const [dySpalte, setDySpalte] = useState(initialSpec?.spalten.dy ?? "");
+  const [xEinheit, setXEinheit] = useState(initialSpec?.x_einheit ?? "");
+  const [yEinheit, setYEinheit] = useState(initialSpec?.y_einheit ?? "");
+  const [fit, setFit] = useState<FitModell | "">(initialSpec ? (initialSpec.fit ?? "") : "linear");
+  const [titel, setTitel] = useState(initialSpec?.titel ?? "");
+  const [excluded, setExcluded] = useState<AusgeschlossenerPunkt[]>(initialSpec?.excluded_points ?? []);
 
   // Execution & verification seal state
   const [rechnet, setRechnet] = useState(false);
@@ -102,10 +119,45 @@ export function PlotDialog({
   const [provenance, setProvenance] = useState<PlotProvenance | null>(initialProvenance);
 
   useEffect(() => {
+    montiert.current = true;
+    return () => {
+      montiert.current = false;
+    };
+  }, []);
+
+  // Load raw delimited text once (non-.xlsx) so the 3 import controls can re-parse the preview live.
+  useEffect(() => {
+    let aktiv = true;
+    if (/\.xlsx$/i.test(rohdatei) || !latex.plotDateiLesen) {
+      setRohText(null);
+      return;
+    }
+    latex
+      .plotDateiLesen(projektOrdner, rohdatei)
+      .then(
+        (txt) => {
+          if (aktiv) setRohText(txt);
+        },
+        () => {
+          if (aktiv) setRohText(null);
+        },
+      );
+    return () => {
+      aktiv = false;
+    };
+  }, [projektOrdner, rohdatei, latex]);
+
+  // Fetch core preview on mount, sheet change, or (when raw text is unavailable) import override change.
+  const backendImport: ImportOptionen | null =
+    importGeaendert && rohText === null
+      ? { trenner, dezimal, ueberspringe_zeilen: kopfzeilen, blatt: blatt ?? undefined }
+      : null;
+
+  useEffect(() => {
     let aktiv = true;
     setLaedtVorschau(true);
     setVorschauFehler(null);
-    const abruf = latex.datenVorschau?.(projektOrdner, rohdatei, blatt);
+    const abruf = latex.datenVorschau?.(projektOrdner, rohdatei, blatt, backendImport);
     if (!abruf) {
       setLaedtVorschau(false);
       setVorschauFehler(tr("Datenvorschau ist nicht verfügbar.", "Data preview is unavailable."));
@@ -114,18 +166,13 @@ export function PlotDialog({
     abruf.then(
       (v) => {
         if (!aktiv) return;
-        setVorschau(v);
-        setKopfzeilen(v.uebersprungene_zeilen);
-        setTrenner(v.trenner || ";");
-        setDezimal(v.dezimalzeichen || ".");
-        if (v.gewaehltes_blatt && blatt === null) setBlatt(v.gewaehltes_blatt);
-        if (v.spalten.length > 0) {
-          setXSpalte((alt) => (alt && v.spalten.includes(alt) ? alt : v.spalten[0]));
-          const yIdx = v.spalten.length > 1 ? 1 : 0;
-          setYSpalte((alt) => (alt && v.spalten.includes(alt) ? alt : v.spalten[yIdx] ?? ""));
-          setXEinheit((alt) => alt || v.einheiten[0] || "");
-          setYEinheit((alt) => alt || v.einheiten[yIdx] || "");
+        setBasisVorschau(v);
+        if (!importGeaendert) {
+          setKopfzeilen(v.uebersprungene_zeilen);
+          setTrenner(v.trenner || ";");
+          setDezimal(v.dezimalzeichen || ".");
         }
+        if (v.gewaehltes_blatt && blatt === null) setBlatt(v.gewaehltes_blatt);
         setLaedtVorschau(false);
       },
       (err) => {
@@ -137,21 +184,33 @@ export function PlotDialog({
     return () => {
       aktiv = false;
     };
-  }, [projektOrdner, rohdatei, blatt]);
+  }, [
+    projektOrdner,
+    rohdatei,
+    blatt,
+    backendImport?.trenner,
+    backendImport?.dezimal,
+    backendImport?.ueberspringe_zeilen,
+  ]);
 
-  const problemSet = useMemo(() => {
-    const map = new Set<string>();
-    if (!vorschau) return map;
-    for (const p of vorschau.problem_zellen) {
-      const colIdx = vorschau.spalten.indexOf(p.spalte);
-      if (colIdx >= 0) {
-        map.add(`${p.zeile}:${colIdx}`);
-        // Also match 0-based row indices from preview rows
-        map.add(`${p.zeile - 1}:${colIdx}`);
-      }
+  const vorschau = useMemo<DatenVorschau | null>(() => {
+    if (importGeaendert && rohText !== null) {
+      return parseRohdatenVorschau(rohText, { kopfzeilen, trenner, dezimal }, basisVorschau);
     }
-    return map;
-  }, [vorschau]);
+    return basisVorschau;
+  }, [importGeaendert, rohText, kopfzeilen, trenner, dezimal, basisVorschau]);
+
+  // Keep X/Y column & unit defaults in sync whenever the active preview's columns change.
+  useEffect(() => {
+    if (!vorschau || vorschau.spalten.length === 0) return;
+    setXSpalte((alt) => (alt && vorschau.spalten.includes(alt) ? alt : vorschau.spalten[0]));
+    const yIdx = vorschau.spalten.length > 1 ? 1 : 0;
+    setYSpalte((alt) => (alt && vorschau.spalten.includes(alt) ? alt : (vorschau.spalten[yIdx] ?? "")));
+    setXEinheit((alt) => alt || vorschau.einheiten[0] || "");
+    setYEinheit((alt) => alt || vorschau.einheiten[yIdx] || "");
+  }, [vorschau?.spalten.join("\0")]);
+
+  const problemSet = useMemo(() => (vorschau ? problemZellenIndexSet(vorschau) : new Set<string>()), [vorschau]);
 
   const excludedGueltig = pruefeExcludedPoints(excluded);
   const kannRechnen =
@@ -194,7 +253,18 @@ export function PlotDialog({
       },
     });
     try {
+      // Always persist plots/<name>.plot.json before invoking the deterministic compute core.
+      if (onSpecSpeichern) {
+        await onSpecSpeichern(specPfad, spec);
+      } else if (latex.plotSpecSpeichern) {
+        await latex.plotSpecSpeichern(projektOrdner, specPfad, spec);
+      } else {
+        throw new Error(tr("Speichern der Plot-Spezifikation ist nicht verfügbar.", "Saving plot specification is unavailable."));
+      }
+      if (!montiert.current) return;
+
       const erg = await latex.plotAusfuehren(projektOrdner, specPfad);
+      if (!montiert.current) return;
       setProvenance(erg.provenance);
       if (!erg.ok || erg.provenance.pruefsiegel === "fehler") {
         setRechenFehler(
@@ -205,9 +275,10 @@ export function PlotDialog({
       }
       onErgebnis?.(specPfad, erg, spec);
     } catch (err) {
+      if (!montiert.current) return;
       setRechenFehler(String(err));
     } finally {
-      setRechnet(false);
+      if (montiert.current) setRechnet(false);
     }
   }
 
@@ -235,7 +306,10 @@ export function PlotDialog({
               <button
                 type="button"
                 aria-label={tr("Kopfzeilen verringern", "Decrease header lines")}
-                onClick={() => setKopfzeilen((n) => Math.max(0, n - 1))}
+                onClick={() => {
+                  setImportGeaendert(true);
+                  setKopfzeilen((n) => Math.max(0, n - 1));
+                }}
                 disabled={kopfzeilen <= 0}
               >
                 −
@@ -246,14 +320,24 @@ export function PlotDialog({
               <button
                 type="button"
                 aria-label={tr("Kopfzeilen erhöhen", "Increase header lines")}
-                onClick={() => setKopfzeilen((n) => n + 1)}
+                onClick={() => {
+                  setImportGeaendert(true);
+                  setKopfzeilen((n) => n + 1);
+                }}
               >
                 +
               </button>
             </div>
             <label className="latex-plot-feld-inline">
               <span>{tr("Trenner", "Delimiter")}</span>
-              <select aria-label={tr("Trenner", "Delimiter")} value={trenner} onChange={(e) => setTrenner(e.target.value)}>
+              <select
+                aria-label={tr("Trenner", "Delimiter")}
+                value={trenner}
+                onChange={(e) => {
+                  setImportGeaendert(true);
+                  setTrenner(e.target.value);
+                }}
+              >
                 {[";", ",", "\t", " "].map((t) => (
                   <option key={t} value={t}>
                     {trennerLabel(t, sprache)}
@@ -266,7 +350,10 @@ export function PlotDialog({
               <select
                 aria-label={tr("Komma/Punkt", "Comma/Point")}
                 value={dezimal}
-                onChange={(e) => setDezimal(e.target.value)}
+                onChange={(e) => {
+                  setImportGeaendert(true);
+                  setDezimal(e.target.value);
+                }}
               >
                 <option value=".">{tr("Punkt (.)", "Point (.)")}</option>
                 <option value=",">{tr("Komma (,)", "Comma (,)")}</option>

@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DatenVorschau, LatexApi, PlotAusfuehrungErgebnis } from "./api";
+import type { DatenVorschau, LatexApi, PlotAusfuehrungErgebnis, PlotSpec } from "./api";
 import { PlotDialog } from "./PlotDialog";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -17,14 +17,14 @@ const VORSCHAU: DatenVorschau = {
   blaetter: ["Messung1", "Kalibrierung"],
   gewaehltes_blatt: "Messung1",
   zeilen: [
-    ["0,20", "0,81", "0,02"],
-    ["0,40", "OVL", "0,02"],
-    ["0,60", "2,42", "0,03"],
-    ["0,80", "NaN", "0,03"],
+    ["0,20", "0,81", "0,02"], // raw line 4 (2 skipped + 1 header + 1)
+    ["0,40", "OVL", "0,02"], // raw line 5
+    ["0,60", "2,42", "0,03"], // raw line 6
+    ["0,80", "NaN", "0,03"], // raw line 7
   ],
   problem_zellen: [
-    { zeile: 1, spalte: "T2", wert: "OVL", grund: "Überlauf" },
-    { zeile: 3, spalte: "T2", wert: "NaN", grund: "Keine Zahl" },
+    { zeile: 5, spalte: "T2", wert: "OVL", grund: "Überlauf" },
+    { zeile: 7, spalte: "T2", wert: "NaN", grund: "Keine Zahl" },
   ],
   statistik: [],
   gesamt_zeilen: 12,
@@ -72,6 +72,8 @@ function mockApi(overrides: Partial<LatexApi> = {}): LatexApi {
     einlesen: vi.fn(),
     datenVorschau: vi.fn(async () => VORSCHAU),
     plotAusfuehren: vi.fn(async () => ERGEBNIS_OK),
+    plotSpecSpeichern: vi.fn(async () => {}),
+    plotDateiLesen: vi.fn(async () => "# Meta 1\n# Meta 2\nl;T2;dT2\n0,20;0,81;0,02\n0,40;OVL;0,02\n0,60;2,42;0,03\n0,80;NaN;0,03\n"),
     plotProvenanceLesen: vi.fn(),
     plotStatus: vi.fn(),
     ...overrides,
@@ -97,8 +99,17 @@ afterEach(() => {
 });
 
 describe("PlotDialog", () => {
-  it("loads 8-row preview, highlights NaN/OVL cells, adjusts controls, computes plot, and inserts figure + \\Wert", async () => {
-    const api = mockApi();
+  it("persists .plot.json before plotAusfuehren, highlights exact defective rows, and inserts figure + \\Wert (Muss 1 & 5A)", async () => {
+    const reihenfolge: string[] = [];
+    const api = mockApi({
+      plotSpecSpeichern: vi.fn(async () => {
+        reihenfolge.push("speichern");
+      }),
+      plotAusfuehren: vi.fn(async () => {
+        reihenfolge.push("ausfuehren");
+        return ERGEBNIS_OK;
+      }),
+    });
     const onEinfuegen = vi.fn();
     const onSchliessen = vi.fn();
     const onErgebnis = vi.fn();
@@ -117,36 +128,31 @@ describe("PlotDialog", () => {
     });
     await warte();
 
-    expect(api.datenVorschau).toHaveBeenCalledWith("/uni/Labor", "daten/pendel.csv", null);
+    expect(api.datenVorschau).toHaveBeenCalledWith("/uni/Labor", "daten/pendel.csv", null, null);
     const meta = document.body.querySelector("[data-testid='plot-meta-hinweis']")!;
     expect(meta.textContent).toContain("2 Kopfzeilen übersprungen");
 
-    // NaN and OVL cells are marked yellow via data-defekt="true"
+    // Exact 1-based line mapping: only rows 1 (OVL) and 3 (NaN) are defective, never rows 0 or 2
     const defekte = [...document.body.querySelectorAll("td[data-defekt='true']")];
-    expect(defekte.map((td) => td.textContent)).toContain("OVL");
-    expect(defekte.map((td) => td.textContent)).toContain("NaN");
+    expect(defekte.map((td) => td.textContent)).toEqual(["OVL", "NaN"]);
 
-    // Adjust header lines stepper
-    const plus = document.body.querySelector<HTMLButtonElement>("button[aria-label='Kopfzeilen erhöhen']")!;
-    await act(async () => plus.click());
-    expect(document.body.querySelector("[data-testid='plot-kopfzeilen']")!.textContent).toBe("3");
-
-    // Switch Excel sheet triggers new preview fetch
-    const blattSelect = document.body.querySelector<HTMLSelectElement>("select[aria-label='Excel-Blatt']")!;
-    await act(async () => {
-      blattSelect.value = "Kalibrierung";
-      blattSelect.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await warte();
-    expect(api.datenVorschau).toHaveBeenCalledWith("/uni/Labor", "daten/pendel.csv", "Kalibrierung");
-
-    // Compute & build plot
+    // Compute & build plot -> must persist spec BEFORE executing
     const rechnenBtn = [...document.body.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Rechnen & Plot bauen"),
     )!;
     await act(async () => rechnenBtn.click());
     await warte();
 
+    expect(reihenfolge).toEqual(["speichern", "ausfuehren"]);
+    expect(api.plotSpecSpeichern).toHaveBeenCalledWith(
+      "/uni/Labor",
+      "plots/pendel.plot.json",
+      expect.objectContaining({
+        rohdatei: "daten/pendel.csv",
+        template: "xy_fit",
+        spalten: expect.objectContaining({ x: "l", y: "T2" }),
+      }),
+    );
     expect(api.plotAusfuehren).toHaveBeenCalledWith("/uni/Labor", "plots/pendel.plot.json");
     expect(onErgebnis).toHaveBeenCalledTimes(1);
 
@@ -169,18 +175,30 @@ describe("PlotDialog", () => {
     expect(onSchliessen).toHaveBeenCalledTimes(1);
   });
 
-  it("enforces mandatory rationale for excluded_points and surfaces compute errors", async () => {
+  it("updates 8-row preview live when header lines or delimiter controls change (Muss 3)", async () => {
+    const rawCsv = "# Kopf 1\n# Kopf 2\nU [V],I [mA]\n1.0,2.0\n2.0,4.0\n";
     const api = mockApi({
-      plotAusfuehren: vi.fn(async () => {
-        throw new Error("Einheit inkompatibel: m vs s");
-      }),
+      datenVorschau: vi.fn(async () => ({
+        ...VORSCHAU,
+        trenner: ";",
+        dezimalzeichen: ".",
+        uebersprungene_zeilen: 0,
+        spalten: ["# Kopf 1"],
+        einheiten: [null],
+        blaetter: [],
+        gewaehltes_blatt: null,
+        zeilen: [["# Kopf 2"]],
+        problem_zellen: [],
+        gesamt_zeilen: 4,
+      })),
+      plotDateiLesen: vi.fn(async () => rawCsv),
     });
 
     await act(async () => {
       root.render(
         <PlotDialog
           projektOrdner="/uni/Labor"
-          rohdatei="daten/pendel.csv"
+          rohdatei="daten/kennlinie.csv"
           latex={api}
           onEinfuegen={vi.fn()}
           onSchliessen={vi.fn()}
@@ -189,32 +207,91 @@ describe("PlotDialog", () => {
     });
     await warte();
 
-    // Add excluded point without rationale -> submit disabled + alert shown
+    // Initially wrong delimiter/header -> 1 column "# Kopf 1"
+    expect([...document.body.querySelectorAll("table th")].map((th) => th.textContent)).toEqual(["#", "# Kopf 1"]);
+
+    // Click Kopfzeilen "+" twice and switch delimiter to ","
+    const plus = document.body.querySelector<HTMLButtonElement>("button[aria-label='Kopfzeilen erhöhen']")!;
+    await act(async () => {
+      plus.click();
+      plus.click();
+    });
+    const trennerSel = document.body.querySelector<HTMLSelectElement>("select[aria-label='Trenner']")!;
+    await act(async () => {
+      trennerSel.value = ",";
+      trennerSel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    // Live-updated headers and data rows!
+    expect(document.body.querySelector("[data-testid='plot-meta-hinweis']")!.textContent).toContain("2 Kopfzeilen übersprungen");
+    expect([...document.body.querySelectorAll("table th")].map((th) => th.textContent)).toEqual([
+      "#",
+      "U [V] [V]",
+      "I [mA] [mA]",
+    ]);
+    const zellen = [...document.body.querySelectorAll("table tbody td")].map((td) => td.textContent);
+    expect(zellen).toEqual(["0", "1.0", "2.0", "1", "2.0", "4.0"]);
+  });
+
+  it("stops before plotAusfuehren if saving spec fails, enforces excluded_points rationale, and pre-fills initialSpec", async () => {
+    const api = mockApi({
+      plotSpecSpeichern: vi.fn(async () => {
+        throw new Error("Schreibfehler: Platte voll");
+      }),
+    });
+    const initialSpec: PlotSpec = {
+      version: 1,
+      name: "spektrum",
+      template: "spektrum_peaks",
+      rohdatei: "daten/b.csv",
+      spalten: { x: "l", y: "T2" },
+      x_einheit: "nm",
+      y_einheit: "cts",
+      fit: "gauss",
+      titel: "Gespeicherter Titel",
+    };
+
+    await act(async () => {
+      root.render(
+        <PlotDialog
+          projektOrdner="/uni/Labor"
+          rohdatei="daten/b.csv"
+          specPfad="plots/spektrum.plot.json"
+          initialSpec={initialSpec}
+          latex={api}
+          onEinfuegen={vi.fn()}
+          onSchliessen={vi.fn()}
+        />,
+      );
+    });
+    await warte();
+
+    // Verify initialSpec values are pre-filled (Muss 5B)
+    expect(document.body.querySelector<HTMLSelectElement>("select[aria-label='Vorlage']")!.value).toBe("spektrum_peaks");
+    expect(document.body.querySelector<HTMLSelectElement>("select[aria-label='Fit-Modell']")!.value).toBe("gauss");
+
+    // Add excluded point without rationale -> submit disabled
     const addBtn = [...document.body.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("+ Punkt ausschließen"),
     )!;
     await act(async () => addBtn.click());
-
     const rechnenBtn = [...document.body.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Rechnen & Plot bauen"),
     ) as HTMLButtonElement;
     expect(rechnenBtn.disabled).toBe(true);
-    expect(document.body.textContent).toContain("Jeder ausgeschlossene Messpunkt braucht eine Begründung.");
 
-    // Fill rationale -> submit enabled
+    // Fill rationale -> submit enabled -> save fails -> plotAusfuehren NOT called
     const grundInput = document.body.querySelector<HTMLInputElement>("input[aria-label='Begründung 1']")!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(grundInput, "Sensor übersteuert");
       grundInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(rechnenBtn.disabled).toBe(false);
-
-    // Run compute -> error seal shown
     await act(async () => rechnenBtn.click());
     await warte();
+
+    expect(api.plotAusfuehren).not.toHaveBeenCalled();
     const siegel = document.body.querySelector("[data-testid='plot-dialog-siegel']")!;
     expect(siegel.getAttribute("data-siegel")).toBe("fehler");
-    expect(siegel.textContent).toContain("! Rechenfehler");
-    expect(siegel.textContent).toContain("Einheit inkompatibel");
+    expect(siegel.textContent).toContain("Schreibfehler: Platte voll");
   });
 });

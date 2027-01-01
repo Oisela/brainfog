@@ -1,17 +1,25 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import type { PlotProvenance } from "./api";
+import type { DatenVorschau, PlotProvenance } from "./api";
 import {
   bauePlotFigureBlock,
   bauePlotSpec,
   bewertePlotSiegel,
   gesamtPlotStatus,
   hatWerteTex,
+  istPlotVeraltet,
   leseWerteMakros,
+  parsePlotSpec,
+  parseRohdatenVorschau,
   plotNameAusSpec,
   plotSpecsAus,
+  problemZellenIndexSet,
+  projektBasisOrdner,
+  projektDateiPfad,
   pruefeExcludedPoints,
   pruefsiegelKurztext,
   rohdateienAus,
+  sha256Hex,
   siegelLabel,
   standardSpecPfad,
 } from "./plotDaten";
@@ -57,6 +65,75 @@ describe("plotDaten", () => {
     expect(standardSpecPfad("daten/Versuch 1.csv")).toBe("plots/Versuch_1.plot.json");
     expect(hatWerteTex(dateien)).toBe(true);
     expect(hatWerteTex(["main.tex"])).toBe(false);
+  });
+
+  it("derives Windows-safe non-canonical project paths (Muss 4)", () => {
+    const basis = projektBasisOrdner("C:\\Users\\demo\\Pendel\\main.tex", "main.tex", "\\\\?\\C:\\Users\\demo\\Pendel");
+    expect(basis).toBe("C:/Users/demo/Pendel");
+    expect(projektDateiPfad(basis, "generiert/werte.tex")).toBe("C:/Users/demo/Pendel/generiert/werte.tex");
+  });
+
+  it("computes bit-exact SHA-256 and detects stale plots when CSV or spec changes (Muss 2)", async () => {
+    for (const sample of ["", "l;T2\n0.5;2.0\n", "Messung: äöüß Ω ± 0,04"]) {
+      const expected = createHash("sha256").update(sample, "utf8").digest("hex");
+      expect(await sha256Hex(sample)).toBe(expected);
+    }
+    const specRaw = JSON.stringify({ template: "xy_fit", rohdatei: "daten/pendel.csv", spalten: { x: "l", y: "T2" } });
+    const csvAlt = "l;T2\n0.5;2.0\n";
+    const csvNeu = "l;T2\n0.5;2.5\n";
+    const prov: PlotProvenance = {
+      ...PROV_OK,
+      spec_sha256: await sha256Hex(specRaw),
+      rohdatei_sha256: await sha256Hex(csvAlt),
+    };
+    expect(await istPlotVeraltet(prov, specRaw, csvAlt)).toBe(false);
+    expect(await istPlotVeraltet(prov, specRaw, csvNeu)).toBe(true);
+    expect(await istPlotVeraltet(prov, specRaw + " ", csvAlt)).toBe(true);
+    expect(parsePlotSpec(specRaw)?.rohdatei).toBe("daten/pendel.csv");
+  });
+
+  it("maps 1-based raw line numbers in problem_zellen to exact 0-based preview rows (Muss 5)", () => {
+    const vorschau: DatenVorschau = {
+      trenner: ";",
+      dezimalzeichen: ",",
+      encoding: "UTF-8",
+      uebersprungene_zeilen: 3,
+      spalten: ["l", "T2"],
+      einheiten: ["m", "s^2"],
+      blaetter: [],
+      gewaehltes_blatt: null,
+      zeilen: [
+        ["0,2", "OVL"], // raw line 5 (3 skipped + 1 header + 1)
+        ["0,4", "1,6"], // raw line 6
+        ["0,6", "2,4"], // raw line 7
+        ["0,8", "3,2"], // raw line 8
+        ["1,0", "4,0"], // raw line 9
+      ],
+      problem_zellen: [{ zeile: 5, spalte: "T2", wert: "OVL", grund: "Überlauf" }],
+      statistik: [],
+      gesamt_zeilen: 5,
+    };
+    const set = problemZellenIndexSet(vorschau);
+    expect([...set]).toEqual(["0:1"]);
+    expect(set.has("3:1")).toBe(false);
+    expect(set.has("4:1")).toBe(false);
+  });
+
+  it("re-parses raw delimited data live when header lines, delimiter, or decimal change (Muss 3)", () => {
+    const raw = "# Gerät A\n# Datum 2027\nl [m],T2 [s^2]\n0.2,0.8\n0.4,OVL\n";
+    const falsch = parseRohdatenVorschau(raw, { kopfzeilen: 0, trenner: ";", dezimal: "." });
+    expect(falsch.spalten).toEqual(["# Gerät A"]);
+
+    const richtig = parseRohdatenVorschau(raw, { kopfzeilen: 2, trenner: ",", dezimal: "." });
+    expect(richtig.uebersprungene_zeilen).toBe(2);
+    expect(richtig.spalten).toEqual(["l [m]", "T2 [s^2]"]);
+    expect(richtig.einheiten).toEqual(["m", "s^2"]);
+    expect(richtig.zeilen).toEqual([
+      ["0.2", "0.8"],
+      ["0.4", "OVL"],
+    ]);
+    expect(richtig.problem_zellen).toEqual([{ zeile: 5, spalte: "T2 [s^2]", wert: "OVL", grund: "Keine Zahl" }]);
+    expect([...problemZellenIndexSet(richtig)]).toEqual(["1:1"]);
   });
 
   it("evaluates 3-color verification seals and overall status (DE + EN)", () => {
