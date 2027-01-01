@@ -270,5 +270,257 @@ class TestNachbesserungSicherheitUndHook(unittest.TestCase):
             )
 
 
+
+
+class TestLaborImporterUndVorschau(unittest.TestCase):
+    def test_deutsche_cassy_csv_14_kopfzeilen_latin1_und_ovl(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pfad = Path(tmp) / "cassy_export.csv"
+            # 14 metadata lines (non-comment key-value / header lines) + header + units + 10 data rows (2 with OVL)
+            kopfzeilen = [f"MetaZeile {i};Wert {i}" for i in range(1, 15)]
+            spalten_kopf = "t;U_1;I_1"
+            einheiten = "s;V;µA"
+            daten_zeilen = [
+                "0,00;1,05;10,2",
+                "0,10;1,52;15,4",
+                "0,20;OVL;20,1",
+                "0,30;2,48;25,0",
+                "0,40;3,01;OVL",
+                "0,50;3,49;35,2",
+                "0,60;4,02;40,1",
+                "0,70;4,51;45,3",
+                "0,80;5,00;50,2",
+                "0,90;5,48;55,1",
+            ]
+            # Include Latin-1 special characters (`µ`, `±`) in metadata + units row.
+            kopfzeilen[0] = "Gerät;CASSY Lab 2 (±0,5 %)"
+            inhalt = "\n".join(kopfzeilen + [spalten_kopf, einheiten] + daten_zeilen) + "\n"
+            pfad.write_bytes(inhalt.encode("latin-1"))
+
+            v = plot_engine.daten_vorschau(pfad)
+            self.assertEqual(v["trenner"], ";")
+            self.assertEqual(v["dezimalzeichen"], ",")
+            self.assertEqual(v["encoding"], "latin-1")
+            self.assertEqual(v["uebersprungene_zeilen"], 14)
+            self.assertEqual(v["spalten"], ["t", "U_1", "I_1"])
+            self.assertEqual(v["einheiten"], ["s", "V", "µA"])
+            self.assertEqual(len(v["zeilen"]), 8)
+            self.assertEqual(v["gesamt_zeilen"], 10)
+            self.assertEqual(len(v["problem_zellen"]), 2)
+            self.assertEqual(v["problem_zellen"][0]["spalte"], "U_1")
+            self.assertEqual(v["problem_zellen"][0]["wert"], "OVL")
+            self.assertEqual(v["problem_zellen"][1]["spalte"], "I_1")
+            self.assertEqual(v["problem_zellen"][1]["wert"], "OVL")
+            stats_by_name = {s["spalte"]: s for s in v["statistik"]}
+            self.assertEqual(stats_by_name["t"]["n"], 10)
+            self.assertEqual(stats_by_name["t"]["defekt"], 0)
+            self.assertAlmostEqual(stats_by_name["t"]["min"], 0.0)
+            self.assertAlmostEqual(stats_by_name["t"]["max"], 0.9)
+            self.assertEqual(stats_by_name["U_1"]["n"], 9)
+            self.assertEqual(stats_by_name["U_1"]["defekt"], 1)
+            self.assertEqual(stats_by_name["I_1"]["n"], 9)
+            self.assertEqual(stats_by_name["I_1"]["defekt"], 1)
+
+    def test_multi_sheet_xlsx_mit_stdlib_zip(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            xlsx = Path(tmp) / "labor.xlsx"
+            workbook_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                '<sheets>'
+                '<sheet name="Meta" sheetId="1" r:id="rId1"/>'
+                '<sheet name="Messung2" sheetId="2" r:id="rId2"/>'
+                '</sheets>'
+                '</workbook>'
+            )
+            rels_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+                '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>'
+                '</Relationships>'
+            )
+            shared_strings_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                '<si><t>Info</t></si>'
+                '<si><t>T</t></si>'
+                '<si><t>R</t></si>'
+                '<si><t>K</t></si>'
+                '<si><t>Ohm</t></si>'
+                '<si><t>NaN</t></si>'
+                '</sst>'
+            )
+            sheet1_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>42</v></c></row>'
+                '</sheetData></worksheet>'
+            )
+            sheet2_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                '<row r="1"><c r="A1" t="s"><v>1</v></c><c r="B1" t="s"><v>2</v></c></row>'
+                '<row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2" t="s"><v>4</v></c></row>'
+                '<row r="3"><c r="A3"><v>300</v></c><c r="B3"><v>100.5</v></c></row>'
+                '<row r="4"><c r="A4"><v>310</v></c><c r="B4" t="s"><v>5</v></c></row>'
+                '<row r="5"><c r="A5"><v>320</v></c><c r="B5"><v>108.2</v></c></row>'
+                '</sheetData></worksheet>'
+            )
+            with zipfile.ZipFile(xlsx, "w") as zf:
+                zf.writestr("xl/workbook.xml", workbook_xml)
+                zf.writestr("xl/_rels/workbook.xml.rels", rels_xml)
+                zf.writestr("xl/sharedStrings.xml", shared_strings_xml)
+                zf.writestr("xl/worksheets/sheet1.xml", sheet1_xml)
+                zf.writestr("xl/worksheets/sheet2.xml", sheet2_xml)
+
+            v = plot_engine.daten_vorschau(xlsx, blatt="Messung2")
+            self.assertEqual(v["blaetter"], ["Meta", "Messung2"])
+            self.assertEqual(v["gewaehltes_blatt"], "Messung2")
+            self.assertEqual(v["spalten"], ["T", "R"])
+            self.assertEqual(v["einheiten"], ["K", "Ohm"])
+            self.assertEqual(v["gesamt_zeilen"], 3)
+            self.assertEqual(len(v["problem_zellen"]), 1)
+            self.assertEqual(v["problem_zellen"][0]["spalte"], "R")
+            self.assertEqual(v["problem_zellen"][0]["wert"], "NaN")
+
+            with self.assertRaises(plot_engine.PlotFehler):
+                plot_engine.daten_vorschau(xlsx, blatt="GibtsNicht")
+
+
+class TestFormelDagKovarianzUndTypAB(unittest.TestCase):
+    def test_dag_inv_t_und_kalib_steigung_mit_kovarianz(self) -> None:
+        # Linear calibration fit y_cal = m * x + b with strong negative covariance between m and b.
+        cov = [[0.04, -0.09], [-0.09, 0.25]]  # sigma_m = 0.2, sigma_b = 0.5, rho = -0.9
+        vorlaeufer = {
+            "kalib": {
+                "namen": ["Steigung", "Achsenabschnitt"],
+                "werte": [2.0, 1.0],
+                "cov": cov,
+                "einheiten": {"steigung": "", "achsenabschnitt": "V"},
+            }
+        }
+        basis = {"T": [300.0, 320.0], "U": [2.5, 3.0]}
+        einheiten = {"T": "K", "U": "V"}
+        # Intentionally out-of-order derived nodes to verify topological sort.
+        derived = [
+            {"name": "U_kal", "ausdruck": "@kalib.steigung * U + @kalib.achsenabschnitt"},
+            {"name": "inv_T", "ausdruck": "1 / T", "einheit": "1/K"},
+        ]
+        erg = plot_engine.dag_auswerten(
+            basis,
+            derived,
+            basis_einheiten=einheiten,
+            vorlaeufer_fits=vorlaeufer,
+        )
+        self.assertEqual(set(erg["dag_knoten"]), {"U_kal", "inv_T"})
+        self.assertAlmostEqual(erg["werte"]["inv_T"][0], 1.0 / 300.0)
+        self.assertAlmostEqual(erg["werte"]["U_kal"][0], 2.0 * 2.5 + 1.0)
+        # Exact correlated variance for f = m*U + b at U=2.5:
+        # J = [2.5, 1.0] -> J * cov * J^T = 6.25*0.04 + 2*2.5*1*(-0.09) + 1*0.25 = 0.25 - 0.45 + 0.25 = 0.05
+        # Naive uncorrelated variance would be 0.25 + 0.25 = 0.50!
+        self.assertAlmostEqual(erg["u_b"]["U_kal"][0], 0.05 ** 0.5, places=6)
+        self.assertLess(erg["u_b"]["U_kal"][0], (0.50 ** 0.5) * 0.5)
+
+    def test_typ_b_schrumpft_nicht_mit_eins_durch_wurzel_n(self) -> None:
+        # Compare N=4 vs N=100 measurements with identical Type-B tolerance (0.5) and Type-A scatter.
+        daten_4 = [10.0, 10.2, 9.8, 10.0]
+        daten_100 = daten_4 * 25
+        tb_4 = [0.5] * len(daten_4)
+        tb_100 = [0.5] * len(daten_100)
+
+        m4 = plot_engine.mittelwert_mit_typ_ab(daten_4, u_b_liste=tb_4)
+        m100 = plot_engine.mittelwert_mit_typ_ab(daten_100, u_b_liste=tb_100)
+
+        # Type A shrinks as N grows (~1/sqrt(N)).
+        self.assertLess(m100["u_a"], m4["u_a"] * 0.3)
+        # Type B stays strictly constant (0.5) — never shrinks with 1/sqrt(N)!
+        self.assertAlmostEqual(m4["u_b"], 0.5, places=12)
+        self.assertAlmostEqual(m100["u_b"], 0.5, places=12)
+        self.assertAlmostEqual(m100["u_c"], (m100["u_a"] ** 2 + m100["u_b"] ** 2) ** 0.5, places=12)
+
+        tex = plot_engine.generiere_werte_tex(
+            "pendel",
+            [
+                {
+                    "makro": "PendelMw",
+                    "wert": m100["wert"],
+                    "unsicherheit": m100["u_c"],
+                    "u_a": m100["u_a"],
+                    "u_b": m100["u_b"],
+                    "einheit": "s",
+                }
+            ],
+            "deadbeef",
+        )
+        self.assertIn("u_A=", tex)
+        self.assertIn("u_B=0.5", tex)
+        self.assertIn(r"\newcommand{\PendelMw}{\SI{", tex)
+
+    def test_dimensions_gate_degc_differenz_und_inkompatibel(self) -> None:
+        ureg = None
+        if importlib.util.find_spec("pint") is not None:
+            import pint  # type: ignore
+
+            ureg = pint.UnitRegistry()
+
+        # T2 - T1 in degC -> delta_degC (compatible with K)
+        erg = plot_engine.dag_auswerten(
+            {"T1": [20.0, 21.0], "T2": [25.0, 27.0], "phi": [0.5, 1.0]},
+            [
+                {"name": "dT", "ausdruck": "T2 - T1", "einheit": "delta_degC"},
+                {"name": "s_phi", "ausdruck": "sin(phi)"},
+            ],
+            basis_einheiten={"T1": "degC", "T2": "degC", "phi": "rad"},
+            ureg=ureg,
+        )
+        self.assertEqual(erg["einheiten"]["dT"], "delta_degC")
+        self.assertEqual(erg["werte"]["dT"], [5.0, 6.0])
+
+        # Incompatible dimensions m + s must fail hard.
+        with self.assertRaises(plot_engine.PlotFehler):
+            plot_engine.dag_auswerten(
+                {"L": [1.0], "t": [2.0]},
+                [{"name": "bad", "ausdruck": "L + t"}],
+                basis_einheiten={"L": "m", "t": "s"},
+                ureg=ureg,
+            )
+
+        # Adding two absolute degC temperatures must fail hard.
+        with self.assertRaises(plot_engine.PlotFehler):
+            plot_engine.dag_auswerten(
+                {"T1": [20.0], "T2": [25.0]},
+                [{"name": "bad_t", "ausdruck": "T1 + T2"}],
+                basis_einheiten={"T1": "degC", "T2": "degC"},
+                ureg=ureg,
+            )
+
+    def test_ast_whitelist_lehnt_boesartige_ausdruecke_und_zyklen_ab(self) -> None:
+        for boese in [
+            "__import__('os').system('id')",
+            "eval('1+1')",
+            "(lambda x: x)(t)",
+            "t.__class__.__mro__",
+            "open('/etc/passwd')",
+            "t[0]",
+        ]:
+            with self.assertRaises(plot_engine.PlotFehler, msg=boese):
+                plot_engine.parse_formel_ast(boese, {"t"}, set())
+
+        # Cycle detection in DAG
+        with self.assertRaises(plot_engine.PlotFehler):
+            plot_engine.sortiere_dag_topologisch(
+                [
+                    {"name": "a", "ausdruck": "b + 1"},
+                    {"name": "b", "ausdruck": "a + 1"},
+                ],
+                {"t"},
+                set(),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

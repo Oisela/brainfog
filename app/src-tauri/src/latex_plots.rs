@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lern_core::latex::{
-    self, PlotAusfuehrungErgebnis, PlotProvenance, PythonRuntimeStatus, PLOT_STANDARD_TIMEOUT,
+    self, DatenVorschau, PlotAusfuehrungErgebnis, PlotProvenance, PythonRuntimeStatus,
+    PLOT_STANDARD_TIMEOUT,
 };
 use lern_core::Vault;
 use tauri::State;
@@ -95,4 +96,36 @@ pub async fn latex_plot_provenance_lesen(
 ) -> Result<PlotProvenance, String> {
     let vault = aktueller_vault(&state)?;
     blockierend(move || provenance_lesen_in(&vault, Path::new(&projekt_pfad), &plot_name)).await
+}
+
+fn daten_vorschau_in(
+    vault: &Vault,
+    projekt_pfad: &Path,
+    rel_pfad: &str,
+    blatt: Option<&str>,
+) -> Result<DatenVorschau, String> {
+    let projekt_root =
+        latex::pfad_sicher_im_vault(vault, projekt_pfad, true).map_err(|e| e.to_string())?;
+    latex::daten_vorschau(&projekt_root, rel_pfad, blatt).map_err(|e| e.to_string())
+}
+
+/// Returns an 8-row tolerant lab preview (auto-detected delimiter/decimal/encoding/units/stats)
+/// for a raw CSV/TSV/TXT/XLSX file strictly inside `<projekt_pfad>/daten/`.
+#[tauri::command]
+pub async fn latex_daten_vorschau(
+    state: State<'_, AppState>,
+    projekt_pfad: String,
+    rel_pfad: String,
+    blatt: Option<String>,
+) -> Result<DatenVorschau, String> {
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        daten_vorschau_in(
+            &vault,
+            Path::new(&projekt_pfad),
+            &rel_pfad,
+            blatt.as_deref(),
+        )
+    })
+    .await
 }

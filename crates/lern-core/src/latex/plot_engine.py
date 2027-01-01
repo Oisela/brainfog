@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Deterministic physics plotting engine for Brainfog (Karte 3566).
+"""Deterministic physics plotting engine for Brainfog (Karte 3566 & 3564).
 
 Strictly declarative: processes a validated `.plot.json` specification without any
-dynamic code execution, runs physical fits (ODR when dx is present, curve_fit with
-absolute_sigma=True for dy), validates units via Pint, formats values per DIN 1333
-for siunitx, and verifies plotted Matplotlib arrays against raw data before saving.
+dynamic code execution (`eval`/`exec`/`compile` are never used), imports tolerant
+lab CSV/TSV/TXT/XLSX exports, evaluates declarative formula DAGs via a strict AST
+whitelist with Pint dimensional checking and covariance / Type-A/B propagation,
+runs physical fits (ODR when dx is present, curve_fit with absolute_sigma=True
+for dy), formats values per DIN 1333 for siunitx, and verifies plotted Matplotlib
+arrays against raw data before saving.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import csv
 import hashlib
 import json
@@ -18,6 +22,8 @@ import os
 import re
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -38,11 +44,68 @@ ERLAUBTE_FIT_MODELLE = {
     "lorentz",
 }
 
-OFFSET_EINHEITEN = {"degC", "degF", "celsius", "fahrenheit"}
-WINKEL_EINHEITEN = {"deg", "rad", "degree", "radian", "degrees", "radians"}
+ERLAUBTE_FUNKTIONEN = {
+    "sin",
+    "cos",
+    "tan",
+    "exp",
+    "log",
+    "log10",
+    "sqrt",
+    "abs",
+}
+
+ERLAUBTE_KONSTANTEN = {
+    "pi": math.pi,
+    "e": math.e,
+}
+
+OFFSET_EINHEITEN = {"degC", "degF", "celsius", "fahrenheit", "°C", "°F"}
+WINKEL_EINHEITEN = {"deg", "rad", "degree", "radian", "degrees", "radians", "°"}
 MAKRO_RE = re.compile(r"^[A-Za-z]+$")
 PLOT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 EINHEIT_RE = re.compile(r"^[A-Za-z0-9^*/._\- ()]*$")
+IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+REF_RE = re.compile(r"@([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)")
+CELL_REF_RE = re.compile(r"^([A-Za-z]+)")
+
+MAX_METADATEN_ZEILEN = 30
+MAX_XLSX_XML_BYTES = 32 * 1024 * 1024
+VORSCHAU_ZEILEN = 8
+
+DEFEKT_TOKENS = {
+    "nan",
+    "inf",
+    "-inf",
+    "+inf",
+    "ovl",
+    "overload",
+    "---",
+    "--",
+    "#n/a",
+    "#value!",
+    "#div/0!",
+    "#ref!",
+    "#name?",
+    "err",
+    "error",
+    "null",
+    "none",
+}
+
+BEKANNTE_EINHEIT_TOKENS = {
+    "s", "ms", "us", "µs", "μs", "ns", "min", "h",
+    "m", "cm", "mm", "um", "µm", "μm", "nm", "km",
+    "g", "kg", "mg", "ug", "µg",
+    "v", "mv", "uv", "µv", "μv", "kv",
+    "a", "ma", "ua", "µa", "μa", "ka",
+    "hz", "khz", "mhz", "ghz",
+    "ohm", "kohm", "mohm", "ω", "kω", "mω",
+    "k", "degc", "°c", "c", "f", "mf", "uf", "µf", "μf", "nf", "pf",
+    "w", "mw", "kw", "j", "kj", "ev", "kev", "mev",
+    "n", "kn", "pa", "hpa", "kpa", "bar", "mbar",
+    "t", "mt", "ut", "µt", "rad", "deg", "°", "1", "-", "%", "db", "a.u.",
+}
 
 
 class PlotFehler(ValueError):
@@ -213,6 +276,15 @@ def generiere_werte_tex(spec_name: str, werte: list[dict[str, Any]], sha256_hex:
             raise PlotFehler(f"Ungültiger LaTeX-Makroname: {makro!r}")
         kern = formatiere_din1333_kern(float(eintrag["wert"]), float(eintrag["unsicherheit"]))
         einheit = pruefe_einheit_sicher(str(eintrag.get("einheit", "")), "einheit")
+        u_a = eintrag.get("u_a")
+        u_b = eintrag.get("u_b")
+        if u_a is not None and u_b is not None:
+            ua_f = float(u_a)
+            ub_f = float(u_b)
+            uc_f = float(eintrag["unsicherheit"])
+            if not (math.isfinite(ua_f) and math.isfinite(ub_f) and math.isfinite(uc_f)):
+                raise PlotFehler(f"Nicht-endliche Typ-A/B-Unsicherheit für `{makro}`.")
+            zeilen.append(f"% {makro}: u_A={ua_f:.4g}, u_B={ub_f:.4g}, u_c={uc_f:.4g}")
         if einheit:
             zeilen.append(f"\\newcommand{{\\{makro}}}{{\\SI{{{kern}}}{{{einheit}}}}}")
         else:
@@ -236,6 +308,22 @@ def pruefe_rohdatei_pfad(rohdatei: str) -> str:
     return "/".join(segmente)
 
 
+def _validiere_import_optionen(opt: Any) -> None:
+    if opt is None:
+        return
+    if not isinstance(opt, dict):
+        raise PlotFehler("`import` muss ein JSON-Objekt sein.")
+    dez = opt.get("dezimal")
+    if dez is not None and dez not in (".", ","):
+        raise PlotFehler(f"`import.dezimal` muss `.` oder `,` sein (bekam {dez!r}).")
+    skip = opt.get("ueberspringe_zeilen")
+    if skip is not None and (not isinstance(skip, int) or isinstance(skip, bool) or skip < 0 or skip > 200):
+        raise PlotFehler(f"`import.ueberspringe_zeilen` ungültig: {skip!r}")
+    blatt = opt.get("blatt")
+    if blatt is not None and (not isinstance(blatt, str) or not blatt.strip() or any(c in blatt for c in ("\n", "\r", "\0"))):
+        raise PlotFehler(f"`import.blatt` ungültig: {blatt!r}")
+
+
 def validiere_spec_dict(spec: dict[str, Any]) -> None:
     if not isinstance(spec, dict):
         raise PlotFehler("Plot-Spec muss ein JSON-Objekt sein.")
@@ -247,6 +335,7 @@ def validiere_spec_dict(spec: dict[str, Any]) -> None:
     pruefe_rohdatei_pfad(spec.get("rohdatei", ""))
     pruefe_einheit_sicher(str(spec.get("x_einheit", "")), "x_einheit")
     pruefe_einheit_sicher(str(spec.get("y_einheit", "")), "y_einheit")
+    _validiere_import_optionen(spec.get("import"))
 
     spalten = spec.get("spalten")
     if not isinstance(spalten, dict) or not str(spalten.get("x", "")).strip():
@@ -301,14 +390,101 @@ def validiere_spec_dict(spec: dict[str, Any]) -> None:
         if serie.get("y_einheit") is not None:
             pruefe_einheit_sicher(str(serie["y_einheit"]), "weitere_serien.y_einheit")
 
+    # Declarative DAG fields (Karte 3564)
+    derived = spec.get("derived") or []
+    if not isinstance(derived, list):
+        raise PlotFehler("`derived` muss eine Liste sein.")
+    derived_namen: set[str] = set()
+    for eintrag in derived:
+        if not isinstance(eintrag, dict):
+            raise PlotFehler("Eintrag in `derived` muss ein Objekt sein.")
+        dname = str(eintrag.get("name", "")).strip()
+        if not IDENT_RE.match(dname) or dname in ERLAUBTE_FUNKTIONEN or dname in ERLAUBTE_KONSTANTEN:
+            raise PlotFehler(f"Ungültiger Name in `derived`: {dname!r}")
+        if dname in derived_namen:
+            raise PlotFehler(f"Doppelter Spaltenname in `derived`: {dname!r}")
+        derived_namen.add(dname)
+        ausdruck = eintrag.get("ausdruck")
+        if not isinstance(ausdruck, str) or not ausdruck.strip():
+            raise PlotFehler(f"`derived[{dname}].ausdruck` darf nicht leer sein.")
+        if eintrag.get("einheit") is not None:
+            pruefe_einheit_sicher(str(eintrag["einheit"]), f"derived.{dname}.einheit")
+
+    type_b = spec.get("type_b") or []
+    if not isinstance(type_b, list):
+        raise PlotFehler("`type_b` muss eine Liste sein.")
+    for eintrag in type_b:
+        if not isinstance(eintrag, dict):
+            raise PlotFehler("Eintrag in `type_b` muss ein Objekt sein.")
+        sp = str(eintrag.get("spalte", "")).strip()
+        gr = str(eintrag.get("grund", "")).strip()
+        if not sp:
+            raise PlotFehler("`type_b.spalte` darf nicht leer sein.")
+        if not gr:
+            raise PlotFehler(f"`type_b` für Spalte `{sp}` erfordert eine nicht-leere Begründung (`grund`).")
+        rel = eintrag.get("relativ")
+        abs_v = eintrag.get("absolut")
+        hat_pos = False
+        for key, val in (("relativ", rel), ("absolut", abs_v)):
+            if val is not None:
+                if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val) or val < 0:
+                    raise PlotFehler(f"`type_b.{key}` für `{sp}` muss endlich und >= 0 sein: {val!r}")
+                if val > 0:
+                    hat_pos = True
+        if not hat_pos:
+            raise PlotFehler(f"`type_b` für `{sp}` benötigt mindestens ein positives `relativ` oder `absolut`.")
+        if eintrag.get("einheit") is not None:
+            pruefe_einheit_sicher(str(eintrag["einheit"]), f"type_b.{sp}.einheit")
+
+    vorlaeufer = spec.get("vorlaeufer_fits") or []
+    if not isinstance(vorlaeufer, list):
+        raise PlotFehler("`vorlaeufer_fits` muss eine Liste sein.")
+    vf_namen: set[str] = set()
+    for vf in vorlaeufer:
+        if not isinstance(vf, dict):
+            raise PlotFehler("Eintrag in `vorlaeufer_fits` muss ein Objekt sein.")
+        vname = str(vf.get("name", "")).strip()
+        if not IDENT_RE.match(vname):
+            raise PlotFehler(f"Ungültiger Name in `vorlaeufer_fits`: {vname!r}")
+        if vname in vf_namen:
+            raise PlotFehler(f"Doppelter Name in `vorlaeufer_fits`: {vname!r}")
+        vf_namen.add(vname)
+        pruefe_rohdatei_pfad(vf.get("rohdatei", ""))
+        _validiere_import_optionen(vf.get("import"))
+        vsp = vf.get("spalten")
+        if not isinstance(vsp, dict) or not str(vsp.get("x", "")).strip() or not str(vsp.get("y") or "").strip():
+            raise PlotFehler(f"`vorlaeufer_fits[{vname}]` benötigt `spalten.x` und `spalten.y`.")
+        vmod = vf.get("modell")
+        if vmod not in ERLAUBTE_FIT_MODELLE:
+            raise PlotFehler(f"Unzulässiges Fit-Modell in `vorlaeufer_fits[{vname}]`: {vmod!r}")
+        if vf.get("x_einheit") is not None:
+            pruefe_einheit_sicher(str(vf["x_einheit"]), f"vorlaeufer_fits.{vname}.x_einheit")
+        if vf.get("y_einheit") is not None:
+            pruefe_einheit_sicher(str(vf["y_einheit"]), f"vorlaeufer_fits.{vname}.y_einheit")
+
+
+# ---------------------------------------------------------------------------
+# Units & Dimensionality Gate (Pint + pure-Python fallback)
+# ---------------------------------------------------------------------------
+
+def _normiere_einheit_token(einheit: str) -> str:
+    s = (einheit or "").strip()
+    if s.startswith("[") and s.endswith("]"):
+        s = s[1:-1].strip()
+    elif s.startswith("(") and s.endswith(")"):
+        s = s[1:-1].strip()
+    s = s.replace("°C", "degC").replace("°F", "degF").replace("µ", "u").replace("μ", "u")
+    if s == "°":
+        s = "deg"
+    return s
+
 
 def pruefe_einheit_ausdruck(einheit: str, ureg: Any = None) -> None:
     """Validates a single unit string with Pint (rejects incompatible sums like `m + s`)."""
-    e = (einheit or "").strip()
+    e = _normiere_einheit_token(einheit)
     if not e or e in ("1", "dimensionless", "-"):
         return
     if "+" in e:
-        # Pint cannot add incompatible dimensions; split terms and verify pairwise compatibility.
         teile = [t.strip() for t in e.split("+")]
         if any(not t for t in teile):
             raise PlotFehler(f"Ungültiger Einheiten-Ausdruck: {e!r}")
@@ -325,8 +501,8 @@ def pruefe_einheit_ausdruck(einheit: str, ureg: Any = None) -> None:
 
 def pruefe_einheiten_kompatibel(einheit_a: str, einheit_b: str, ureg: Any = None) -> None:
     """Checks dimensional compatibility via Pint, handling degC/delta_degC and deg/rad."""
-    a = (einheit_a or "").strip()
-    b = (einheit_b or "").strip()
+    a = _normiere_einheit_token(einheit_a)
+    b = _normiere_einheit_token(einheit_b)
     if not a and not b:
         return
     if a in ("1", "dimensionless", "-"):
@@ -354,6 +530,10 @@ def pruefe_einheiten_kompatibel(einheit_a: str, einheit_b: str, ureg: Any = None
             return
         if {a, b} == {"delta_degC", "K"}:
             return
+        da = _parse_dim_fallback(a)
+        db = _parse_dim_fallback(b)
+        if da.offset == db.offset and da.exp == db.exp:
+            return
         raise PlotFehler(f"Inkompatible Einheiten: {einheit_a!r} vs. {einheit_b!r}")
 
     try:
@@ -366,6 +546,1244 @@ def pruefe_einheiten_kompatibel(einheit_a: str, einheit_b: str, ureg: Any = None
     except Exception as exc:
         raise PlotFehler(f"Einheitenprüfung fehlgeschlagen ({einheit_a!r} vs. {einheit_b!r}): {exc}") from exc
 
+
+class _Dim:
+    """Compact dimensional algebra fallback used when Pint is not installed."""
+
+    _BASIS_MAP: dict[str, dict[str, float]] = {
+        "m": {"L": 1.0}, "cm": {"L": 1.0}, "mm": {"L": 1.0}, "um": {"L": 1.0}, "nm": {"L": 1.0}, "km": {"L": 1.0},
+        "s": {"T": 1.0}, "ms": {"T": 1.0}, "us": {"T": 1.0}, "ns": {"T": 1.0}, "min": {"T": 1.0}, "h": {"T": 1.0},
+        "kg": {"M": 1.0}, "g": {"M": 1.0}, "mg": {"M": 1.0},
+        "K": {"Th": 1.0}, "delta_degC": {"Th": 1.0}, "delta_degF": {"Th": 1.0},
+        "A": {"I": 1.0}, "mA": {"I": 1.0}, "uA": {"I": 1.0},
+        "V": {"M": 1.0, "L": 2.0, "T": -3.0, "I": -1.0},
+        "mV": {"M": 1.0, "L": 2.0, "T": -3.0, "I": -1.0},
+        "kV": {"M": 1.0, "L": 2.0, "T": -3.0, "I": -1.0},
+        "Hz": {"T": -1.0}, "kHz": {"T": -1.0}, "MHz": {"T": -1.0}, "GHz": {"T": -1.0},
+        "N": {"M": 1.0, "L": 1.0, "T": -2.0},
+        "J": {"M": 1.0, "L": 2.0, "T": -2.0},
+        "W": {"M": 1.0, "L": 2.0, "T": -3.0},
+        "Ohm": {"M": 1.0, "L": 2.0, "T": -3.0, "I": -2.0},
+        "rad": {"Ang": 1.0}, "deg": {"Ang": 1.0}, "degree": {"Ang": 1.0}, "radian": {"Ang": 1.0},
+    }
+
+    def __init__(self, exp: dict[str, float], offset: str | None = None, name: str = "") -> None:
+        self.exp = {k: v for k, v in exp.items() if abs(v) > 1e-12}
+        self.offset = offset
+        self.name = name
+
+    def ist_dimensionslos(self) -> bool:
+        return self.offset is None and not self.exp
+
+    def ist_winkel(self) -> bool:
+        return self.offset is None and self.exp == {"Ang": 1.0}
+
+    def als_einheit_str(self) -> str:
+        if self.offset:
+            return self.offset
+        if self.name:
+            return self.name
+        if not self.exp:
+            return ""
+        if self.exp == {"Th": 1.0}:
+            return "K"
+        if self.exp == {"Th": -1.0}:
+            return "1/K"
+        sym = {"L": "m", "T": "s", "M": "kg", "Th": "K", "I": "A", "Ang": "rad"}
+        teile = []
+        for k, v in sorted(self.exp.items()):
+            s = sym.get(k, k)
+            if abs(v - 1.0) < 1e-12:
+                teile.append(s)
+            elif abs(v - round(v)) < 1e-12:
+                teile.append(f"{s}^{int(round(v))}")
+            else:
+                teile.append(f"{s}^{v:g}")
+        return "*".join(teile)
+
+
+def _parse_dim_fallback(einheit: str) -> _Dim:
+    s = _normiere_einheit_token(einheit)
+    if not s or s in ("1", "dimensionless", "-"):
+        return _Dim({})
+    if s in ("degC", "celsius"):
+        return _Dim({"Th": 1.0}, offset="degC", name="degC")
+    if s in ("degF", "fahrenheit"):
+        return _Dim({"Th": 1.0}, offset="degF", name="degF")
+    if s in _Dim._BASIS_MAP:
+        return _Dim(dict(_Dim._BASIS_MAP[s]), name=s)
+
+    # Parse simple products/quotients/powers like `m/s^2` or `1/K`.
+    exp: dict[str, float] = {}
+    sign = 1.0
+    pos = 0
+    tokens = re.split(r"([*/])", s)
+    for tok in tokens:
+        tok = tok.strip()
+        if not tok:
+            continue
+        if tok == "*":
+            sign = 1.0
+            continue
+        if tok == "/":
+            sign = -1.0
+            continue
+        if tok == "1":
+            continue
+        if "^" in tok:
+            base, p_str = tok.split("^", 1)
+            power = float(p_str)
+        else:
+            base, power = tok, 1.0
+        base = base.strip()
+        if base in _Dim._BASIS_MAP:
+            for k, v in _Dim._BASIS_MAP[base].items():
+                exp[k] = exp.get(k, 0.0) + sign * power * v
+        else:
+            exp[base] = exp.get(base, 0.0) + sign * power
+        pos += 1
+    return _Dim(exp, name=s)
+
+
+# ---------------------------------------------------------------------------
+# Tolerant Lab Importer (CSV, TSV, TXT, XLSX) & 8-Row Preview
+# ---------------------------------------------------------------------------
+
+def _dekodiere_text(raw: bytes) -> tuple[str, str]:
+    if raw.startswith(b"\xef\xbb\xbf"):
+        try:
+            return raw[3:].decode("utf-8"), "utf-8"
+        except UnicodeDecodeError:
+            return raw[3:].decode("latin-1"), "latin-1"
+    try:
+        return raw.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        return raw.decode("latin-1"), "latin-1"
+
+
+def _spalten_buchstaben_zu_index(ref: str) -> int:
+    m = CELL_REF_RE.match(ref)
+    if not m:
+        return 0
+    idx = 0
+    for ch in m.group(1).upper():
+        idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return idx - 1
+
+
+def _lese_zip_xml_begrenzt(zf: zipfile.ZipFile, name: str) -> bytes:
+    info = zf.getinfo(name)
+    if info.file_size > MAX_XLSX_XML_BYTES:
+        raise PlotFehler(f"XLSX-Eintrag `{name}` überschreitet das Größenlimit ({MAX_XLSX_XML_BYTES} Bytes).")
+    with zf.open(info, "r") as stream:
+        data = stream.read(MAX_XLSX_XML_BYTES + 1)
+    if len(data) > MAX_XLSX_XML_BYTES:
+        raise PlotFehler(f"XLSX-Eintrag `{name}` überschreitet das Größenlimit.")
+    return data
+
+
+def _lese_xlsx_matrix_stdlib(pfad: Path, blatt: str | None = None) -> tuple[list[str], str, list[list[str]]]:
+    try:
+        zf = zipfile.ZipFile(pfad, "r")
+    except zipfile.BadZipFile as exc:
+        raise PlotFehler(f"Ungültige XLSX-Datei {pfad.name!r}: {exc}") from exc
+
+    with zf:
+        wb_xml = _lese_zip_xml_begrenzt(zf, "xl/workbook.xml")
+        wb_root = ET.fromstring(wb_xml)
+        rels_map: dict[str, str] = {}
+        if "xl/_rels/workbook.xml.rels" in zf.namelist():
+            rels_root = ET.fromstring(_lese_zip_xml_begrenzt(zf, "xl/_rels/workbook.xml.rels"))
+            for rel in rels_root:
+                rid = rel.attrib.get("Id")
+                target = rel.attrib.get("Target")
+                if rid and target:
+                    clean = target.lstrip("/")
+                    if not clean.startswith("xl/"):
+                        clean = f"xl/{clean}"
+                    rels_map[rid] = clean
+
+        sheets: list[tuple[str, str]] = []
+        for elem in wb_root.iter():
+            if elem.tag.endswith("}sheet") or elem.tag == "sheet":
+                sname = elem.attrib.get("name", "")
+                rid = None
+                for k, v in elem.attrib.items():
+                    if k.endswith("}id") or k == "r:id":
+                        rid = v
+                        break
+                target = rels_map.get(rid or "", "")
+                if sname and target:
+                    sheets.append((sname, target))
+
+        if not sheets:
+            raise PlotFehler(f"XLSX-Datei {pfad.name!r} enthält keine Tabellenblätter.")
+
+        blaetter = [s[0] for s in sheets]
+        if blatt is not None:
+            treffer = [s for s in sheets if s[0] == blatt]
+            if not treffer:
+                raise PlotFehler(f"Tabellenblatt {blatt!r} nicht gefunden (vorhanden: {blaetter}).")
+            gewaehlt, target_path = treffer[0]
+        else:
+            gewaehlt, target_path = sheets[0]
+
+        shared_strings: list[str] = []
+        if "xl/sharedStrings.xml" in zf.namelist():
+            ss_root = ET.fromstring(_lese_zip_xml_begrenzt(zf, "xl/sharedStrings.xml"))
+            for si in ss_root:
+                if si.tag.endswith("}si") or si.tag == "si":
+                    teile = [t.text or "" for t in si.iter() if t.tag.endswith("}t") or t.tag == "t"]
+                    shared_strings.append("".join(teile))
+
+        if target_path not in zf.namelist():
+            raise PlotFehler(f"Worksheet-XML `{target_path}` in {pfad.name!r} nicht gefunden.")
+
+        ws_root = ET.fromstring(_lese_zip_xml_begrenzt(zf, target_path))
+        zeilen: list[list[str]] = []
+        for row_el in ws_root.iter():
+            if not (row_el.tag.endswith("}row") or row_el.tag == "row"):
+                continue
+            row_cells: dict[int, str] = {}
+            max_col = -1
+            next_col = 0
+            for c_el in row_el:
+                if not (c_el.tag.endswith("}c") or c_el.tag == "c"):
+                    continue
+                ref = c_el.attrib.get("r", "")
+                col_idx = _spalten_buchstaben_zu_index(ref) if ref else next_col
+                next_col = col_idx + 1
+                max_col = max(max_col, col_idx)
+                ctype = c_el.attrib.get("t", "")
+                val = ""
+                if ctype == "inlineStr":
+                    teile = [t.text or "" for t in c_el.iter() if t.tag.endswith("}t") or t.tag == "t"]
+                    val = "".join(teile)
+                else:
+                    v_el = next((ch for ch in c_el if ch.tag.endswith("}v") or ch.tag == "v"), None)
+                    if v_el is not None and v_el.text is not None:
+                        if ctype == "s":
+                            s_idx = int(v_el.text.strip())
+                            val = shared_strings[s_idx] if 0 <= s_idx < len(shared_strings) else ""
+                        else:
+                            val = v_el.text
+                row_cells[col_idx] = val.strip()
+            if max_col >= 0:
+                zeilen.append([row_cells.get(i, "") for i in range(max_col + 1)])
+        return blaetter, gewaehlt, zeilen
+
+
+def _lese_xlsx_matrix(pfad: Path, blatt: str | None = None) -> tuple[list[str], str, list[list[str]]]:
+    try:
+        import openpyxl  # type: ignore
+    except ImportError:
+        return _lese_xlsx_matrix_stdlib(pfad, blatt=blatt)
+
+    wb = openpyxl.load_workbook(pfad, read_only=True, data_only=True)
+    try:
+        blaetter = list(wb.sheetnames)
+        if not blaetter:
+            raise PlotFehler(f"XLSX-Datei {pfad.name!r} enthält keine Tabellenblätter.")
+        if blatt is not None:
+            if blatt not in blaetter:
+                raise PlotFehler(f"Tabellenblatt {blatt!r} nicht gefunden (vorhanden: {blaetter}).")
+            gewaehlt = blatt
+        else:
+            gewaehlt = blaetter[0]
+        ws = wb[gewaehlt]
+        zeilen: list[list[str]] = []
+        for row in ws.iter_rows(values_only=True):
+            zeile = ["" if v is None else str(v).strip() for v in row]
+            if any(zeile):
+                zeilen.append(zeile)
+        return blaetter, gewaehlt, zeilen
+    finally:
+        wb.close()
+
+
+def _parse_zahl(text: str, dezimal: str) -> tuple[float | None, str | None]:
+    roh = text.strip()
+    if not roh:
+        return None, "leer"
+    low = roh.lower()
+    if low in DEFEKT_TOKENS:
+        return None, f"defekt ({roh})"
+    norm = roh
+    if dezimal == ",":
+        if "." in norm and "," in norm:
+            return None, f"mehrdeutiges Zahlenformat ({roh})"
+        norm = norm.replace(",", ".")
+    try:
+        val = float(norm)
+    except ValueError:
+        return None, f"nicht-numerisch ({roh})"
+    if not math.isfinite(val):
+        return None, f"nicht-endlich ({roh})"
+    return val, None
+
+
+def _split_zeile(zeile: str, trenner: str) -> list[str]:
+    if trenner == " ":
+        return zeile.split()
+    return [c.strip() for c in next(csv.reader([zeile], delimiter=trenner))]
+
+
+def _ist_numerische_zeile(zellen: list[str], dezimal: str) -> bool:
+    nicht_leer = [c for c in zellen if c.strip()]
+    if not nicht_leer:
+        return False
+    ok = 0
+    for c in nicht_leer:
+        val, _ = _parse_zahl(c, dezimal)
+        if val is not None:
+            ok += 1
+    return ok > 0 and ok >= (len(nicht_leer) + 1) // 2
+
+
+def _ist_einheiten_zeile(kandidat: list[str], kopf: list[str], dezimal: str) -> bool:
+    if len(kandidat) != len(kopf) or not kandidat:
+        return False
+    if _ist_numerische_zeile(kandidat, dezimal):
+        return False
+    if kandidat == kopf:
+        return False
+    treffer = 0
+    nicht_leer = 0
+    for cell in kandidat:
+        c = cell.strip()
+        if not c:
+            continue
+        nicht_leer += 1
+        if len(c) > 24:
+            return False
+        if (c.startswith("[") and c.endswith("]")) or (c.startswith("(") and c.endswith(")")):
+            treffer += 1
+            continue
+        if any(ch in c for ch in ("/", "^", "°", "µ", "μ", "Ω")):
+            treffer += 1
+            continue
+        if c.lower() in BEKANNTE_EINHEIT_TOKENS:
+            treffer += 1
+    return nicht_leer > 0 and treffer >= (nicht_leer + 1) // 2
+
+
+def _extrahiere_einheit_aus_kopf(name: str) -> str | None:
+    m = re.search(r"[\[(]([^\]()]{1,24})[\])]\s*$", name.strip())
+    if m:
+        return m.group(1).strip() or None
+    return None
+
+
+def _erkenne_text_layout(
+    zeilen_mit_nr: list[tuple[int, str]],
+    trenner_override: str | None,
+    dezimal_override: str | None,
+    skip_override: int | None,
+) -> tuple[str, str, int, list[list[str]]]:
+    kandidaten_trenner = [trenner_override] if trenner_override else [";", "\t", ",", " "]
+    sample = zeilen_mit_nr[: min(len(zeilen_mit_nr), MAX_METADATEN_ZEILEN + 25)]
+
+    bester_score: tuple[int, int, int] = (-1, -1, -1)
+    beste_wahl: tuple[str, str, int] | None = None
+
+    for tr in kandidaten_trenner:
+        dez_liste = [dezimal_override] if dezimal_override else (["."] if tr == "," else [".", ","])
+        gesplittet = [_split_zeile(z, tr) for _, z in sample]
+        for dez in dez_liste:
+            start_min = skip_override if skip_override is not None else 0
+            start_max = min(len(gesplittet), (skip_override + 3) if skip_override is not None else (MAX_METADATEN_ZEILEN + 3))
+            for r in range(start_min, start_max):
+                row = gesplittet[r]
+                ncols = len(row)
+                if ncols == 0 or not _ist_numerische_zeile(row, dez):
+                    continue
+                # Count consecutive/near-consecutive numeric rows with the same column count.
+                passend = 0
+                komma_hits = 0
+                for j in range(r, len(gesplittet)):
+                    if len(gesplittet[j]) == ncols and _ist_numerische_zeile(gesplittet[j], dez):
+                        passend += 1
+                        if dez == ",":
+                            komma_hits += sum(1 for c in gesplittet[j] if "," in c)
+                if passend == 0:
+                    continue
+                # Prefer >=2 columns, more matching numeric rows, and explicit decimal commas when `,` is chosen.
+                multi_col = 1 if ncols >= 2 else 0
+                score = (multi_col, passend * ncols + (2 if komma_hits > 0 else 0), -r)
+                if score > bester_score:
+                    bester_score = score
+                    beste_wahl = (tr, dez, r)
+
+    if beste_wahl is None:
+        tr = trenner_override or (";" if any(";" in z for _, z in sample) else ",")
+        dez = dezimal_override or "."
+        r = skip_override or 0
+        alle = [_split_zeile(z, tr) for _, z in zeilen_mit_nr]
+        return tr, dez, r, alle
+
+    tr, dez, first_data_idx = beste_wahl
+    alle = [_split_zeile(z, tr) for _, z in zeilen_mit_nr]
+    return tr, dez, first_data_idx, alle
+
+
+def analysiere_tabelle(
+    pfad: Path,
+    import_opt: dict[str, Any] | None = None,
+    trennzeichen: str | None = None,
+    kommentar: str = "#",
+) -> dict[str, Any]:
+    """Tolerant lab table importer (CSV/TSV/TXT/XLSX) with auto-detection and defective-cell reporting."""
+    opt = import_opt or {}
+    tr_override = opt.get("trenner") or trennzeichen
+    dez_override = opt.get("dezimal")
+    skip_override = opt.get("ueberspringe_zeilen")
+    blatt_opt = opt.get("blatt")
+
+    blaetter: list[str] = []
+    gewaehltes_blatt: str | None = None
+
+    if pfad.suffix.lower() == ".xlsx":
+        blaetter, gewaehltes_blatt, matrix = _lese_xlsx_matrix(pfad, blatt=blatt_opt)
+        if not matrix:
+            raise PlotFehler(f"Excel-Datei {pfad.name!r} enthält keine Zeilen.")
+        encoding = "xlsx"
+        trenner = "xlsx"
+        zeilen_nr = list(range(1, len(matrix) + 1))
+        # Detect decimal separator and first numeric row in XLSX matrix.
+        dez_liste = [dez_override] if dez_override else [".", ","]
+        best_dez = dez_liste[0]
+        first_data_idx = 0
+        bester = (-1, -1)
+        start_min = skip_override or 0
+        start_max = min(len(matrix), (skip_override + 3) if skip_override is not None else (MAX_METADATEN_ZEILEN + 3))
+        for dez in dez_liste:
+            for r in range(start_min, start_max):
+                if _ist_numerische_zeile(matrix[r], dez):
+                    ncols = len(matrix[r])
+                    passend = sum(
+                        1 for j in range(r, min(len(matrix), r + 25))
+                        if len(matrix[j]) == ncols and _ist_numerische_zeile(matrix[j], dez)
+                    )
+                    komma_bonus = 1 if (dez == "," and any("," in c for c in matrix[r])) else 0
+                    score = (passend * ncols + komma_bonus, -r)
+                    if score > bester:
+                        bester = score
+                        best_dez = dez
+                        first_data_idx = r
+        dezimal = best_dez
+        alle_zeilen = matrix
+    else:
+        raw = pfad.read_bytes()
+        text, encoding = _dekodiere_text(raw)
+        zeilen_mit_nr: list[tuple[int, str]] = []
+        for idx_1, zeile in enumerate(text.splitlines(), start=1):
+            s = zeile.strip()
+            if not s:
+                continue
+            if kommentar and s.startswith(kommentar):
+                continue
+            zeilen_mit_nr.append((idx_1, s))
+        if not zeilen_mit_nr:
+            raise PlotFehler(f"Rohdatei {pfad.name!r} enthält keine Datenzeilen.")
+        trenner, dezimal, first_data_idx, alle_zeilen = _erkenne_text_layout(
+            zeilen_mit_nr, tr_override, dez_override, skip_override
+        )
+        zeilen_nr = [nr for nr, _ in zeilen_mit_nr]
+
+    ncols = len(alle_zeilen[first_data_idx]) if first_data_idx < len(alle_zeilen) else len(alle_zeilen[0])
+    einheiten: list[str | None] = [None] * ncols
+    uebersprungen = first_data_idx
+
+    if first_data_idx >= 2 and len(alle_zeilen[first_data_idx - 1]) == ncols and len(alle_zeilen[first_data_idx - 2]) == ncols and _ist_einheiten_zeile(alle_zeilen[first_data_idx - 1], alle_zeilen[first_data_idx - 2], dezimal):
+        kopf = [c.strip() or f"col_{i}" for i, c in enumerate(alle_zeilen[first_data_idx - 2])]
+        einheiten = [c.strip() or None for c in alle_zeilen[first_data_idx - 1]]
+        uebersprungen = first_data_idx - 2
+    elif first_data_idx >= 1 and len(alle_zeilen[first_data_idx - 1]) == ncols and not _ist_numerische_zeile(alle_zeilen[first_data_idx - 1], dezimal):
+        kopf = [c.strip() or f"col_{i}" for i, c in enumerate(alle_zeilen[first_data_idx - 1])]
+        einheiten = [_extrahiere_einheit_aus_kopf(c) for c in kopf]
+        uebersprungen = first_data_idx - 1
+    else:
+        kopf = [str(i) for i in range(ncols)]
+        uebersprungen = first_data_idx
+
+    daten: list[list[float]] = []
+    roh_vorschau: list[list[str]] = []
+    problem_zellen: list[dict[str, Any]] = []
+    stats_n = [0] * ncols
+    stats_defekt = [0] * ncols
+    stats_min: list[float | None] = [None] * ncols
+    stats_max: list[float | None] = [None] * ncols
+
+    for rel_i in range(first_data_idx, len(alle_zeilen)):
+        row = alle_zeilen[rel_i]
+        orig_zeile = zeilen_nr[rel_i]
+        # Pad short rows so missing trailing cells are counted as defective instead of crashing.
+        padded = list(row[:ncols]) + [""] * max(0, ncols - len(row))
+        if len(roh_vorschau) < VORSCHAU_ZEILEN:
+            roh_vorschau.append(padded)
+        num_row: list[float] = []
+        for col_i in range(ncols):
+            val, grund = _parse_zahl(padded[col_i], dezimal)
+            if val is None:
+                num_row.append(float("nan"))
+                stats_defekt[col_i] += 1
+                problem_zellen.append(
+                    {
+                        "zeile": orig_zeile,
+                        "spalte": kopf[col_i],
+                        "wert": padded[col_i],
+                        "grund": grund or "defekt",
+                    }
+                )
+            else:
+                num_row.append(val)
+                stats_n[col_i] += 1
+                if stats_min[col_i] is None or val < stats_min[col_i]:
+                    stats_min[col_i] = val
+                if stats_max[col_i] is None or val > stats_max[col_i]:
+                    stats_max[col_i] = val
+        daten.append(num_row)
+
+    if not daten or all(n == 0 for n in stats_n):
+        raise PlotFehler(f"Rohdatei {pfad.name!r} enthält keine numerischen Zeilen.")
+
+    statistik = [
+        {
+            "spalte": kopf[i],
+            "n": stats_n[i],
+            "min": stats_min[i],
+            "max": stats_max[i],
+            "defekt": stats_defekt[i],
+        }
+        for i in range(ncols)
+    ]
+
+    return {
+        "trenner": trenner,
+        "dezimalzeichen": dezimal,
+        "encoding": encoding,
+        "uebersprungene_zeilen": uebersprungen,
+        "spalten": kopf,
+        "einheiten": einheiten,
+        "blaetter": blaetter,
+        "gewaehltes_blatt": gewaehltes_blatt,
+        "zeilen": roh_vorschau,
+        "problem_zellen": problem_zellen,
+        "statistik": statistik,
+        "gesamt_zeilen": len(daten),
+        "daten": daten,
+    }
+
+
+def daten_vorschau(pfad: Path, blatt: str | None = None) -> dict[str, Any]:
+    """Returns the 8-row preview structure without the full numeric matrix."""
+    info = analysiere_tabelle(pfad, import_opt={"blatt": blatt} if blatt else None)
+    info.pop("daten", None)
+    return info
+
+
+def lade_tabelle(
+    pfad: Path,
+    trennzeichen: str | None = None,
+    kommentar: str = "#",
+    import_opt: dict[str, Any] | None = None,
+) -> tuple[list[str], list[list[float]]]:
+    """Backwards-compatible table loader delegating to `analysiere_tabelle`."""
+    info = analysiere_tabelle(pfad, import_opt=import_opt, trennzeichen=trennzeichen, kommentar=kommentar)
+    return info["spalten"], info["daten"]
+
+
+def spalte_extrahieren(kopf: list[str], daten: list[list[float]], name: str) -> list[float]:
+    if name in kopf:
+        idx = kopf.index(name)
+    elif name.isdigit() and int(name) < len(kopf):
+        idx = int(name)
+    else:
+        raise PlotFehler(f"Spalte {name!r} nicht in Rohdaten gefunden (vorhanden: {kopf}).")
+    return [row[idx] for row in daten]
+
+
+# ---------------------------------------------------------------------------
+# Strict AST-Whitelist Formula DAG, Dimensional Gate & Covariance / Type-A/B
+# ---------------------------------------------------------------------------
+
+def _ref_platzhalter(fit_name: str, param_name: str) -> str:
+    return f"__ref__{fit_name}__{param_name.lower()}"
+
+
+def parse_formel_ast(
+    ausdruck: str,
+    bekannte_variablen: set[str],
+    bekannte_refs: set[tuple[str, str]],
+) -> tuple[ast.Expression, set[str], set[tuple[str, str]]]:
+    """Strictly parses a declarative formula without eval/exec/compile using an AST whitelist."""
+    if not isinstance(ausdruck, str) or not ausdruck.strip():
+        raise PlotFehler("Formelausdruck darf nicht leer sein.")
+    if any(c in ausdruck for c in ("\n", "\r", "\0", ";")):
+        raise PlotFehler(f"Unzulässige Steuerzeichen im Formelausdruck: {ausdruck!r}")
+    if "__" in ausdruck:
+        raise PlotFehler(f"Doppelte Unterstriche (`__`) sind in Formelausdrücken verboten: {ausdruck!r}")
+
+    refs_gefunden: set[tuple[str, str]] = set()
+    ref_map: dict[str, tuple[str, str]] = {}
+
+    def _ersetze_ref(m: re.Match[str]) -> str:
+        fit_n, param_n = m.group(1), m.group(2).lower()
+        key = (fit_n, param_n)
+        if key not in bekannte_refs:
+            raise PlotFehler(f"Unbekannte Fit-Referenz `@{fit_n}.{m.group(2)}` im Ausdruck.")
+        ph = _ref_platzhalter(fit_n, param_n)
+        refs_gefunden.add(key)
+        ref_map[ph] = key
+        return ph
+
+    norm = REF_RE.sub(_ersetze_ref, ausdruck.strip())
+    if "@" in norm:
+        raise PlotFehler(f"Ungültige `@`-Referenz im Ausdruck: {ausdruck!r}")
+
+    try:
+        tree = ast.parse(norm, mode="eval")
+    except SyntaxError as exc:
+        raise PlotFehler(f"Syntaxfehler im Formelausdruck {ausdruck!r}: {exc.msg}") from exc
+
+    abhaengigkeiten: set[str] = set()
+
+    def _pruefe(node: ast.AST) -> None:
+        if isinstance(node, ast.Expression):
+            _pruefe(node.body)
+        elif isinstance(node, ast.BinOp):
+            if not isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow)):
+                raise PlotFehler(f"Unzulässiger Operator im Ausdruck: {type(node.op).__name__}")
+            _pruefe(node.left)
+            _pruefe(node.right)
+        elif isinstance(node, ast.UnaryOp):
+            if not isinstance(node.op, (ast.UAdd, ast.USub)):
+                raise PlotFehler(f"Unzulässiger unärer Operator: {type(node.op).__name__}")
+            _pruefe(node.operand)
+        elif isinstance(node, ast.Constant):
+            if isinstance(node.value, bool) or not isinstance(node.value, (int, float)) or not math.isfinite(node.value):
+                raise PlotFehler(f"Nur endliche Zahlenkonstanten sind erlaubt (bekam {node.value!r}).")
+        elif isinstance(node, ast.Name):
+            if not isinstance(node.ctx, ast.Load):
+                raise PlotFehler("Zuweisungen sind in Formeln verboten.")
+            if node.id in ref_map or node.id in ERLAUBTE_KONSTANTEN:
+                return
+            if node.id in bekannte_variablen:
+                abhaengigkeiten.add(node.id)
+                return
+            raise PlotFehler(f"Unbekannte Variable `{node.id}` im Ausdruck {ausdruck!r}.")
+        elif isinstance(node, ast.Call):
+            if not isinstance(node.func, ast.Name) or node.func.id not in ERLAUBTE_FUNKTIONEN:
+                fname = getattr(node.func, "id", type(node.func).__name__)
+                raise PlotFehler(f"Funktionsaufruf `{fname}` ist außerhalb der Whitelist und verboten.")
+            if len(node.args) != 1 or node.keywords:
+                raise PlotFehler(f"Funktion `{node.func.id}` erwartet genau ein Positionsargument.")
+            _pruefe(node.args[0])
+        else:
+            raise PlotFehler(f"Unzulässiges AST-Konstrukt im Formelausdruck: {type(node).__name__}")
+
+    _pruefe(tree)
+    return tree, abhaengigkeiten, refs_gefunden
+
+
+def sortiere_dag_topologisch(
+    derived: list[dict[str, Any]],
+    basis_spalten: set[str],
+    bekannte_refs: set[tuple[str, str]],
+) -> list[tuple[dict[str, Any], ast.Expression, set[str], set[tuple[str, str]]]]:
+    """Topologically sorts `derived` nodes and rejects cycles deterministically."""
+    derived_namen = [str(d["name"]).strip() for d in derived]
+    alle_vars = set(basis_spalten) | set(derived_namen)
+    derived_set = set(derived_namen)
+
+    geparst: dict[str, tuple[dict[str, Any], ast.Expression, set[str], set[tuple[str, str]]]] = {}
+    in_degree: dict[str, int] = {n: 0 for n in derived_namen}
+    nachfolger: dict[str, list[str]] = {n: [] for n in derived_namen}
+
+    for eintrag in derived:
+        name = str(eintrag["name"]).strip()
+        tree, deps, refs = parse_formel_ast(eintrag["ausdruck"], alle_vars, bekannte_refs)
+        geparst[name] = (eintrag, tree, deps, refs)
+        for dep in deps:
+            if dep in derived_set:
+                in_degree[name] += 1
+                nachfolger[dep].append(name)
+
+    warteschlange = [n for n in derived_namen if in_degree[n] == 0]
+    sortiert: list[str] = []
+    while warteschlange:
+        aktuell = warteschlange.pop(0)
+        sortiert.append(aktuell)
+        for nf in nachfolger[aktuell]:
+            in_degree[nf] -= 1
+            if in_degree[nf] == 0:
+                warteschlange.append(nf)
+
+    if len(sortiert) != len(derived_namen):
+        zyklus = [n for n in derived_namen if n not in sortiert]
+        raise PlotFehler(f"Zyklus im Formel-DAG erkannt (betroffene Knoten: {', '.join(zyklus)}).")
+
+    return [geparst[n] for n in sortiert]
+
+
+def _eval_dim_ast_pint(node: ast.AST, env: dict[str, Any], ureg: Any) -> Any:
+    if isinstance(node, ast.Expression):
+        return _eval_dim_ast_pint(node.body, env, ureg)
+    if isinstance(node, ast.Constant):
+        return ureg.Quantity(float(node.value), "dimensionless")
+    if isinstance(node, ast.Name):
+        if node.id in ERLAUBTE_KONSTANTEN:
+            return ureg.Quantity(ERLAUBTE_KONSTANTEN[node.id], "dimensionless")
+        return env[node.id]
+    if isinstance(node, ast.UnaryOp):
+        v = _eval_dim_ast_pint(node.operand, env, ureg)
+        return +v if isinstance(node.op, ast.UAdd) else -v
+    if isinstance(node, ast.BinOp):
+        l = _eval_dim_ast_pint(node.left, env, ureg)
+        r = _eval_dim_ast_pint(node.right, env, ureg)
+        try:
+            if isinstance(node.op, ast.Add):
+                return l + r
+            if isinstance(node.op, ast.Sub):
+                return l - r
+            if isinstance(node.op, ast.Mult):
+                return l * r
+            if isinstance(node.op, ast.Div):
+                return l / r
+            if isinstance(node.op, ast.Pow):
+                if not r.dimensionless:
+                    raise PlotFehler("Exponent muss dimensionslos sein.")
+                return l ** float(r.magnitude)
+        except PlotFehler:
+            raise
+        except Exception as exc:
+            raise PlotFehler(f"Dimensionsfehler im Formel-DAG: {exc}") from exc
+    if isinstance(node, ast.Call):
+        fn = node.func.id  # type: ignore[attr-defined]
+        arg = _eval_dim_ast_pint(node.args[0], env, ureg)
+        try:
+            if fn in ("sin", "cos", "tan"):
+                if not (arg.dimensionless or arg.is_compatible_with("rad")):
+                    raise PlotFehler(f"Funktion `{fn}` erwartet Winkel (rad/deg) oder dimensionslose Größe.")
+                return ureg.Quantity(1.0, "dimensionless")
+            if fn in ("exp", "log", "log10"):
+                if not arg.dimensionless:
+                    raise PlotFehler(f"Funktion `{fn}` erwartet eine dimensionslose Größe.")
+                return ureg.Quantity(1.0, "dimensionless")
+            if fn == "sqrt":
+                return arg ** 0.5
+            if fn == "abs":
+                return abs(arg)
+        except PlotFehler:
+            raise
+        except Exception as exc:
+            raise PlotFehler(f"Dimensionsfehler bei `{fn}`: {exc}") from exc
+    raise PlotFehler("Unbekannter AST-Knoten bei der Dimensionsprüfung.")
+
+
+def _eval_dim_ast_fallback(node: ast.AST, env: dict[str, _Dim]) -> _Dim:
+    if isinstance(node, ast.Expression):
+        return _eval_dim_ast_fallback(node.body, env)
+    if isinstance(node, ast.Constant):
+        return _Dim({})
+    if isinstance(node, ast.Name):
+        if node.id in ERLAUBTE_KONSTANTEN:
+            return _Dim({})
+        return env[node.id]
+    if isinstance(node, ast.UnaryOp):
+        v = _eval_dim_ast_fallback(node.operand, env)
+        if v.offset is not None and isinstance(node.op, ast.USub):
+            raise PlotFehler(f"Negation einer Offset-Temperatur ({v.offset}) ist unzulässig.")
+        return v
+    if isinstance(node, ast.BinOp):
+        l = _eval_dim_ast_fallback(node.left, env)
+        r = _eval_dim_ast_fallback(node.right, env)
+        if isinstance(node.op, ast.Add):
+            if l.offset and r.offset:
+                raise PlotFehler(f"Addition zweier Offset-Temperaturen ({l.offset} + {r.offset}) ist unzulässig.")
+            if l.exp != r.exp:
+                raise PlotFehler(f"Inkompatible Einheiten bei Addition: {l.als_einheit_str()!r} + {r.als_einheit_str()!r}")
+            return _Dim(dict(l.exp), offset=l.offset or r.offset)
+        if isinstance(node.op, ast.Sub):
+            if l.offset and r.offset:
+                if l.offset != r.offset:
+                    raise PlotFehler(f"Unterschiedliche Offset-Temperaturen: {l.offset} - {r.offset}")
+                return _Dim({"Th": 1.0}, offset=None, name=f"delta_{l.offset}")
+            if l.exp != r.exp:
+                raise PlotFehler(f"Inkompatible Einheiten bei Subtraktion: {l.als_einheit_str()!r} - {r.als_einheit_str()!r}")
+            return _Dim(dict(l.exp), offset=l.offset)
+        if isinstance(node.op, ast.Mult):
+            if l.offset or r.offset:
+                raise PlotFehler("Multiplikation mit Offset-Temperatur (degC/degF) ist unzulässig; bitte zuerst in K umrechnen.")
+            out = dict(l.exp)
+            for k, v in r.exp.items():
+                out[k] = out.get(k, 0.0) + v
+            return _Dim(out)
+        if isinstance(node.op, ast.Div):
+            if l.offset or r.offset:
+                raise PlotFehler("Division mit Offset-Temperatur (degC/degF) ist unzulässig; bitte zuerst in K umrechnen.")
+            out = dict(l.exp)
+            for k, v in r.exp.items():
+                out[k] = out.get(k, 0.0) - v
+            return _Dim(out)
+        if isinstance(node.op, ast.Pow):
+            if not r.ist_dimensionslos():
+                raise PlotFehler("Exponent muss dimensionslos sein.")
+            if l.offset:
+                raise PlotFehler("Potenzierung einer Offset-Temperatur (degC/degF) ist unzulässig.")
+            if not isinstance(node.right, ast.Constant):
+                raise PlotFehler("Exponent mit Einheit muss eine Konstante sein.")
+            p = float(node.right.value)  # type: ignore[arg-type]
+            return _Dim({k: v * p for k, v in l.exp.items()})
+    if isinstance(node, ast.Call):
+        fn = node.func.id  # type: ignore[attr-defined]
+        arg = _eval_dim_ast_fallback(node.args[0], env)
+        if fn in ("sin", "cos", "tan"):
+            if not (arg.ist_dimensionslos() or arg.ist_winkel()):
+                raise PlotFehler(f"Funktion `{fn}` erwartet Winkel (rad/deg) oder dimensionslose Größe.")
+            return _Dim({})
+        if fn in ("exp", "log", "log10"):
+            if not arg.ist_dimensionslos():
+                raise PlotFehler(f"Funktion `{fn}` erwartet eine dimensionslose Größe.")
+            return _Dim({})
+        if fn == "sqrt":
+            if arg.offset:
+                raise PlotFehler("`sqrt` auf Offset-Temperatur ist unzulässig.")
+            return _Dim({k: v * 0.5 for k, v in arg.exp.items()})
+        if fn == "abs":
+            return arg
+    raise PlotFehler("Unbekannter AST-Knoten bei der Dimensionsprüfung.")
+
+
+def pruefe_dag_dimensionen(
+    sortiert: list[tuple[dict[str, Any], ast.Expression, set[str], set[tuple[str, str]]]],
+    spalten_einheiten: dict[str, str],
+    ref_einheiten: dict[tuple[str, str], str] | None = None,
+    ureg: Any = None,
+) -> dict[str, str]:
+    """Validates dimensional consistency across the entire DAG and returns resolved units."""
+    ref_einh = ref_einheiten or {}
+    ergebnis_einheiten = dict(spalten_einheiten)
+
+    if ureg is not None:
+        env: dict[str, Any] = {}
+        # Use distinct finite probe values so `T2 - T1` never cancels to 0.
+        for idx, (col, einh) in enumerate(spalten_einheiten.items(), start=1):
+            norm = _normiere_einheit_token(einh)
+            env[col] = ureg.Quantity(10.0 + idx * 3.0, norm if norm else "dimensionless")
+        for idx, ((fn, pn), einh) in enumerate(ref_einh.items(), start=1):
+            norm = _normiere_einheit_token(einh)
+            env[_ref_platzhalter(fn, pn)] = ureg.Quantity(2.0 + idx, norm if norm else "dimensionless")
+
+        for eintrag, tree, _, _ in sortiert:
+            name = str(eintrag["name"]).strip()
+            q = _eval_dim_ast_pint(tree, env, ureg)
+            berechnet = "" if q.dimensionless else f"{q.units:~P}".replace(" ", "")
+            # Pint pretty-prints `Δ°C` for delta_degC; normalize to ASCII Pint token.
+            berechnet_str = "" if q.dimensionless else str(q.units)
+            if berechnet_str == "delta_degree_Celsius":
+                berechnet_str = "delta_degC"
+            elif berechnet_str == "degree_Celsius":
+                berechnet_str = "degC"
+            elif berechnet_str == "1 / kelvin":
+                berechnet_str = "1/K"
+            deklariert = str(eintrag.get("einheit") or "").strip()
+            if deklariert:
+                pruefe_einheiten_kompatibel(berechnet_str, deklariert, ureg=ureg)
+                ergebnis_einheiten[name] = deklariert
+                env[name] = ureg.Quantity(10.0, _normiere_einheit_token(deklariert))
+            else:
+                ergebnis_einheiten[name] = berechnet_str or berechnet
+                env[name] = q
+        return ergebnis_einheiten
+
+    env_fb: dict[str, _Dim] = {col: _parse_dim_fallback(einh) for col, einh in spalten_einheiten.items()}
+    for (fn, pn), einh in ref_einh.items():
+        env_fb[_ref_platzhalter(fn, pn)] = _parse_dim_fallback(einh)
+
+    for eintrag, tree, _, _ in sortiert:
+        name = str(eintrag["name"]).strip()
+        dim = _eval_dim_ast_fallback(tree, env_fb)
+        berechnet_str = dim.als_einheit_str()
+        deklariert = str(eintrag.get("einheit") or "").strip()
+        if deklariert:
+            pruefe_einheiten_kompatibel(berechnet_str, deklariert, ureg=None)
+            ergebnis_einheiten[name] = deklariert
+            env_fb[name] = _parse_dim_fallback(deklariert)
+        else:
+            ergebnis_einheiten[name] = berechnet_str
+            env_fb[name] = dim
+    return ergebnis_einheiten
+
+
+class _Dual:
+    """Exact forward-mode automatic differentiation for Gaussian covariance propagation."""
+
+    __slots__ = ("val", "grad")
+
+    def __init__(self, val: float, grad: dict[str, float] | None = None) -> None:
+        self.val = float(val)
+        self.grad = dict(grad) if grad else {}
+
+    def __pos__(self) -> _Dual:
+        return self
+
+    def __neg__(self) -> _Dual:
+        return _Dual(-self.val, {k: -v for k, v in self.grad.items()})
+
+    def __add__(self, other: _Dual) -> _Dual:
+        g = dict(self.grad)
+        for k, v in other.grad.items():
+            g[k] = g.get(k, 0.0) + v
+        return _Dual(self.val + other.val, g)
+
+    def __sub__(self, other: _Dual) -> _Dual:
+        g = dict(self.grad)
+        for k, v in other.grad.items():
+            g[k] = g.get(k, 0.0) - v
+        return _Dual(self.val - other.val, g)
+
+    def __mul__(self, other: _Dual) -> _Dual:
+        g: dict[str, float] = {}
+        for k in set(self.grad) | set(other.grad):
+            g[k] = self.grad.get(k, 0.0) * other.val + self.val * other.grad.get(k, 0.0)
+        return _Dual(self.val * other.val, g)
+
+    def __truediv__(self, other: _Dual) -> _Dual:
+        if other.val == 0.0:
+            raise PlotFehler("Division durch Null im Formel-DAG.")
+        inv = 1.0 / other.val
+        inv2 = inv * inv
+        g: dict[str, float] = {}
+        for k in set(self.grad) | set(other.grad):
+            g[k] = (self.grad.get(k, 0.0) * other.val - self.val * other.grad.get(k, 0.0)) * inv2
+        return _Dual(self.val * inv, g)
+
+    def __pow__(self, other: _Dual) -> _Dual:
+        val = self.val ** other.val
+        if not math.isfinite(val):
+            raise PlotFehler("Nicht-endliches Ergebnis bei Potenzierung im Formel-DAG.")
+        g: dict[str, float] = {}
+        for k in set(self.grad) | set(other.grad):
+            da = self.grad.get(k, 0.0)
+            db = other.grad.get(k, 0.0)
+            term = 0.0
+            if da != 0.0:
+                term += other.val * (self.val ** (other.val - 1.0)) * da
+            if db != 0.0:
+                if self.val <= 0.0:
+                    raise PlotFehler("Basis <= 0 bei variablem Exponenten im Formel-DAG.")
+                term += val * math.log(self.val) * db
+            g[k] = term
+        return _Dual(val, g)
+
+
+def _dual_funktion(fn: str, arg: _Dual) -> _Dual:
+    x = arg.val
+    if fn == "sin":
+        val, deriv = math.sin(x), math.cos(x)
+    elif fn == "cos":
+        val, deriv = math.cos(x), -math.sin(x)
+    elif fn == "tan":
+        c = math.cos(x)
+        if abs(c) < 1e-15:
+            raise PlotFehler("Polstelle bei `tan` im Formel-DAG.")
+        val, deriv = math.tan(x), 1.0 / (c * c)
+    elif fn == "exp":
+        val = math.exp(x)
+        deriv = val
+    elif fn == "log":
+        if x <= 0.0:
+            raise PlotFehler("`log` erfordert strikt positive Argumente.")
+        val, deriv = math.log(x), 1.0 / x
+    elif fn == "log10":
+        if x <= 0.0:
+            raise PlotFehler("`log10` erfordert strikt positive Argumente.")
+        val, deriv = math.log10(x), 1.0 / (x * math.log(10.0))
+    elif fn == "sqrt":
+        if x < 0.0:
+            raise PlotFehler("`sqrt` erfordert nicht-negative Argumente.")
+        val = math.sqrt(x)
+        deriv = 0.5 / val if val > 0.0 else 0.0
+    elif fn == "abs":
+        val = abs(x)
+        deriv = 1.0 if x > 0.0 else (-1.0 if x < 0.0 else 0.0)
+    else:
+        raise PlotFehler(f"Unbekannte Funktion `{fn}`.")
+    return _Dual(val, {k: deriv * v for k, v in arg.grad.items()})
+
+
+def _eval_dual_ast(node: ast.AST, env: dict[str, _Dual]) -> _Dual:
+    if isinstance(node, ast.Expression):
+        return _eval_dual_ast(node.body, env)
+    if isinstance(node, ast.Constant):
+        return _Dual(float(node.value))  # type: ignore[arg-type]
+    if isinstance(node, ast.Name):
+        if node.id in ERLAUBTE_KONSTANTEN:
+            return _Dual(ERLAUBTE_KONSTANTEN[node.id])
+        return env[node.id]
+    if isinstance(node, ast.UnaryOp):
+        v = _eval_dual_ast(node.operand, env)
+        return +v if isinstance(node.op, ast.UAdd) else -v
+    if isinstance(node, ast.BinOp):
+        l = _eval_dual_ast(node.left, env)
+        r = _eval_dual_ast(node.right, env)
+        if isinstance(node.op, ast.Add):
+            return l + r
+        if isinstance(node.op, ast.Sub):
+            return l - r
+        if isinstance(node.op, ast.Mult):
+            return l * r
+        if isinstance(node.op, ast.Div):
+            return l / r
+        if isinstance(node.op, ast.Pow):
+            return l ** r
+    if isinstance(node, ast.Call):
+        return _dual_funktion(node.func.id, _eval_dual_ast(node.args[0], env))  # type: ignore[attr-defined]
+    raise PlotFehler("Unzulässiger AST-Knoten bei der Formelauswertung.")
+
+
+def _eval_uncertainties_ast(node: ast.AST, env: dict[str, Any], umath: Any) -> Any:
+    if isinstance(node, ast.Expression):
+        return _eval_uncertainties_ast(node.body, env, umath)
+    if isinstance(node, ast.Constant):
+        return float(node.value)  # type: ignore[arg-type]
+    if isinstance(node, ast.Name):
+        if node.id in ERLAUBTE_KONSTANTEN:
+            return ERLAUBTE_KONSTANTEN[node.id]
+        return env[node.id]
+    if isinstance(node, ast.UnaryOp):
+        v = _eval_uncertainties_ast(node.operand, env, umath)
+        return +v if isinstance(node.op, ast.UAdd) else -v
+    if isinstance(node, ast.BinOp):
+        l = _eval_uncertainties_ast(node.left, env, umath)
+        r = _eval_uncertainties_ast(node.right, env, umath)
+        if isinstance(node.op, ast.Add):
+            return l + r
+        if isinstance(node.op, ast.Sub):
+            return l - r
+        if isinstance(node.op, ast.Mult):
+            return l * r
+        if isinstance(node.op, ast.Div):
+            return l / r
+        if isinstance(node.op, ast.Pow):
+            return l ** r
+    if isinstance(node, ast.Call):
+        fn = node.func.id  # type: ignore[attr-defined]
+        arg = _eval_uncertainties_ast(node.args[0], env, umath)
+        if fn == "abs":
+            return abs(arg)
+        return getattr(umath, fn)(arg)
+    raise PlotFehler("Unzulässiger AST-Knoten.")
+
+
+def berechne_typ_b_unsicherheit(werte: list[float], eintraege: list[dict[str, Any]]) -> list[float]:
+    """Computes per-point Type-B systematic uncertainty from relative/absolute tolerances."""
+    out = [0.0] * len(werte)
+    for e in eintraege:
+        rel = float(e.get("relativ") or 0.0)
+        abs_v = float(e.get("absolut") or 0.0)
+        for i, w in enumerate(werte):
+            if not math.isfinite(w):
+                out[i] = float("nan")
+            else:
+                contrib2 = (rel * abs(w)) ** 2 + abs_v**2
+                out[i] = math.hypot(out[i], math.sqrt(contrib2))
+    return out
+
+
+def mittelwert_mit_typ_ab(
+    werte: list[float],
+    u_a_liste: list[float] | None = None,
+    u_b_liste: list[float] | None = None,
+) -> dict[str, float]:
+    """Averages N measurements: Type A shrinks with 1/sqrt(N), Type B does NOT shrink."""
+    n = len(werte)
+    if n == 0:
+        raise PlotFehler("Mittelwert erfordert mindestens einen Datenpunkt.")
+    mittel = sum(werte) / n
+    if u_a_liste is not None and any(u > 0.0 for u in u_a_liste):
+        u_a = math.sqrt(sum(u * u for u in u_a_liste)) / n
+    elif n > 1:
+        var = sum((x - mittel) ** 2 for x in werte) / (n - 1)
+        u_a = math.sqrt(var) / math.sqrt(n)
+    else:
+        u_a = 0.0
+
+    if u_b_liste is not None and any(u > 0.0 for u in u_b_liste):
+        # Systematic Type-B uncertainty is fully correlated across repeated measurements -> no 1/sqrt(N).
+        u_b = sum(u_b_liste) / n
+    else:
+        u_b = 0.0
+
+    u_c = math.hypot(u_a, u_b)
+    return {"wert": mittel, "u_a": u_a, "u_b": u_b, "u_c": u_c}
+
+
+def dag_auswerten(
+    basis_daten: dict[str, list[float]],
+    derived: list[dict[str, Any]],
+    basis_einheiten: dict[str, str] | None = None,
+    basis_u_a: dict[str, list[float]] | None = None,
+    type_b: list[dict[str, Any]] | None = None,
+    vorlaeufer_fits: dict[str, dict[str, Any]] | None = None,
+    ureg: Any = None,
+) -> dict[str, Any]:
+    """Evaluates the declarative DAG with dimensional checking, covariance & Type-A/B propagation."""
+    vf = vorlaeufer_fits or {}
+    bekannte_refs: set[tuple[str, str]] = set()
+    ref_einheiten: dict[tuple[str, str], str] = {}
+    for fit_name, fit_info in vf.items():
+        for pname in fit_info["namen"]:
+            key = (fit_name, pname.lower())
+            bekannte_refs.add(key)
+            ref_einheiten[key] = str(fit_info.get("einheiten", {}).get(pname.lower(), ""))
+
+    basis_spalten = set(basis_daten.keys())
+    sortiert = sortiere_dag_topologisch(derived, basis_spalten, bekannte_refs)
+
+    spalten_einheiten = {k: str((basis_einheiten or {}).get(k, "")) for k in basis_spalten}
+    alle_einheiten = pruefe_dag_dimensionen(sortiert, spalten_einheiten, ref_einheiten=ref_einheiten, ureg=ureg)
+
+    n_rows = len(next(iter(basis_daten.values()))) if basis_daten else 0
+    u_a_map: dict[str, list[float]] = {
+        k: list((basis_u_a or {}).get(k, [0.0] * n_rows)) for k in basis_spalten
+    }
+    type_b_je_spalte: dict[str, list[dict[str, Any]]] = {}
+    for tb in type_b or []:
+        sp = str(tb["spalte"]).strip()
+        type_b_je_spalte.setdefault(sp, []).append(tb)
+
+    u_b_map: dict[str, list[float]] = {
+        k: berechne_typ_b_unsicherheit(basis_daten[k], type_b_je_spalte.get(k, []))
+        for k in basis_spalten
+    }
+    u_c_map: dict[str, list[float]] = {
+        k: [math.hypot(u_a_map[k][i], u_b_map[k][i]) for i in range(n_rows)]
+        for k in basis_spalten
+    }
+    werte_map: dict[str, list[float]] = {k: list(v) for k, v in basis_daten.items()}
+
+    # Optional `uncertainties` integration for correlated precursor fit parameters.
+    hat_unc = False
+    unc_refs: dict[str, Any] = {}
+    umath_mod = None
+    try:
+        import uncertainties  # type: ignore
+        from uncertainties import umath as umath_mod  # type: ignore
+
+        for fit_name, fit_info in vf.items():
+            uvals = uncertainties.correlated_values(fit_info["werte"], fit_info["cov"])
+            for pname, uval in zip(fit_info["namen"], uvals):
+                unc_refs[_ref_platzhalter(fit_name, pname)] = uval
+        hat_unc = True
+    except ImportError:
+        hat_unc = False
+
+    # Pre-build placeholder -> value map for precursor fits.
+    fit_ph_werte: dict[str, float] = {}
+    for fit_name, fit_info in vf.items():
+        for pname, pval in zip(fit_info["namen"], fit_info["werte"]):
+            fit_ph_werte[_ref_platzhalter(fit_name, pname)] = float(pval)
+
+    # Evaluate each row through the topologically sorted DAG with exact forward-mode AD.
+    for i in range(n_rows):
+        dual_env: dict[str, _Dual] = {}
+        for col in basis_spalten:
+            dual_env[col] = _Dual(basis_daten[col][i], {col: 1.0})
+        for ph, pval in fit_ph_werte.items():
+            dual_env[ph] = _Dual(pval, {ph: 1.0})
+
+        unc_env: dict[str, Any] | None = None
+        if hat_unc:
+            unc_env = dict(unc_refs)
+            for col in basis_spalten:
+                unc_env[col] = basis_daten[col][i]
+
+        for eintrag, tree, _, _ in sortiert:
+            name = str(eintrag["name"]).strip()
+            if name not in werte_map:
+                werte_map[name] = []
+                u_a_map[name] = []
+                u_b_map[name] = []
+                u_c_map[name] = []
+
+            if any(not math.isfinite(dual_env[c].val) for c in basis_spalten if c in dual_env):
+                # Check only columns actually referenced by this node via evaluation guard below.
+                pass
+            try:
+                res = _eval_dual_ast(tree, dual_env)
+            except PlotFehler:
+                # If a referenced input cell is NaN/defective, propagate NaN cleanly instead of crashing.
+                if any(not math.isfinite(d.val) for d in dual_env.values()):
+                    werte_map[name].append(float("nan"))
+                    u_a_map[name].append(float("nan"))
+                    u_b_map[name].append(float("nan"))
+                    u_c_map[name].append(float("nan"))
+                    dual_env[name] = _Dual(float("nan"))
+                    continue
+                raise
+
+            if not math.isfinite(res.val):
+                werte_map[name].append(float("nan"))
+                u_a_map[name].append(float("nan"))
+                u_b_map[name].append(float("nan"))
+                u_c_map[name].append(float("nan"))
+                dual_env[name] = _Dual(float("nan"))
+                continue
+
+            dual_env[name] = res
+            var_a = sum((res.grad.get(col, 0.0) * u_a_map[col][i]) ** 2 for col in basis_spalten)
+            var_b_in = sum((res.grad.get(col, 0.0) * u_b_map[col][i]) ** 2 for col in basis_spalten)
+
+            # Correlated precursor fit propagation: J * Sigma * J^T (or uncertainties.correlated_values).
+            var_fit = 0.0
+            if hat_unc and unc_env is not None and umath_mod is not None and vf:
+                u_res = _eval_uncertainties_ast(tree, unc_env, umath_mod)
+                unc_env[name] = u_res
+                std_fit = float(getattr(u_res, "std_dev", 0.0))
+                var_fit = std_fit * std_fit
+            else:
+                for fit_name, fit_info in vf.items():
+                    phs = [_ref_platzhalter(fit_name, p) for p in fit_info["namen"]]
+                    cov = fit_info["cov"]
+                    gvec = [res.grad.get(ph, 0.0) for ph in phs]
+                    q = 0.0
+                    for a_idx in range(len(phs)):
+                        if gvec[a_idx] == 0.0:
+                            continue
+                        for b_idx in range(len(phs)):
+                            if gvec[b_idx] == 0.0:
+                                continue
+                            q += gvec[a_idx] * float(cov[a_idx][b_idx]) * gvec[b_idx]
+                    var_fit += max(q, 0.0)
+
+            ua = math.sqrt(max(var_a, 0.0))
+            ub = math.sqrt(max(var_b_in + var_fit, 0.0))
+            # Add any Type-B explicitly attached to the derived column itself.
+            if name in type_b_je_spalte:
+                ub_extra = berechne_typ_b_unsicherheit([res.val], type_b_je_spalte[name])[0]
+                ub = math.hypot(ub, ub_extra)
+            uc = math.hypot(ua, ub)
+
+            werte_map[name].append(res.val)
+            u_a_map[name].append(ua)
+            u_b_map[name].append(ub)
+            u_c_map[name].append(uc)
+
+    return {
+        "werte": werte_map,
+        "u_a": u_a_map,
+        "u_b": u_b_map,
+        "u_c": u_c_map,
+        "einheiten": alle_einheiten,
+        "dag_knoten": [str(e["name"]).strip() for e, _, _, _ in sortiert],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Anti-Cheat Checks & Physical Fits
+# ---------------------------------------------------------------------------
 
 def pruefe_grenzen_schneiden_nicht_ab(
     x_werte: list[float],
@@ -412,100 +1830,18 @@ def pruefe_gezeichnete_daten(
             )
 
 
-def lade_tabelle(
-    pfad: Path,
-    trennzeichen: str | None = None,
-    kommentar: str = "#",
-) -> tuple[list[str], list[list[float]]]:
-    """Loads numeric columns from CSV/TSV/whitespace text (or .xlsx via openpyxl)."""
-    if pfad.suffix.lower() == ".xlsx":
-        try:
-            import openpyxl  # type: ignore
-        except ImportError as exc:
-            raise PlotFehler("Für `.xlsx`-Rohdaten wird das Paket `openpyxl` benötigt.") from exc
-        wb = openpyxl.load_workbook(pfad, read_only=True, data_only=True)
-        ws = wb.active
-        zeilen_roh = list(ws.iter_rows(values_only=True))
-        if not zeilen_roh:
-            raise PlotFehler("Excel-Datei enthält keine Zeilen.")
-        kopf = [str(c).strip() if c is not None else f"col_{i}" for i, c in enumerate(zeilen_roh[0])]
-        daten: list[list[float]] = []
-        for zeile in zeilen_roh[1:]:
-            if all(v is None or str(v).strip() == "" for v in zeile):
-                continue
-            daten.append([float(v) for v in zeile[: len(kopf)]])
-        return kopf, daten
-
-    text = pfad.read_text(encoding="utf-8-sig")
-    rohzeilen = [
-        z.strip()
-        for z in text.splitlines()
-        if z.strip() and (not kommentar or not z.lstrip().startswith(kommentar))
-    ]
-    if not rohzeilen:
-        raise PlotFehler(f"Rohdatei {pfad.name!r} enthält keine Datenzeilen.")
-
-    if trennzeichen:
-        reader = csv.reader(rohzeilen, delimiter=trennzeichen)
-        gesplittet = [row for row in reader if any(c.strip() for c in row)]
-    else:
-        erste = rohzeilen[0]
-        if ";" in erste:
-            gesplittet = list(csv.reader(rohzeilen, delimiter=";"))
-        elif "," in erste:
-            gesplittet = list(csv.reader(rohzeilen, delimiter=","))
-        elif "\t" in erste:
-            gesplittet = list(csv.reader(rohzeilen, delimiter="\t"))
-        else:
-            gesplittet = [z.split() for z in rohzeilen]
-
-    def _ist_zahl(s: str) -> bool:
-        try:
-            float(s.strip())
-            return True
-        except ValueError:
-            return False
-
-    if all(_ist_zahl(c) for c in gesplittet[0]):
-        kopf = [str(i) for i in range(len(gesplittet[0]))]
-        start_idx = 0
-    else:
-        kopf = [c.strip() for c in gesplittet[0]]
-        start_idx = 1
-
-    daten = []
-    for row in gesplittet[start_idx:]:
-        if len(row) < len(kopf):
-            raise PlotFehler(f"Unvollständige Datenzeile in {pfad.name!r}: {row!r}")
-        daten.append([float(row[i].strip()) for i in range(len(kopf))])
-    if not daten:
-        raise PlotFehler(f"Rohdatei {pfad.name!r} enthält keine numerischen Zeilen.")
-    return kopf, daten
-
-
-def spalte_extrahieren(kopf: list[str], daten: list[list[float]], name: str) -> list[float]:
-    if name in kopf:
-        idx = kopf.index(name)
-    elif name.isdigit() and int(name) < len(kopf):
-        idx = int(name)
-    else:
-        raise PlotFehler(f"Spalte {name!r} nicht in Rohdaten gefunden (vorhanden: {kopf}).")
-    return [row[idx] for row in daten]
-
-
 def _fit_ausfuehren(
     modell: str,
     x: Any,
     y: Any,
     dx: Any | None,
     dy: Any | None,
-) -> tuple[Any, list[tuple[str, float, float]], float | None, int]:
+) -> tuple[Any, list[tuple[str, float, float]], float | None, int, list[list[float]]]:
     """Runs declarative physics fit: scipy.odr if dx present, else curve_fit(absolute_sigma=True)."""
     import numpy as np
     from scipy import odr as scipy_odr
     from scipy.optimize import curve_fit
 
-    # Each model is defined once in `(params, x)` form for ODR and `(x, *params)` for curve_fit.
     if modell == "linear":
         namen = ["Steigung", "Achsenabschnitt"]
         f_odr = lambda b, xv: b[0] * xv + b[1]
@@ -560,6 +1896,8 @@ def _fit_ausfuehren(
         params = [float(v) for v in out.beta]
         errs = [max(float(e), 1e-15) for e in out.sd_beta]
         chi2_red = float(out.res_var) if math.isfinite(out.res_var) else None
+        scale = float(out.res_var) if (math.isfinite(out.res_var) and out.res_var > 0) else 1.0
+        cov_mat = [[float(out.cov_beta[i, j] * scale) for j in range(len(params))] for i in range(len(params))]
     else:
         f_cf = lambda xv, *b: f_odr(b, xv)
         if dy is not None:
@@ -573,9 +1911,10 @@ def _fit_ausfuehren(
             chi2_red = None
         params = [float(v) for v in popt]
         errs = [max(float(np.sqrt(abs(pcov[i, i]))), 1e-15) for i in range(len(popt))]
+        cov_mat = [[float(pcov[i, j]) for j in range(len(params))] for i in range(len(params))]
 
     ergebnis = list(zip(namen, params, errs))
-    return (lambda xv: f_odr(params, xv)), ergebnis, chi2_red, dof
+    return (lambda xv: f_odr(params, xv)), ergebnis, chi2_red, dof, cov_mat
 
 
 def histogramm_gauss_fit_moeglich(n_bins: int) -> bool:
@@ -691,26 +2030,130 @@ def plot_ausfuehren(
         pruefe_einheit_ausdruck(x_einheit, ureg=ureg)
         pruefe_einheit_ausdruck(y_einheit, ureg=ureg)
 
-        kopf, daten = lade_tabelle(
+        # 1. Precursor fits (vorlaeufer_fits) -> parameters + covariance matrices for `@fit.param`
+        vorlaeufer_erg: dict[str, dict[str, Any]] = {}
+        for vf in spec.get("vorlaeufer_fits") or []:
+            vf_pfad = (projekt_root / pruefe_rohdatei_pfad(vf["rohdatei"])).resolve()
+            vf_tab = analysiere_tabelle(vf_pfad, import_opt=vf.get("import"))
+            vsp = vf["spalten"]
+            vx_raw = spalte_extrahieren(vf_tab["spalten"], vf_tab["daten"], vsp["x"])
+            vy_raw = spalte_extrahieren(vf_tab["spalten"], vf_tab["daten"], vsp["y"])
+            vdx_raw = spalte_extrahieren(vf_tab["spalten"], vf_tab["daten"], vsp["dx"]) if vsp.get("dx") else None
+            vdy_raw = spalte_extrahieren(vf_tab["spalten"], vf_tab["daten"], vsp["dy"]) if vsp.get("dy") else None
+            gueltig = [
+                i for i in range(len(vx_raw))
+                if math.isfinite(vx_raw[i]) and math.isfinite(vy_raw[i])
+                and (vdx_raw is None or math.isfinite(vdx_raw[i]))
+                and (vdy_raw is None or math.isfinite(vdy_raw[i]))
+            ]
+            vx = np.array([vx_raw[i] for i in gueltig], dtype=float)
+            vy = np.array([vy_raw[i] for i in gueltig], dtype=float)
+            vdx = np.array([vdx_raw[i] for i in gueltig], dtype=float) if vdx_raw is not None else None
+            vdy = np.array([vdy_raw[i] for i in gueltig], dtype=float) if vdy_raw is not None else None
+            _, v_erg, _, _, v_cov = _fit_ausfuehren(vf["modell"], vx, vy, vdx, vdy)
+            vf_xe = str(vf.get("x_einheit") or "").strip()
+            vf_ye = str(vf.get("y_einheit") or "").strip()
+            vf_einh: dict[str, str] = {}
+            if vf["modell"] == "linear":
+                vf_einh["achsenabschnitt"] = vf_ye
+                if vf_ye and vf_xe and vf_ye != vf_xe:
+                    vf_einh["steigung"] = f"({vf_ye})/({vf_xe})"
+                elif vf_ye and not vf_xe:
+                    vf_einh["steigung"] = vf_ye
+                else:
+                    vf_einh["steigung"] = ""
+            vorlaeufer_erg[vf["name"]] = {
+                "namen": [n for n, _, _ in v_erg],
+                "werte": [v for _, v, _ in v_erg],
+                "cov": v_cov,
+                "einheiten": vf_einh,
+            }
+
+        # 2. Tolerant primary table import
+        tab = analysiere_tabelle(
             roh_pfad,
+            import_opt=spec.get("import"),
             trennzeichen=spec.get("trennzeichen"),
             kommentar=spec.get("kommentarzeichen", "#"),
         )
+        kopf = tab["spalten"]
+        daten = tab["daten"]
+        provenance["import_bericht"] = {
+            "trenner": tab["trenner"],
+            "dezimalzeichen": tab["dezimalzeichen"],
+            "encoding": tab["encoding"],
+            "uebersprungene_zeilen": tab["uebersprungene_zeilen"],
+            "n_defekt": len(tab["problem_zellen"]),
+            "problem_zellen": tab["problem_zellen"][:50],
+        }
+
         spalten = spec["spalten"]
-        x_alle = spalte_extrahieren(kopf, daten, spalten["x"])
-        y_alle = spalte_extrahieren(kopf, daten, spalten["y"]) if spalten.get("y") else None
-        dx_alle = spalte_extrahieren(kopf, daten, spalten["dx"]) if spalten.get("dx") else None
-        dy_alle = spalte_extrahieren(kopf, daten, spalten["dy"]) if spalten.get("dy") else None
+        basis_daten: dict[str, list[float]] = {
+            name: [row[i] for row in daten] for i, name in enumerate(kopf)
+        }
+        basis_einheiten: dict[str, str] = {
+            name: (tab["einheiten"][i] or "") for i, name in enumerate(kopf)
+        }
+        if spalten["x"] in basis_einheiten and x_einheit:
+            basis_einheiten[spalten["x"]] = x_einheit
+        if spalten.get("y") and spalten["y"] in basis_einheiten and y_einheit:
+            basis_einheiten[spalten["y"]] = y_einheit
+
+        basis_u_a: dict[str, list[float]] = {}
+        if spalten.get("dx") and spalten["x"] in basis_daten:
+            basis_u_a[spalten["x"]] = spalte_extrahieren(kopf, daten, spalten["dx"])
+        if spalten.get("dy") and spalten.get("y") and spalten["y"] in basis_daten:
+            basis_u_a[spalten["y"]] = spalte_extrahieren(kopf, daten, spalten["dy"])
+
+        # 3. Declarative DAG & Type-A/B propagation
+        derived_list = spec.get("derived") or []
+        type_b_list = spec.get("type_b") or []
+        dag_erg = dag_auswerten(
+            basis_daten,
+            derived_list,
+            basis_einheiten=basis_einheiten,
+            basis_u_a=basis_u_a,
+            type_b=type_b_list,
+            vorlaeufer_fits=vorlaeufer_erg,
+            ureg=ureg,
+        )
+        if dag_erg["dag_knoten"]:
+            provenance["dag_knoten"] = dag_erg["dag_knoten"]
+
+        def _hole_spalte(name: str) -> list[float]:
+            if name in dag_erg["werte"]:
+                return dag_erg["werte"][name]
+            return spalte_extrahieren(kopf, daten, name)
+
+        x_alle = _hole_spalte(spalten["x"])
+        y_alle = _hole_spalte(spalten["y"]) if spalten.get("y") else None
+        dx_alle = _hole_spalte(spalten["dx"]) if spalten.get("dx") else (
+            dag_erg["u_c"].get(spalten["x"]) if any(u > 0 for u in dag_erg["u_c"].get(spalten["x"], [])) else None
+        )
+        dy_alle = _hole_spalte(spalten["dy"]) if spalten.get("dy") else (
+            dag_erg["u_c"].get(spalten["y"]) if spalten.get("y") and any(u > 0 for u in dag_erg["u_c"].get(spalten["y"], [])) else None
+        )
 
         ausgeschlossen_idx = {int(e["index"]) for e in (spec.get("excluded_points") or [])}
         for idx in ausgeschlossen_idx:
             if idx >= len(x_alle):
                 raise PlotFehler(f"Ausschluss-Index {idx} außerhalb der Datenlänge {len(x_alle)}.")
 
-        ein_idx = [i for i in range(len(x_alle)) if i not in ausgeschlossen_idx]
-        aus_idx = sorted(ausgeschlossen_idx)
+        def _zeile_gueltig(i: int) -> bool:
+            if not math.isfinite(x_alle[i]):
+                return False
+            if y_alle is not None and not math.isfinite(y_alle[i]):
+                return False
+            if dx_alle is not None and not math.isfinite(dx_alle[i]):
+                return False
+            if dy_alle is not None and not math.isfinite(dy_alle[i]):
+                return False
+            return True
+
+        ein_idx = [i for i in range(len(x_alle)) if i not in ausgeschlossen_idx and _zeile_gueltig(i)]
+        aus_idx = [i for i in sorted(ausgeschlossen_idx) if _zeile_gueltig(i)]
         if not ein_idx:
-            raise PlotFehler("Alle Datenpunkte wurden ausgeschlossen; mindestens ein Punkt nötig.")
+            raise PlotFehler("Alle Datenpunkte wurden ausgeschlossen oder sind defekt; mindestens ein gültiger Punkt nötig.")
 
         x_in = [x_alle[i] for i in ein_idx]
         x_ex = [x_alle[i] for i in aus_idx]
@@ -745,6 +2188,7 @@ def plot_ausfuehren(
         ylim = spec.get("ylim")
         praefix = spec.get("makro_praefix") or "Plot"
         werte_liste: list[dict[str, Any]] = []
+        unsicherheiten_prov: list[dict[str, Any]] = []
         fit_modell = spec.get("fit")
 
         if template == "xy_fit":
@@ -786,7 +2230,7 @@ def plot_ausfuehren(
                 ex_line.set_gid("brainfog-ausgeschlossen")
 
             if fit_modell:
-                f_fit, ergebnis, chi2_red, dof = _fit_ausfuehren(
+                f_fit, ergebnis, chi2_red, dof, _ = _fit_ausfuehren(
                     fit_modell, x_arr, y_arr, dx_in, dy_in
                 )
                 provenance["chi2_red"] = chi2_red
@@ -847,19 +2291,35 @@ def plot_ausfuehren(
                     [float(v) for v in ex_l.get_xdata()],
                     [float(v) for v in ex_l.get_ydata()],
                 )
-            mittel = float(np.mean(x_arr))
-            std = float(np.std(x_arr, ddof=1)) if len(x_arr) > 1 else 1e-12
-            werte_liste.append(
-                {
-                    "makro": f"{praefix}Mittelwert",
-                    "wert": mittel,
-                    "unsicherheit": max(std / math.sqrt(len(x_arr)), 1e-12),
-                    "einheit": x_einheit,
-                }
-            )
+            x_ub_alle = dag_erg["u_b"].get(spalten["x"])
+            x_ub_in = [x_ub_alle[i] for i in ein_idx] if x_ub_alle else None
+            avg = mittelwert_mit_typ_ab(x_in, u_a_liste=None, u_b_liste=x_ub_in)
+            eintrag_mw: dict[str, Any] = {
+                "makro": f"{praefix}Mittelwert",
+                "wert": avg["wert"],
+                "unsicherheit": max(avg["u_c"], 1e-12),
+                "einheit": x_einheit,
+            }
+            if avg["u_b"] > 0.0:
+                eintrag_mw["u_a"] = avg["u_a"]
+                eintrag_mw["u_b"] = avg["u_b"]
+                unsicherheiten_prov.append(
+                    {
+                        "makro": f"{praefix}Mittelwert",
+                        "wert": avg["wert"],
+                        "u_a": avg["u_a"],
+                        "u_b": avg["u_b"],
+                        "u_c": avg["u_c"],
+                        "einheit": x_einheit,
+                        "type_b_gruende": [
+                            str(tb["grund"]) for tb in type_b_list if tb.get("spalte") == spalten["x"]
+                        ],
+                    }
+                )
+            werte_liste.append(eintrag_mw)
             if fit_modell == "gauss" and histogramm_gauss_fit_moeglich(len(counts)):
                 zentren = 0.5 * (edges[:-1] + edges[1:])
-                f_fit, _, chi2_red, dof = _fit_ausfuehren("gauss", zentren, counts, None, None)
+                f_fit, _, chi2_red, dof, _ = _fit_ausfuehren("gauss", zentren, counts, None, None)
                 provenance["chi2_red"] = chi2_red
                 provenance["freiheitsgrade"] = dof
                 xg = np.linspace(float(edges[0]), float(edges[-1]), 300)
@@ -953,7 +2413,7 @@ def plot_ausfuehren(
             if np.all(y_arr > 0):
                 ax.set_yscale("log")
             if fit_modell:
-                f_fit, ergebnis, chi2_red, dof = _fit_ausfuehren(fit_modell, x_arr, y_arr, dx_in, dy_in)
+                f_fit, ergebnis, chi2_red, dof, _ = _fit_ausfuehren(fit_modell, x_arr, y_arr, dx_in, dy_in)
                 provenance["chi2_red"] = chi2_red
                 provenance["freiheitsgrade"] = dof
                 xg = np.geomspace(float(np.min(x_arr)), float(np.max(x_arr)), 300)
@@ -970,6 +2430,9 @@ def plot_ausfuehren(
             ax.set_xlabel(spec.get("x_label") or f"{spalten['x']} [{x_einheit}]".strip())
             ax.set_ylabel(spec.get("y_label") or f"{spalten['y']} [{y_einheit}]".strip())
             ax.legend(loc="best")
+
+        if unsicherheiten_prov:
+            provenance["unsicherheiten"] = unsicherheiten_prov
 
         if spec.get("titel"):
             fig.suptitle(spec["titel"])
@@ -1012,13 +2475,27 @@ def plot_ausfuehren(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Brainfog deterministic physics plot engine")
-    parser.add_argument("--projekt", required=True)
-    parser.add_argument("--spec", required=True)
-    parser.add_argument("--pdf", required=True)
-    parser.add_argument("--werte", required=True)
-    parser.add_argument("--provenance", required=True)
+    parser.add_argument("--preview", help="Return 8-row JSON preview for a raw data file")
+    parser.add_argument("--blatt", help="Optional Excel worksheet name for --preview")
+    parser.add_argument("--projekt")
+    parser.add_argument("--spec")
+    parser.add_argument("--pdf")
+    parser.add_argument("--werte")
+    parser.add_argument("--provenance")
     parser.add_argument("--runner-version", default="1.0.0")
     args = parser.parse_args(argv)
+
+    if args.preview:
+        try:
+            vorschau = daten_vorschau(Path(args.preview), blatt=args.blatt)
+            print(json.dumps(vorschau, ensure_ascii=False, indent=2))
+            return 0
+        except Exception as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+
+    if not all([args.projekt, args.spec, args.pdf, args.werte, args.provenance]):
+        parser.error("Für den Plot-Lauf sind --projekt, --spec, --pdf, --werte und --provenance erforderlich.")
 
     prov = plot_ausfuehren(
         Path(args.projekt),

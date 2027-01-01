@@ -17,11 +17,13 @@ pub use compiler::{
 };
 pub use gliederung::{gliederung, log_parsen, Abschnitt, LogMeldung, LogSchwere};
 pub use plots::{
-    formatiere_din1333_kern, formatiere_din1333_siunitx, generiere_werte_tex, plot_ausfuehren,
-    provenance_lesen, python_runtime_pfad, python_runtime_status, schreibe_werte_tex, sha256_hex,
-    validiere_plot_spec, AusgeschlossenerPunkt, FitModell, GenerierterWert,
+    daten_vorschau, formatiere_din1333_kern, formatiere_din1333_siunitx, generiere_werte_tex,
+    plot_ausfuehren, provenance_lesen, python_runtime_pfad, python_runtime_status,
+    schreibe_werte_tex, sha256_hex, validiere_plot_spec, AbgeleiteteSpalte, AusgeschlossenerPunkt,
+    DatenVorschau, FitModell, GenerierterWert, ImportBericht, ImportOptionen,
     PlotAusfuehrungErgebnis, PlotProvenance, PlotSerie, PlotSpalten, PlotSpec, PlotTemplate,
-    PruefSiegel, PythonRuntimeStatus, PLOT_RUNNER_VERSION, PLOT_STANDARD_TIMEOUT,
+    ProblemZelle, PruefSiegel, PythonRuntimeStatus, SpaltenStatistik, TypBUnsicherheit,
+    UnsicherheitEintrag, VorlaeuferFit, PLOT_RUNNER_VERSION, PLOT_STANDARD_TIMEOUT,
     UV_PYTHON_LOCKFILE,
 };
 pub use projekt::{
