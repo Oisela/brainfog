@@ -1,4 +1,52 @@
 {
+  "0.8.96": [
+    {
+      "id": "englische-oberflaeche-einstellungen-0896",
+      "titel": "Englische Oberfläche komplett: Einstellungen, Dialoge & Hauptansichten",
+      "titel_en": "Complete English interface: settings, dialogs & main views",
+      "kurz": "Alle Einstellungsseiten sowie Feedback, Cortex, Fächer & Heute auf Englisch.",
+      "kurz_en": "All settings pages plus Feedback, Cortex, Subjects & Today now in English.",
+      "satz": "Auch die restlichen Einstellungsseiten sowie Dialoge und Hauptansichten wie Feedback, Cortex, Fächer und Heute sprechen jetzt durchgängig Englisch.",
+      "satz_en": "All remaining settings pages along with dialogs and main views such as Feedback, Cortex, Subjects, and Today are now consistently localized in English.",
+      "ziel": "einstellungen/sprache",
+      "probier": "Wechsle unter Einstellungen › Sprache auf Englisch und blättere durch alle Einstellungsseiten sowie Heute und Fächer.",
+      "probier_en": "Switch to English in Settings › Language and browse through all settings pages as well as Today and Subjects.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "probepruefung-gehirn-werkstatt-feinschliff-0896",
+      "titel": "Aufgeräumter Start für Probeprüfungen, Gehirn & Tutor-Werkstatt",
+      "titel_en": "Cleaner controls for practice exams, Brain & Tutor Workshop",
+      "kurz": "Einheitliche Auswahl-Leisten im Prüfungsstart, klare Gehirn-Sprünge & schlankere Werkstatt.",
+      "kurz_en": "Unified segmented controls for practice exams, deduplicated Brain jumps & cleaner workshop header.",
+      "satz": "Der Startdialog für Probeprüfungen nutzt jetzt die einheitlichen Auswahl-Segmente aus dem Design-System; doppelte Sprünge im Gehirn wurden bereinigt und die Kopfzeile der Tutor-Werkstatt aufgeräumt.",
+      "satz_en": "The practice exam start dialog now uses the unified segmented controls from the design system, duplicate jumps in Brain have been removed, and the Tutor Workshop header has been decluttered.",
+      "ziel": "gehirn",
+      "probier": "Öffne das Gehirn oder starte eine Probeprüfung, um die überarbeiteten Auswahl-Leisten zu sehen.",
+      "probier_en": "Open Brain or start a practice exam to see the updated segmented controls.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "tutor-denkfrage-vorwissen-chat-0896",
+      "titel": "Behoben: Denkfrage, Vorwissen-Zettel & sauberer Live-Chat",
+      "titel_en": "Fixed: Reflection prompt, prior-knowledge note & cleaner live chat",
+      "satz": "Fertige Lektionen blenden keinen nachträglichen Vorwissen-Zettel mehr ein, die Zettel sitzen bündig in der Tutor-Leiste, die Denkfrage ist klarer aufgebaut und interne Vorbereitungs-Prompts tauchen nicht mehr im Live-Chat-Verlauf auf.",
+      "satz_en": "Completed lessons no longer show a belated prior-knowledge note, notes sit flush in the tutor bar, the reflection question flow is untangled, and internal preparation prompts stay out of the live chat history.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "glasbox-parallele-laeufe-tokens-0896",
+      "titel": "Behoben: Glasbox-Spiegel, parallele KI-Läufe & G3-Stil-Budget",
+      "titel_en": "Fixed: Glassbox mirror, parallel AI runs & style budget",
+      "satz": "Parallele KI-Läufe werden im Assembler-Bericht sauber per Lauf-ID getrennt, der JSONL-Spiegel protokolliert HTTP-Ausgabe- und Thinking-Tokens sowie die aktive Ansicht, und das Stil-Budget für längere Lernkontexte wurde angehoben.",
+      "satz_en": "Parallel AI runs are now cleanly separated by run ID in the assembler report, the JSONL mirror records HTTP output/thinking tokens and the active view, and the style budget for richer learning contexts has been increased.",
+      "ziel": "bau/einblick",
+      "art": "bug"
+    }
+  ],
   "0.8.95": [
     {
       "id": "tutor-prefetch-weiter-0895",
