@@ -335,6 +335,28 @@ impl Leser<'_> {
         Ok(false)
     }
 
+    /// A superscript in parentheses right after `^`, as in `g^{(2)}(0)` or `f^{(n)}(x)`, is an
+    /// order, not a power: „g 2 von 0“, never „g hoch 2 0“ (#3623). Returns `false` and moves
+    /// nothing when no `{(…)}` stands at `i`.
+    fn ordnung(&mut self) -> Option<bool> {
+        self.leer();
+        if self.z.get(self.i) != Some(&'{') || self.z.get(self.i + 1) != Some(&'(') {
+            return Some(false);
+        }
+        let zu = self.z[self.i..].iter().position(|c| *c == '}')? + self.i;
+        if self.z[self.i + 2..zu].contains(&'(') || self.z.get(zu - 1) != Some(&')') {
+            return Some(false);
+        }
+        let innen = self.lies_teil(self.i + 2, zu - 1)?;
+        self.worte.extend(innen);
+        self.i = zu + 1;
+        self.leer();
+        if self.z.get(self.i) == Some(&'(') {
+            self.wort("von");
+        }
+        Some(true)
+    }
+
     /// Says the one sign or `{…}` group at `i` and moves past it.
     fn zeichen(&mut self) -> Option<()> {
         // A command's argument may stand after a space: `\dot x`.
@@ -364,6 +386,9 @@ impl Leser<'_> {
             '^' => {
                 if self.nimm_befehl(&["circ"]) {
                     self.wort("Grad");
+                    return Some(());
+                }
+                if self.ordnung()? {
                     return Some(());
                 }
                 self.wort("hoch");
@@ -666,6 +691,20 @@ fn split_top_level(s: &str, sep: char) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_superscript_in_parentheses_is_an_order_not_a_power() {
+        // #3623: „er sagt g hoch zwei komma null“ for the second-order correlation g^{(2)}(0).
+        for (f, gesagt) in [
+            (r"g^{(2)}(0)", "g 2 von 0"),
+            (r"g^{(2)}(\tau) = 1", "g 2 von Tau gleich 1"),
+            (r"f^{(n)}", "f n"),
+            (r"x^{2}(0)", "x hoch 2 0"),
+            (r"x^2", "x hoch 2"),
+        ] {
+            assert_eq!(formel_in_worten(f).as_deref(), Some(gesagt), "{f}");
+        }
+    }
 
     #[test]
     fn formulas_are_said_as_a_person_says_them() {
