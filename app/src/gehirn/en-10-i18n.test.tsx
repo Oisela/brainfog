@@ -175,6 +175,9 @@ describe("EN-10 i18n: Gehirn, Tutor-Werkstatt, Bau, Inspektor & Bühne", () => {
       />,
     );
     expect(el.textContent).toContain("Comprehension test");
+    expect(el.textContent).toContain("Tiles");
+    expect(el.textContent).toContain("Hints (Anti-Spoiler)");
+    expect(el.textContent).toContain("Explanation Pace");
     expect(el.textContent).toContain("Single Tiles (G2)");
     expect(el.textContent).toContain("Update default & Next →");
 
