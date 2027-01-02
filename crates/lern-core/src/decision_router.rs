@@ -2,8 +2,9 @@
 //! telemetry formatting, and physics benchmark suite (#2636).
 //!
 //! Pure core logic without network or UI dependencies (Android-safe). The HTTP transport lives in
-//! `lern-ki-http::decision_router` and falls back here with 0 ms overhead whenever no Gemini key
-//! is active, the toggle is off, or a remote call times out / fails / returns invalid data.
+//! `lern-ki-http::decision_router` and falls back here with 0 ms overhead whenever neither a Gemini
+//! nor an OpenRouter key is active, the toggle is off, or a remote call times out / fails / returns
+//! invalid data.
 
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +18,9 @@ pub const KONFIDENZ_SCHWELLE: f64 = 0.70;
 /// Strict end-to-end latency cap for the remote decision call in milliseconds.
 pub const STANDARD_TIMEOUT_MS: u64 = 800;
 /// Primary Google Decisions API model identifier (cleanly configurable in transport config).
-pub const STANDARD_DECISION_MODELL: &str = "gemini-decision-1";
+pub const STANDARD_DECISION_MODELL: &str = "gemini-decision-2";
+/// OpenRouter model identifier for the Decision-Router when no direct Gemini API key is present.
+pub const STANDARD_OPENROUTER_DECISION_MODELL: &str = "google/gemini-decision-2";
 /// Fast Gemini Flash-Lite fallback model used when the primary Decisions API is unavailable.
 pub const STANDARD_FLASH_LITE_MODELL: &str = "gemini-3.5-flash-lite";
 /// Category label written to `.lern/app.log` for every routing decision.
@@ -1097,6 +1100,23 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+
+    #[test]
+    fn default_decision_models_use_v2_and_have_explicit_pricing() {
+        assert_eq!(STANDARD_DECISION_MODELL, "gemini-decision-2");
+        assert_eq!(
+            STANDARD_OPENROUTER_DECISION_MODELL,
+            "google/gemini-decision-2"
+        );
+        for modell in [
+            STANDARD_DECISION_MODELL,
+            STANDARD_OPENROUTER_DECISION_MODELL,
+        ] {
+            let p = crate::ki::preis(modell);
+            assert!((p.ein - 0.10).abs() < 1e-12, "{modell}: {p:?}");
+            assert!((p.aus - 0.0).abs() < 1e-12, "{modell}: {p:?}");
+        }
+    }
 
     #[test]
     fn catalog_contains_all_21_templates_plus_neutral_without_duplicates() {

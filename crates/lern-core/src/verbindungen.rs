@@ -311,6 +311,11 @@ impl Verbindungen {
         self.google_api_verbindungen().next()
     }
 
+    /// All configured OpenRouter connections in file order.
+    pub fn openrouter_verbindungen(&self) -> impl Iterator<Item = &Verbindung> {
+        self.verbindungen.iter().filter(|v| v.art == ART_OPENROUTER)
+    }
+
     /// `None` when there is no file yet. A file this version cannot read is
     /// [`Error::Json`](crate::Error::Json) or, with another schema, [`Error::Rejected`](crate::Error::Rejected);
     /// [`zur_seite`] is the way back from both.

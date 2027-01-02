@@ -233,7 +233,7 @@ describe("EN-03 settings search and component rendering in English mode", () => 
     );
     const text = ziel.textContent ?? "";
     expect(text).toContain("Template routing");
-    expect(text).toContain("Ready, currently using local heuristic");
+    expect(text).toContain("Local heuristic — add a Gemini or OpenRouter key");
     expect(text).toContain("Developer");
     expect(text).toContain("Developer inspector");
   });
