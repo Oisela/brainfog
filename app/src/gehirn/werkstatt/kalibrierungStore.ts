@@ -1,7 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
-import { VORLAGE_GRUPPEN, type VerstaendnisStatus, type VorlageGrundtyp } from "./daten";
+import {
+  VORLAGE_GRUPPEN,
+  type AbTestArt,
+  type HinweisUrteil,
+  type MiniTestUrteil,
+  type TempoUrteil,
+  type VerstaendnisStatus,
+  type VorlageGrundtyp,
+} from "./daten";
 
-export type { VerstaendnisStatus };
+export type { AbTestArt, HinweisUrteil, MiniTestUrteil, TempoUrteil, VerstaendnisStatus };
 
 export interface G2KalibrierEintrag {
   vorlageKey: string;
@@ -92,6 +100,8 @@ export interface PersoenlichAbEintrag {
   verstaendnis?: VerstaendnisStatus;
   wussteSchon?: boolean;
   luecken?: string[];
+  test_art?: AbTestArt;
+  urteil?: MiniTestUrteil;
 }
 
 const STORAGE_KEY = "brainfog.g2.kalibrierung.v1";
@@ -193,8 +203,10 @@ export function speicherePersoenlichAb(
       try {
         const vault = await invoke<{ eintraege?: PersoenlichAbEintrag[] }>("ab_persoenlich_laden");
         if (vault && Array.isArray(vault.eintraege)) {
-          const bekannt = new Set(vault.eintraege.map((e) => `${e.gespeichertAm}|${e.titel}|${e.variante}`));
-          basis = [...basis.filter((e) => !bekannt.has(`${e.gespeichertAm}|${e.titel}|${e.variante}`)), ...vault.eintraege];
+          const schluessel = (e: PersoenlichAbEintrag) =>
+            `${e.gespeichertAm}|${e.titel}|${e.variante}|${e.test_art ?? ""}|${e.urteil ?? ""}`;
+          const bekannt = new Set(vault.eintraege.map(schluessel));
+          basis = [...basis.filter((e) => !bekannt.has(schluessel(e))), ...vault.eintraege];
         }
       } catch {
         // Fall back to local cache when no vault is open or IPC fails.

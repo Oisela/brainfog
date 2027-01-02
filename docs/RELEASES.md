@@ -31,6 +31,16 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.101 (2027-01-02)
+
+Release mit klarerer Benennung in der Tutor-Werkstatt („Verständnis-Test“ statt „A/B-Training“), 4 neuen interaktiven Physik-Vorlagen (Katalog von 21 auf 25 Vorlagen erweitert) sowie dem Sicherheits-Update von `serde_json` auf `1.0.157` (Linux und Windows). Enthält alle 2 PRs seit `v0.8.100` (`#1434`–`#1435`).
+
+### Neu & Verbessert
+- **Tutor-Werkstatt: Verständnis-Test & 4 neue Physik-Vorlagen (`#1434`):** „A/B-Training“ heißt jetzt „Verständnis-Test“ (EN: „Comprehension test“). Vier neue interaktive Physik-Vorlagen (`experiment-aufbau`, `operator-kommutator`, `phasendiagramm-thermo`, `schaltkreis-bode`) erweitern den Vorlagen-Katalog synchron in Kern, Decision-Router und Werkstatt von 21 auf 25.
+
+### Sicherheit & Technisches
+- **`serde_json` auf `1.0.157` angehoben (`#1435`):** Schließt die Sicherheitshinweise `RUSTSEC-2026-0650`, `RUSTSEC-2026-0649` und `RUSTSEC-2026-0659` im Rust-Kern.
+
 ## v0.8.100 (2027-01-02)
 
 Sammel-Release zum Abschluss des 4-teiligen deterministischen Physik-Plot-Workflows: Oszi-/CASSY-CSV/XLSX-Importer mit 8-Zeilen-Vorschau und deklarativem Formel-DAG samt Kovarianz- und Typ-A/B-Fehlerfortpflanzung, LaTeX-Seitenfach `Gliederung | Daten` samt Plot-Dialog mit 3 Korrektur-Reglern, 3-Farben-Prüfsiegel und Makro-Autovervollständigung aus `generiert/werte.tex` sowie geprüfte Tutor-/MCP-Werkzeuge `plot_spec_schreiben` und `plot_ergebnis_lesen` samt harter Protokoll-/Makro-Regel im Schreib-Skill (Linux und Windows). Enthält alle 3 PRs seit `v0.8.99` (`#1430`–`#1432`).

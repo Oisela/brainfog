@@ -1,9 +1,11 @@
 //! Fast Gemini Decision-Model Router before the deterministic Live-Assembler (#2636).
 //!
-//! Primary path (when enabled, within KI-Budget, and a Gemini API key is configured): Google's
-//! Decisions API (`POST /v1beta/decisions`, `gemini-decision-1`), cleanly falling back to a
-//! lightweight structured JSON classifier on Gemini Flash-Lite (`thinkingLevel: "minimal"`)
-//! within a strict 800 ms total timeout and >= 0.70 confidence threshold.
+//! Primary path (when enabled, within KI-Budget, and a direct Gemini API key is configured):
+//! Google's Decisions API (`POST /v1beta/decisions`, `gemini-decision-2`), cleanly falling back
+//! to a lightweight structured JSON classifier on Gemini Flash-Lite (`thinkingLevel: "minimal"`).
+//! Secondary path (when no direct Gemini API key is configured, but an OpenRouter key is):
+//! OpenRouter Decisions API (`POST /api/v1/decisions`, `google/gemini-decision-2`). Both paths
+//! enforce the same strict 800 ms total timeout and >= 0.70 confidence threshold.
 //!
 //! Fail-safe fallback (always): without an API key, when disabled, when KI-Budget blocks the
 //! call, or on timeout / network / HTTP / parse errors, the router falls back silently to
@@ -20,13 +22,14 @@ use lern_core::decision_router::{
     bewerte_benchmark, classifier_prompt, heuristik_waehlen, logge_entscheidung,
     normalisiere_decision, parse_roh_antwort, BenchmarkAuswertung, BenchmarkFall, Entscheidung,
     EntscheidungsQuelle, RohEntscheidung, KATALOG, KONFIDENZ_SCHWELLE, STANDARD_DECISION_MODELL,
-    STANDARD_FLASH_LITE_MODELL, STANDARD_TIMEOUT_MS,
+    STANDARD_FLASH_LITE_MODELL, STANDARD_OPENROUTER_DECISION_MODELL, STANDARD_TIMEOUT_MS,
 };
 use lern_core::ki::{self, Aufruf, Verbrauch};
 use lern_core::{Id, Vault};
 use serde_json::{json, Value};
 
 use crate::gemini::GEMINI_URL;
+use crate::openai::{OPENROUTER_REFERER, OPENROUTER_TITLE, OPENROUTER_URL};
 use crate::{geheime_kopfzeile, http_client_mit, HttpFehler};
 
 /// Output token budget for the tiny structured JSON decision response (`thinkingLevel: "minimal"`
@@ -45,10 +48,12 @@ const DECISIONS_ANWEISUNG: &str = "Wähle genau eine passende Live-Assembler-Vor
 /// Endpoint tried by [`DecisionTransport`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecisionEndpunkt {
-    /// Primary Google Decisions API (`POST /v1beta/decisions`, `gemini-decision-1`).
+    /// Primary Google Decisions API (`POST /v1beta/decisions`, `gemini-decision-2`).
     DecisionsApi,
     /// Fallback fast structured classifier on Gemini Flash-Lite (`:generateContent`).
     FlashLite,
+    /// OpenRouter Decisions API (`POST /api/v1/decisions`, `google/gemini-decision-2`).
+    OpenRouter,
 }
 
 /// One remote decision response including optional provider token usage for `ausgaben/`.
@@ -80,16 +85,16 @@ pub enum DecisionTransportFehler {
     UngueltigeAntwort(String),
 }
 
-/// Configuration for [`DecisionRouter`] and [`GeminiDecisionTransport`].
+/// Configuration for [`DecisionRouter`], [`GeminiDecisionTransport`], and [`OpenRouterDecisionTransport`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecisionRouterKonfig {
     /// Base URL without trailing slash (replaced by local mock servers in tests).
     pub basis_url: String,
-    /// Primary Decisions API model ID.
+    /// Primary Decisions API (or OpenRouter) model ID.
     pub decision_modell: String,
-    /// Fast fallback classifier model ID.
+    /// Fast fallback classifier model ID (direct Gemini path only).
     pub flash_lite_modell: String,
-    /// Strict end-to-end deadline covering primary + Flash-Lite fallback.
+    /// Strict end-to-end deadline covering all remote attempts.
     pub timeout: Duration,
     /// Confidence threshold in `[0.0, 1.0]`; decisions below this map to `neutral`.
     pub schwelle: f64,
@@ -113,8 +118,24 @@ impl Default for DecisionRouterKonfig {
     }
 }
 
+impl DecisionRouterKonfig {
+    /// Default configuration targeting OpenRouter with `google/gemini-decision-2`.
+    pub fn openrouter() -> Self {
+        Self {
+            basis_url: OPENROUTER_URL.into(),
+            decision_modell: STANDARD_OPENROUTER_DECISION_MODELL.into(),
+            ..Self::default()
+        }
+    }
+}
+
 /// Replaceable transport for remote decision calls (enables deterministic CI mocks).
 pub trait DecisionTransport: Send + Sync {
+    /// Ordered endpoints attempted by this transport within the router deadline.
+    fn endpunkte(&self) -> &'static [DecisionEndpunkt] {
+        &[DecisionEndpunkt::DecisionsApi, DecisionEndpunkt::FlashLite]
+    }
+
     fn entscheide<'a>(
         &'a self,
         endpunkt: DecisionEndpunkt,
@@ -199,21 +220,7 @@ impl GeminiDecisionTransport {
 
     /// Google Decisions API (`POST /v1beta/decisions`) request body with sorted criteria keys.
     fn decisions_body(&self, anfrage: &str) -> Value {
-        let kriterien: BTreeMap<&str, String> = KATALOG
-            .iter()
-            .map(|e| (e.id, format!("{}: {}", e.titel, e.wann)))
-            .collect();
-        json!({
-            "model": self.konfig.decision_modell,
-            "input": anfrage,
-            "questions": {
-                "vorlage": {
-                    "type": "choice",
-                    "instructions": DECISIONS_ANWEISUNG,
-                    "criteria": kriterien,
-                }
-            }
-        })
+        decisions_body_mit_feld(&self.konfig.decision_modell, "input", anfrage)
     }
 
     /// Gemini 3.5 Flash-Lite structured JSON classifier (`thinkingLevel: "minimal"`, no `thinkingBudget`).
@@ -277,6 +284,26 @@ impl GeminiDecisionTransport {
     }
 }
 
+/// Shared Decisions API request body with sorted criteria keys.
+/// Google's `/v1beta/decisions` uses `"input"`, OpenRouter's `/api/v1/decisions` uses `"state"`.
+fn decisions_body_mit_feld(modell: &str, eingabe_feld: &str, anfrage: &str) -> Value {
+    let kriterien: BTreeMap<&str, String> = KATALOG
+        .iter()
+        .map(|e| (e.id, format!("{}: {}", e.titel, e.wann)))
+        .collect();
+    json!({
+        "model": modell,
+        eingabe_feld: anfrage,
+        "questions": {
+            "vorlage": {
+                "type": "choice",
+                "instructions": DECISIONS_ANWEISUNG,
+                "criteria": kriterien,
+            }
+        }
+    })
+}
+
 impl DecisionTransport for GeminiDecisionTransport {
     fn entscheide<'a>(
         &'a self,
@@ -286,7 +313,7 @@ impl DecisionTransport for GeminiDecisionTransport {
     {
         let basis = self.konfig.basis_url.trim_end_matches('/');
         let (url, body) = match endpunkt {
-            DecisionEndpunkt::DecisionsApi => (
+            DecisionEndpunkt::DecisionsApi | DecisionEndpunkt::OpenRouter => (
                 format!("{basis}/v1beta/decisions"),
                 self.decisions_body(anfrage),
             ),
@@ -298,6 +325,97 @@ impl DecisionTransport for GeminiDecisionTransport {
                 Self::flash_lite_body(anfrage),
             ),
         };
+        Box::pin(self.sende_json(url, body))
+    }
+}
+
+/// HTTP transport talking to OpenRouter Decisions API (`POST /api/v1/decisions`) with
+/// `google/gemini-decision-2` within the same 800 ms deadline and confidence threshold.
+#[derive(Clone)]
+pub struct OpenRouterDecisionTransport {
+    http: reqwest::Client,
+    konfig: DecisionRouterKonfig,
+    api_key: String,
+}
+
+/// Never prints the API key.
+impl std::fmt::Debug for OpenRouterDecisionTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenRouterDecisionTransport")
+            .field("konfig", &self.konfig)
+            .field("api_key", &"<verborgen>")
+            .finish()
+    }
+}
+
+impl OpenRouterDecisionTransport {
+    pub fn neu(api_key: &str, konfig: DecisionRouterKonfig) -> Result<Self, HttpFehler> {
+        // Validate authorization header upfront so malformed keys never trigger network calls.
+        geheime_kopfzeile(&format!("Bearer {api_key}"))?;
+        let http = http_client_mit(&konfig.basis_url, konfig.timeout)?;
+        Ok(Self {
+            http,
+            konfig,
+            api_key: api_key.to_string(),
+        })
+    }
+
+    fn auth_header(&self) -> Result<reqwest::header::HeaderValue, DecisionTransportFehler> {
+        geheime_kopfzeile(&format!("Bearer {}", self.api_key))
+            .map_err(|e| DecisionTransportFehler::Netz(e.to_string()))
+    }
+
+    fn decisions_url(&self) -> String {
+        let basis = self.konfig.basis_url.trim_end_matches('/');
+        if basis.ends_with("/v1") {
+            format!("{basis}/decisions")
+        } else {
+            format!("{basis}/v1/decisions")
+        }
+    }
+
+    async fn sende_json(
+        &self,
+        url: String,
+        body: Value,
+    ) -> Result<TransportAntwort, DecisionTransportFehler> {
+        let antwort = self
+            .http
+            .post(url)
+            .header("authorization", self.auth_header()?)
+            .header("http-referer", OPENROUTER_REFERER)
+            .header("x-title", OPENROUTER_TITLE)
+            .header("content-type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| DecisionTransportFehler::Netz(e.without_url().to_string()))?;
+        let status = antwort.status().as_u16();
+        if !antwort.status().is_success() {
+            return Err(DecisionTransportFehler::Http { status });
+        }
+        let text = antwort
+            .text()
+            .await
+            .map_err(|e| DecisionTransportFehler::Netz(e.without_url().to_string()))?;
+        extrahiere_transport_antwort(&text)
+            .ok_or_else(|| DecisionTransportFehler::UngueltigeAntwort("nicht lesbar".into()))
+    }
+}
+
+impl DecisionTransport for OpenRouterDecisionTransport {
+    fn endpunkte(&self) -> &'static [DecisionEndpunkt] {
+        &[DecisionEndpunkt::OpenRouter]
+    }
+
+    fn entscheide<'a>(
+        &'a self,
+        _endpunkt: DecisionEndpunkt,
+        anfrage: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<TransportAntwort, DecisionTransportFehler>> + Send + 'a>>
+    {
+        let url = self.decisions_url();
+        let body = decisions_body_mit_feld(&self.konfig.decision_modell, "state", anfrage);
         Box::pin(self.sende_json(url, body))
     }
 }
@@ -320,10 +438,14 @@ fn verbrauch_aus_json(wert: &Value) -> Option<Verbrauch> {
     let ein = u
         .get("totalInputTokens")
         .or_else(|| u.get("total_input_tokens"))
+        .or_else(|| u.get("input_tokens"))
+        .or_else(|| u.get("prompt_tokens"))
         .and_then(Value::as_u64);
     let aus = u
         .get("totalOutputTokens")
         .or_else(|| u.get("total_output_tokens"))
+        .or_else(|| u.get("output_tokens"))
+        .or_else(|| u.get("completion_tokens"))
         .and_then(Value::as_u64);
     if ein.is_none() && aus.is_none() {
         return None;
@@ -337,21 +459,22 @@ fn verbrauch_aus_json(wert: &Value) -> Option<Verbrauch> {
 
 fn max_output_tokens(endpunkt: DecisionEndpunkt) -> u64 {
     match endpunkt {
-        // Google's Decisions API produces 0 output tokens.
-        DecisionEndpunkt::DecisionsApi => 0,
+        // Decisions API (Google direct & OpenRouter) produces 0 output tokens.
+        DecisionEndpunkt::DecisionsApi | DecisionEndpunkt::OpenRouter => 0,
         DecisionEndpunkt::FlashLite => u64::from(DECISION_MAX_OUTPUT_TOKENS),
     }
 }
 
 fn fallback_output_tokens(endpunkt: DecisionEndpunkt) -> u64 {
     match endpunkt {
-        DecisionEndpunkt::DecisionsApi => 0,
+        DecisionEndpunkt::DecisionsApi | DecisionEndpunkt::OpenRouter => 0,
         DecisionEndpunkt::FlashLite => 64,
     }
 }
 
-/// Parses either a direct Decisions API JSON body (`answers.vorlage.{choice,confidence}`) or a
-/// Gemini `generateContent` candidate payload, skipping `thought: true` parts and extracting usage.
+/// Parses either a direct Decisions API JSON body (`answers.vorlage.{choice,confidence}`, used by
+/// both Google `/v1beta/decisions` and OpenRouter `/api/v1/decisions`) or a Gemini
+/// `generateContent` candidate payload, skipping `thought: true` parts and extracting usage.
 fn extrahiere_transport_antwort(body: &str) -> Option<TransportAntwort> {
     let wert: Value = serde_json::from_str(body).ok()?;
     let verbrauch = verbrauch_aus_json(&wert);
@@ -437,16 +560,20 @@ impl<T: DecisionTransport> DecisionRouter<T> {
         self.konfig.aktiviert && self.transport.is_some()
     }
 
-    fn endpunkte(&self) -> Vec<DecisionEndpunkt> {
-        [DecisionEndpunkt::DecisionsApi, DecisionEndpunkt::FlashLite]
-            .into_iter()
+    fn endpunkte(&self, transport: &T) -> Vec<DecisionEndpunkt> {
+        transport
+            .endpunkte()
+            .iter()
+            .copied()
             .filter(|e| !pausiert(&self.konfig.basis_url, self.modell_fuer(*e)))
             .collect()
     }
 
     fn modell_fuer(&self, endpunkt: DecisionEndpunkt) -> &str {
         match endpunkt {
-            DecisionEndpunkt::DecisionsApi => &self.konfig.decision_modell,
+            DecisionEndpunkt::DecisionsApi | DecisionEndpunkt::OpenRouter => {
+                &self.konfig.decision_modell
+            }
             DecisionEndpunkt::FlashLite => &self.konfig.flash_lite_modell,
         }
     }
@@ -476,7 +603,7 @@ impl<T: DecisionTransport> DecisionRouter<T> {
         let start = Instant::now();
         let schwelle = self.konfig.schwelle;
         let geschaetzt_ein = vault.map_or(0, |_| schaetze_input_tokens(anfrage));
-        let endpunkte = self.endpunkte();
+        let endpunkte = self.endpunkte(transport);
         let mut zuletzt = None;
 
         let ergebnis = tokio::time::timeout(self.konfig.timeout, async {
@@ -528,8 +655,10 @@ impl<T: DecisionTransport> DecisionRouter<T> {
                         }
                     }
                     Err(err) => {
-                        if endpunkt == DecisionEndpunkt::DecisionsApi
-                            && ist_dauerhafter_endpunkt_fehler(&err)
+                        if matches!(
+                            endpunkt,
+                            DecisionEndpunkt::DecisionsApi | DecisionEndpunkt::OpenRouter
+                        ) && ist_dauerhafter_endpunkt_fehler(&err)
                         {
                             merke_ausfall(&self.konfig.basis_url, &self.konfig.decision_modell);
                         }
@@ -586,6 +715,19 @@ impl DecisionRouter<GeminiDecisionTransport> {
         }
         let key = api_key.map(str::trim).filter(|k| !k.is_empty());
         let transport = key.and_then(|k| GeminiDecisionTransport::neu(k, konfig.clone()).ok());
+        Self::neu(transport, konfig)
+    }
+}
+
+impl DecisionRouter<OpenRouterDecisionTransport> {
+    /// Builds a router from an optional OpenRouter API key (`google/gemini-decision-2`).
+    /// Without a key, when disabled, or on client setup error, returns an inactive 0-ms fallback router.
+    pub fn mit_openrouter_key(api_key: Option<&str>, konfig: DecisionRouterKonfig) -> Self {
+        if !konfig.aktiviert {
+            return Self::neu(None, konfig);
+        }
+        let key = api_key.map(str::trim).filter(|k| !k.is_empty());
+        let transport = key.and_then(|k| OpenRouterDecisionTransport::neu(k, konfig.clone()).ok());
         Self::neu(transport, konfig)
     }
 }
@@ -670,7 +812,9 @@ mod tests {
         > {
             let delay = self.delay;
             let ergebnis = match endpunkt {
-                DecisionEndpunkt::DecisionsApi => self.decisions_antworten.get(anfrage).cloned(),
+                DecisionEndpunkt::DecisionsApi | DecisionEndpunkt::OpenRouter => {
+                    self.decisions_antworten.get(anfrage).cloned()
+                }
                 DecisionEndpunkt::FlashLite => self.flash_antworten.get(anfrage).cloned(),
             }
             .unwrap_or(Err(DecisionTransportFehler::Http { status: 404 }));
@@ -706,6 +850,12 @@ mod tests {
 
         let leer_key = DecisionRouter::mit_gemini_key(Some("   "), isolierte_konfig("empty-key"));
         assert!(!leer_key.ist_aktiv());
+
+        let or_fehlt = DecisionRouter::mit_openrouter_key(None, DecisionRouterKonfig::openrouter());
+        assert!(!or_fehlt.ist_aktiv());
+        let or_leer =
+            DecisionRouter::mit_openrouter_key(Some("  "), DecisionRouterKonfig::openrouter());
+        assert!(!or_leer.ist_aktiv());
     }
 
     #[tokio::test]
@@ -801,7 +951,7 @@ mod tests {
             > {
                 Box::pin(async move {
                     match endpunkt {
-                        DecisionEndpunkt::DecisionsApi => {
+                        DecisionEndpunkt::DecisionsApi | DecisionEndpunkt::OpenRouter => {
                             Err(DecisionTransportFehler::Http { status: 500 })
                         }
                         DecisionEndpunkt::FlashLite => {
@@ -999,6 +1149,7 @@ mod tests {
         );
         let (_, body_text) = anfragen[0].1.split_once("\r\n\r\n").unwrap();
         let req_json: Value = serde_json::from_str(body_text).unwrap();
+        assert_eq!(req_json["model"], "gemini-decision-2");
         assert_eq!(req_json["model"], STANDARD_DECISION_MODELL);
         assert_eq!(
             req_json["input"],
@@ -1055,7 +1206,198 @@ mod tests {
         assert_eq!(snake.tokens_ein, 333);
         assert_eq!(snake.tokens_aus, 0);
 
+        let openrouter = verbrauch_aus_json(&json!({
+            "usage": { "input_tokens": 480, "output_tokens": 0 }
+        }))
+        .unwrap();
+        assert_eq!(openrouter.tokens_ein, 480);
+        assert_eq!(openrouter.tokens_aus, 0);
+
         assert!(verbrauch_aus_json(&json!({ "usage": {} })).is_none());
+    }
+
+    #[tokio::test]
+    async fn openrouter_http_transport_uses_google_gemini_decision_2_books_usage_and_redacts_key() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let gesehen: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+        let gesehen_srv = Arc::clone(&gesehen);
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 32 * 1024];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let erste_zeile = req.lines().next().unwrap_or_default().to_string();
+            gesehen_srv.lock().unwrap().push((erste_zeile, req));
+
+            let body = json!({
+                "model": "google/gemini-decision-2",
+                "answers": {
+                    "vorlage": {
+                        "choice": "matrix-abbildung",
+                        "confidence": 0.93,
+                        "probabilities": {
+                            "matrix-abbildung": 0.93,
+                            "neutral": 0.07
+                        }
+                    }
+                },
+                "usage": {
+                    "input_tokens": 460,
+                    "output_tokens": 0
+                }
+            })
+            .to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let konfig = DecisionRouterKonfig {
+            basis_url: format!("http://{addr}/api/v1"),
+            verbindung: Some("or1".into()),
+            ..DecisionRouterKonfig::openrouter()
+        };
+        assert_eq!(konfig.decision_modell, "google/gemini-decision-2");
+        assert_eq!(konfig.timeout, Duration::from_millis(STANDARD_TIMEOUT_MS));
+        let router = DecisionRouter::mit_openrouter_key(Some("sk-or-secret"), konfig);
+        assert!(router.ist_aktiv());
+
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+
+        let ent = router
+            .waehle_und_logge(
+                &v,
+                "Spiegelabbildung als orthogonale Matrix in der Mechanik",
+            )
+            .await;
+        server.await.unwrap();
+
+        assert_eq!(ent.vorlage, "matrix-abbildung");
+        assert!((ent.konfidenz - 0.93).abs() < 1e-9);
+        assert_eq!(ent.quelle, EntscheidungsQuelle::Decision);
+
+        let anfragen = gesehen.lock().unwrap();
+        assert_eq!(anfragen.len(), 1);
+        assert!(
+            anfragen[0].0.starts_with("POST /api/v1/decisions HTTP/"),
+            "{}",
+            anfragen[0].0
+        );
+        let lower = anfragen[0].1.to_ascii_lowercase();
+        assert!(lower.contains("authorization: bearer sk-or-secret"));
+        assert!(lower.contains(&format!(
+            "http-referer: {}",
+            OPENROUTER_REFERER.to_ascii_lowercase()
+        )));
+        assert!(lower.contains(&format!(
+            "x-title: {}",
+            OPENROUTER_TITLE.to_ascii_lowercase()
+        )));
+
+        let (_, body_text) = anfragen[0].1.split_once("\r\n\r\n").unwrap();
+        let req_json: Value = serde_json::from_str(body_text).unwrap();
+        assert_eq!(req_json["model"], STANDARD_OPENROUTER_DECISION_MODELL);
+        assert_eq!(
+            req_json["state"],
+            "Spiegelabbildung als orthogonale Matrix in der Mechanik"
+        );
+        assert!(req_json.get("input").is_none());
+        assert_eq!(req_json["questions"]["vorlage"]["type"], "choice");
+        assert!(req_json["questions"]["vorlage"]["instructions"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()));
+        let kriterien = req_json["questions"]["vorlage"]["criteria"]
+            .as_object()
+            .unwrap();
+        assert_eq!(kriterien.len(), KATALOG.len());
+        assert!(kriterien.contains_key("neutral"));
+        assert!(kriterien.contains_key("matrix-abbildung"));
+
+        // Exact OpenRouter Decisions API cost booked into `ausgaben/` under `or1` (0 output tokens).
+        let erwartet = Verbrauch {
+            tokens_ein: 460,
+            tokens_aus: 0,
+            ..Verbrauch::default()
+        }
+        .kosten_usd(STANDARD_OPENROUTER_DECISION_MODELL);
+        assert!((ki::ausgegeben_usd(&v).unwrap() - erwartet).abs() < 1e-12);
+        let ausgaben = lern_core::log::read_all(&v.path(ki::ORDNER_AUSGABEN)).unwrap();
+        assert!(ausgaben.events.iter().any(|e| {
+            e["zustand"] == "offen"
+                && e["zweck"] == AUSGABEN_ZWECK
+                && e["modell"] == STANDARD_OPENROUTER_DECISION_MODELL
+                && e["tokens_aus"] == 0
+        }));
+        assert!(ausgaben.events.iter().any(|e| {
+            e["zustand"] == "fertig"
+                && e["zweck"] == AUSGABEN_ZWECK
+                && e["verbindung"] == "or1"
+                && e["modell"] == STANDARD_OPENROUTER_DECISION_MODELL
+                && e["tokens_ein"] == 460
+                && e["tokens_aus"] == 0
+        }));
+
+        // Debug output must redact the OpenRouter API key.
+        let transport = OpenRouterDecisionTransport::neu(
+            "sk-or-super-secret",
+            DecisionRouterKonfig::openrouter(),
+        )
+        .unwrap();
+        assert!(!format!("{transport:?}").contains("sk-or-super-secret"));
+    }
+
+    #[tokio::test]
+    async fn openrouter_404_pauses_endpoint_and_falls_back_silently_to_heuristic() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_srv = Arc::clone(&hits);
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            hits_srv.fetch_add(1, Ordering::SeqCst);
+            let mut buf = vec![0u8; 8 * 1024];
+            let _ = sock.read(&mut buf).await;
+            let body = r#"{"error":{"message":"model not found"}}"#;
+            let resp = format!(
+                "HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        });
+
+        let konfig = DecisionRouterKonfig {
+            basis_url: format!("http://{addr}/api/v1"),
+            verbindung: Some("or-404".into()),
+            ..DecisionRouterKonfig::openrouter()
+        };
+        let router = DecisionRouter::mit_openrouter_key(Some("sk-or-test"), konfig);
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+
+        let ent1 = router
+            .waehle_mit_budget(&v, "Sammellinse Brennpunkt Strahlengang")
+            .await;
+        server.await.unwrap();
+        assert_eq!(ent1.vorlage, "strahlengang");
+        assert_eq!(ent1.quelle, EntscheidungsQuelle::Heuristik);
+        assert_eq!(ki::ausgegeben_usd(&v).unwrap(), 0.0);
+
+        // Second call skips the paused OpenRouter endpoint immediately (0 ms, no second request).
+        let ent2 = router
+            .waehle_mit_budget(&v, "Sammellinse Brennpunkt Strahlengang")
+            .await;
+        assert_eq!(ent2.vorlage, "strahlengang");
+        assert_eq!(ent2.quelle, EntscheidungsQuelle::Heuristik);
+        assert_eq!(ent2.ms, 0);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

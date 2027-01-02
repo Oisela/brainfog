@@ -3071,7 +3071,8 @@
   font-size: var(--t-xs);
 }
 
-.cw-ab-bereich-leiste {
+.cw-ab-bereich-leiste,
+.cw-ab-testart-leiste {
   margin-top: var(--s2);
   padding-top: var(--s2);
   border-top: 1px solid var(--rule);
@@ -3191,6 +3192,58 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s1);
+}
+
+.cw-mini-test-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.cw-mini-test-karten {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+}
+
+.cw-mini-tutor-box {
+  padding: var(--s3);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.cw-mini-tutor-box.antwort {
+  border-left: 3px solid var(--accent);
+}
+
+.cw-mini-tutor-box p {
+  margin: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.cw-mini-urteil-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: center;
+}
+
+.cw-mini-urteil-zeile .cw-knopf {
+  flex: 1 1 170px;
+  justify-content: center;
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .cw-mini-test-karten {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Real Three.js 3D viewport + coupled KaTeX mathematics layout */

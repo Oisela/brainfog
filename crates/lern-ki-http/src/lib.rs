@@ -62,7 +62,7 @@ pub use chatgpt_anmeldung::{
 pub use decision_router::{
     fuehre_benchmark_aus, BenchmarkVergleich, DecisionEndpunkt, DecisionRouter,
     DecisionRouterKonfig, DecisionTransport, DecisionTransportFehler, GeminiDecisionTransport,
-    TransportAntwort, AUSGABEN_ZWECK,
+    OpenRouterDecisionTransport, TransportAntwort, AUSGABEN_ZWECK,
 };
 pub use eigener_server::{adresse_pruefen, chat_aus, server_modelle, ChatSammler, Serveradresse};
 pub use einordnen::{einordnen_anfrage, einordnen_vorschlagen, Eingeordnet, EINORDNEN_MAX_TOKENS};
