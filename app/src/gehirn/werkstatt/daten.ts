@@ -177,6 +177,18 @@ export const AB_LUECKEN_TAGS: readonly AbLueckeTag[] = [
   { id: "grafik_unklar", de: "Grafik unklar", en: "Graphic unclear" },
 ];
 
+export type AbTestArt = "kachel" | "hinweis" | "tempo";
+export type HinweisUrteil = "hilft_selbst" | "zu_vage" | "spoiler";
+export type TempoUrteil = "genau_richtig" | "zu_einfach" | "zu_steil" | "rechenbruecke_fehlt";
+export type MiniTestUrteil = HinweisUrteil | TempoUrteil;
+
+export interface MiniTestFall {
+  readonly id: string;
+  readonly fach: string;
+  readonly aufgabe: string;
+  readonly tutorText: string;
+}
+
 export interface AbAdminFall {
   id: string;
   vorlageKey: string;
@@ -2426,5 +2438,166 @@ export function gedaechtnisseFuer(sprache: AppSprache): readonly GedaechtnisInfo
 
 export function zugriffsMatrixFuer(sprache: AppSprache): readonly ZugriffsZeile[] {
   return sprache === "en" ? ZUGRIFFS_MATRIX_EN : ZUGRIFFS_MATRIX;
+}
+
+const HINWEIS_MINI_TESTS_DE: readonly MiniTestFall[] = [
+  {
+    id: "hinweis-schiefe-ebene",
+    fach: "Mechanik",
+    aufgabe: "Ein Block (m = 2 kg) gleitet reibungsfrei eine schiefe Ebene (α = 30°) hinab. Berechne seine Beschleunigung a.",
+    tutorText: "Zerlege die Gewichtskraft F_G in Komponenten parallel und senkrecht zur Ebene. Welche Komponente beschleunigt den Block?",
+  },
+  {
+    id: "hinweis-brewster",
+    fach: "Optik",
+    aufgabe: "Licht trifft aus Luft (n₁ = 1,0) auf Glas (n₂ = 1,5). Bei welchem Einfallswinkel θ_B ist der reflektierte Strahl vollständig polarisiert?",
+    tutorText: "Setze einfach tan(θ_B) = n₂/n₁ = 1,5 ein, dann erhältst du θ_B = arctan(1,5) ≈ 56,3°.",
+  },
+  {
+    id: "hinweis-potentialtopf",
+    fach: "Quantenmechanik",
+    aufgabe: "Bestimme die Grundzustandsenergie E₁ eines Teilchens der Masse m im unendlichen Potentialtopf der Breite L.",
+    tutorText: "Denk an die Randbedingungen der Wellenfunktion und schau dir die Energieformel noch einmal an.",
+  },
+];
+
+const HINWEIS_MINI_TESTS_EN: readonly MiniTestFall[] = [
+  {
+    id: "hinweis-schiefe-ebene",
+    fach: "Mechanics",
+    aufgabe: "A block (m = 2 kg) slides frictionlessly down an incline (α = 30°). Find its acceleration a.",
+    tutorText: "Decompose gravity F_G into components parallel and perpendicular to the incline. Which component accelerates the block?",
+  },
+  {
+    id: "hinweis-brewster",
+    fach: "Optics",
+    aufgabe: "Light travels from air (n₁ = 1.0) into glass (n₂ = 1.5). At what angle of incidence θ_B is the reflected beam fully polarized?",
+    tutorText: "Just plug into tan(θ_B) = n₂/n₁ = 1.5, which gives θ_B = arctan(1.5) ≈ 56.3°.",
+  },
+  {
+    id: "hinweis-potentialtopf",
+    fach: "Quantum Mechanics",
+    aufgabe: "Find the ground-state energy E₁ of a particle of mass m in an infinite square well of width L.",
+    tutorText: "Think about the boundary conditions of the wavefunction and review the energy formula.",
+  },
+];
+
+const TEMPO_MINI_TESTS_DE: readonly MiniTestFall[] = [
+  {
+    id: "tempo-residuum",
+    fach: "Analysis III",
+    aufgabe: "Wie berechnet man das Residuum von f(z) = e^z / (z − 1)² am Pol 2. Ordnung z₀ = 1?",
+    tutorText: "Bei einem Pol 2. Ordnung multiplizierst du f(z) mit (z − 1)², sodass der Nenner wegfällt und g(z) = e^z bleibt. Dann leitest du einmal nach z ab: g'(z) = e^z. Einsetzen von z₀ = 1 liefert direkt Res(f, 1) = e.",
+  },
+  {
+    id: "tempo-gauss-gesetz",
+    fach: "Elektrodynamik",
+    aufgabe: "Warum fällt das elektrische Feld einer geladenen Kugel außen wie 1/r² ab?",
+    tutorText: "Nach dem Gauß-Satz gilt ∮ E · dA = Q/ε₀. Wegen Kugelsymmetrie ist E(r) · 4πr² = Q/ε₀. Daraus folgt unmittelbar E(r) = Q / (4πε₀ r²).",
+  },
+  {
+    id: "tempo-carnot",
+    fach: "Thermodynamik",
+    aufgabe: "Warum kann der Carnot-Wirkungsgrad η = 1 − T_k / T_h nie 100 % erreichen?",
+    tutorText: "Stell dir vor, eine Maschine nimmt Wärme auf und gibt einen Teil wieder ab, ähnlich wie ein Wasserrad. Dafür braucht man immer zwei Behälter mit verschiedener Temperatur, einen warmen und einen kalten. Weil es keinen absolut kalten Behälter bei 0 K gibt, bleibt immer etwas Abwärme übrig.",
+  },
+];
+
+const TEMPO_MINI_TESTS_EN: readonly MiniTestFall[] = [
+  {
+    id: "tempo-residuum",
+    fach: "Complex Analysis",
+    aufgabe: "How do you compute the residue of f(z) = e^z / (z − 1)² at the 2nd-order pole z₀ = 1?",
+    tutorText: "For a 2nd-order pole, multiply f(z) by (z − 1)² so the denominator cancels and g(z) = e^z remains. Differentiate once: g'(z) = e^z. Evaluating at z₀ = 1 gives Res(f, 1) = e.",
+  },
+  {
+    id: "tempo-gauss-gesetz",
+    fach: "Electrodynamics",
+    aufgabe: "Why does the electric field outside a charged sphere fall off as 1/r²?",
+    tutorText: "By Gauss's law, ∮ E · dA = Q/ε₀. Spherical symmetry gives E(r) · 4πr² = Q/ε₀. Therefore E(r) = Q / (4πε₀ r²).",
+  },
+  {
+    id: "tempo-carnot",
+    fach: "Thermodynamics",
+    aufgabe: "Why can the Carnot efficiency η = 1 − T_c / T_h never reach 100%?",
+    tutorText: "Imagine a machine taking in heat and releasing part of it, much like a water wheel. You always need two reservoirs at different temperatures, a hot one and a cold one. Since there is no reservoir at absolute zero (0 K), some waste heat always remains.",
+  },
+];
+
+export function hinweisMiniTestsFuer(sprache: AppSprache): readonly MiniTestFall[] {
+  return sprache === "en" ? HINWEIS_MINI_TESTS_EN : HINWEIS_MINI_TESTS_DE;
+}
+
+export function tempoMiniTestsFuer(sprache: AppSprache): readonly MiniTestFall[] {
+  return sprache === "en" ? TEMPO_MINI_TESTS_EN : TEMPO_MINI_TESTS_DE;
+}
+
+export function miniTestSignal(
+  testArt: "hinweis" | "tempo",
+  urteil: MiniTestUrteil,
+  notiz: string,
+  sprache: AppSprache,
+): {
+  titel: string;
+  text: string;
+  variante: "A" | "B";
+  modus: Modus;
+  luecken?: string[];
+} {
+  const sauberNotiz = notiz.trim();
+  const suffix = sauberNotiz
+    ? sprache === "en"
+      ? ` (Note: ${sauberNotiz})`
+      : ` (Notiz: ${sauberNotiz})`
+    : "";
+
+  if (testArt === "hinweis") {
+    const titel =
+      sprache === "en" ? "Exercise hints (Anti-Spoiler)" : "Übungs-Hinweise (Anti-Spoiler)";
+    const basis =
+      urteil === "hilft_selbst"
+        ? sprache === "en"
+          ? "Keep exercise hints at this level: point to the next step without revealing the result."
+          : "Übungs-Hinweise auf diesem Niveau halten: nächsten Ansatz zeigen, ohne das Ergebnis vorwegzunehmen."
+        : urteil === "zu_vage"
+          ? sprache === "en"
+            ? "Make exercise hints more concrete: name the governing principle or starting equation without solving."
+            : "Übungs-Hinweise konkreter fassen: physikalisches Prinzip oder Startgleichung nennen, ohne zu lösen."
+          : sprache === "en"
+            ? "Strict anti-spoiler for exercises: never reveal final formula or full calculation, give a targeted nudge only."
+            : "Strikter Anti-Spoiler bei Übungen: keine Endformel und keinen Rechenweg vorwegnehmen, nur gezielten Denkanstoß geben.";
+    return {
+      titel,
+      text: `${basis}${suffix}`,
+      variante: urteil === "hilft_selbst" ? "A" : "B",
+      modus: "uebung",
+    };
+  }
+
+  const titel =
+    sprache === "en" ? "Explanation pace & calculation bridge" : "Erklärungs-Tempo & Rechenbrücke";
+  const basis =
+    urteil === "genau_richtig"
+      ? sprache === "en"
+        ? "Keep explanation pace and depth: 3 compact sentences with core idea and equation."
+        : "Erklärungs-Tempo und Tiefe beibehalten: 3 kompakte Sätze mit Kernidee und Gleichung."
+      : urteil === "zu_einfach"
+        ? sprache === "en"
+          ? "Increase explanation pace: skip basic analogies and move directly to the physics core and equation."
+          : "Erklärungs-Tempo anziehen: Grundlagen nicht auswalzen, zügig zur physikalischen Kernidee und Gleichung."
+        : urteil === "zu_steil"
+          ? sprache === "en"
+            ? "Slow down explanation pace: add an intuition step before jumping to the formal equation."
+            : "Erklärungs-Tempo bremsen: erst physikalische Intuition und Zwischenschritt vor der formalen Gleichung."
+          : sprache === "en"
+            ? "Always show the calculation bridge explicitly: never skip the algebraic step between setup and result."
+            : "Rechenbrücke immer explizit zeigen: Übergang zwischen Ansatz und Ergebnis nicht überspringen.";
+  return {
+    titel,
+    text: `${basis}${suffix}`,
+    variante: urteil === "genau_richtig" ? "A" : "B",
+    modus: "alle",
+    luecken: urteil === "rechenbruecke_fehlt" ? ["rechenbruecke_fehlt"] : undefined,
+  };
 }
 

@@ -305,5 +305,30 @@ describe("kalibrierungStore", () => {
       daten: { version: 1, eintraege: [g3Eintrag] },
     });
   });
+
+  it("persists hinweis and tempo mini-test signals with model ID", async () => {
+    tauriWindow.__TAURI_INTERNALS__ = {};
+    invokeMock.mockClear();
+    invokeMock
+      .mockResolvedValueOnce({ version: 1, eintraege: [] })
+      .mockResolvedValueOnce("cortex/g3-ab-praeferenzen.json");
+
+    const hinweis = {
+      titel: "Übungs-Hinweise (Anti-Spoiler)",
+      text: "Strikter Anti-Spoiler bei Übungen.",
+      variante: "B" as const,
+      modell: "claude-sonnet-4",
+      confidence: 80,
+      feedback: "Nur Ansatz zeigen",
+      gespeichertAm: "2027-01-02T10:00:00.000Z",
+      test_art: "hinweis" as const,
+      urteil: "spoiler" as const,
+    };
+    const res = await speicherePersoenlichAb(hinweis);
+    expect(res.vaultGespeichert).toBe(true);
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "ab_persoenlich_speichern", {
+      daten: { version: 1, eintraege: [hinweis] },
+    });
+  });
 });
 

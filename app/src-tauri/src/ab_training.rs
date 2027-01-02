@@ -60,6 +60,14 @@ impl VerstaendnisStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AbTestArt {
+    Kachel,
+    Hinweis,
+    Tempo,
+}
+
 fn standard_ab_version() -> u32 {
     1
 }
@@ -89,6 +97,15 @@ pub struct PersoenlichAbEintrag {
     pub wusste_schon: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub luecken: Vec<String>,
+    #[serde(
+        default,
+        rename = "test_art",
+        alias = "testArt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub test_art: Option<AbTestArt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub urteil: Option<String>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }
@@ -2416,5 +2433,53 @@ mod tests {
             neu_datei.eintraege[0].prueffrage.as_deref(),
             Some("Bestimme das Residuum am Pol 2. Ordnung")
         );
+        assert_eq!(alt_datei.eintraege[0].test_art, None);
+        assert_eq!(alt_datei.eintraege[0].urteil, None);
+    }
+
+    #[test]
+    fn ab_persoenlich_mini_test_felder_und_alt_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let mini_json = json!({
+            "version": 1,
+            "eintraege": [
+                {
+                    "titel": "Übungs-Hinweise (Anti-Spoiler)",
+                    "text": "Strikter Anti-Spoiler bei Übungen: keine Endformel vorwegnehmen.",
+                    "variante": "B",
+                    "modell": "claude-sonnet-4",
+                    "confidence": 80,
+                    "feedback": "Nur Ansatz nennen",
+                    "gespeichertAm": "2027-01-02T10:00:00Z",
+                    "test_art": "hinweis",
+                    "urteil": "spoiler"
+                },
+                {
+                    "titel": "Erklärungs-Tempo & Rechenbrücke",
+                    "text": "Rechenbrücke immer explizit zeigen.",
+                    "variante": "B",
+                    "modell": "gemini-2.5-pro",
+                    "confidence": 80,
+                    "feedback": "",
+                    "gespeichertAm": "2027-01-02T10:01:00Z",
+                    "testArt": "tempo",
+                    "urteil": "rechenbruecke_fehlt",
+                    "luecken": ["rechenbruecke_fehlt"]
+                }
+            ]
+        });
+        ab_persoenlich_speichern_in(dir.path(), &mini_json).unwrap();
+        let geladen = ab_persoenlich_laden_aus(dir.path()).unwrap();
+        let datei: PersoenlichAbDatei = serde_json::from_value(geladen).unwrap();
+        assert_eq!(datei.eintraege.len(), 2);
+        assert_eq!(datei.eintraege[0].test_art, Some(AbTestArt::Hinweis));
+        assert_eq!(datei.eintraege[0].urteil.as_deref(), Some("spoiler"));
+        assert_eq!(datei.eintraege[0].modell, "claude-sonnet-4");
+        assert_eq!(datei.eintraege[1].test_art, Some(AbTestArt::Tempo));
+        assert_eq!(
+            datei.eintraege[1].urteil.as_deref(),
+            Some("rechenbruecke_fehlt")
+        );
+        assert_eq!(datei.eintraege[1].modell, "gemini-2.5-pro");
     }
 }

@@ -1181,5 +1181,41 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
       expect(eintrag?.prueffrage).toContain("Brewster-Winkel");
     });
   });
+
+  it("bietet die 15s-Mini-Tests Hinweise (Anti-Spoiler) und Erklärungs-Tempo mit 1-Klick-Speicherung (Karte 3591)", async () => {
+    localStorage.clear();
+    await act(async () => {
+      root.render(<CortexWerkstatt bereich="einstellungen" />);
+    });
+    await klickText(/Admin-Verständnistest/);
+
+    await klickText(/Hinweise \(Anti-Spoiler\)/);
+    const miniBox = host.querySelector('[data-testid="ab-mini-test"]')!;
+    expect(miniBox).toBeTruthy();
+    expect(miniBox.textContent).toContain("Hilft selbst zu rechnen");
+    expect(miniBox.textContent).toContain("Zu vage");
+    expect(miniBox.textContent).toContain("Spoiler! (verrät Lösung)");
+
+    await klickText(/Spoiler! \(verrät Lösung\)/);
+    await vi.waitFor(() => {
+      const gespeichert = JSON.parse(localStorage.getItem("brainfog.g3.ab.persoenlich.v1") || "{}");
+      const erster = gespeichert.eintraege?.[0];
+      expect(erster?.test_art).toBe("hinweis");
+      expect(erster?.urteil).toBe("spoiler");
+      expect(erster?.modell).toBeTruthy();
+    });
+
+    await klickText(/Erklärungs-Tempo/);
+    expect(host.querySelector('[data-testid="ab-mini-test"]')?.textContent).toContain("Rechenbrücke fehlt");
+    await klickText(/Rechenbrücke fehlt/);
+    await vi.waitFor(() => {
+      const gespeichert = JSON.parse(localStorage.getItem("brainfog.g3.ab.persoenlich.v1") || "{}");
+      const erster = gespeichert.eintraege?.[0];
+      expect(erster?.test_art).toBe("tempo");
+      expect(erster?.urteil).toBe("rechenbruecke_fehlt");
+      expect(erster?.luecken).toEqual(["rechenbruecke_fehlt"]);
+      expect(erster?.modell).toBeTruthy();
+    });
+  });
 });
 

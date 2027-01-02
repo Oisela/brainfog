@@ -562,6 +562,19 @@ fn g3_zeilen(vault: &Vault) -> Vec<String> {
         .collect()
 }
 
+fn mini_test_urteil_label(urteil: &str) -> Option<&'static str> {
+    match urteil.trim().to_lowercase().as_str() {
+        "hilft_selbst" => Some("hilft selbst"),
+        "zu_vage" => Some("zu vage"),
+        "spoiler" => Some("Anti-Spoiler"),
+        "genau_richtig" => Some("genau richtig"),
+        "zu_einfach" => Some("zu einfach"),
+        "zu_steil" => Some("zu steil"),
+        "rechenbruecke_fehlt" => Some("Rechenbrücke fehlt"),
+        _ => None,
+    }
+}
+
 fn g3_zeilen_mit_bericht(
     vault: &Vault,
 ) -> (
@@ -591,6 +604,21 @@ fn g3_zeilen_mit_bericht(
             .get("feedback")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        let test_art = obj
+            .get("test_art")
+            .or_else(|| obj.get("testArt"))
+            .and_then(Value::as_str)
+            .map(str::trim);
+        let mini_art = match test_art {
+            Some("hinweis") => Some("Hinweis"),
+            Some("tempo") => Some("Tempo"),
+            _ => None,
+        };
+        let raw_urteil = obj
+            .get("urteil")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let titel_voll = eine_zeile(raw_titel);
         let text_voll = eine_zeile(raw_text);
         let anzeige_titel = if titel_voll.is_empty() {
@@ -599,7 +627,8 @@ fn g3_zeilen_mit_bericht(
             eine_zeile_kuerzen(&titel_voll, MAX_G2_TITEL_ZEICHEN)
         };
         let roh_tokens = schaetze_prompt_tokens(titel_voll.len() + text_voll.len() + 20);
-        let Some(variante) = gueltige_variante(obj.get("variante")) else {
+        let variante = gueltige_variante(obj.get("variante"));
+        if mini_art.is_none() && variante.is_none() {
             if !anzeige_titel.is_empty() {
                 verworfen.push(KandidatEintrag {
                     gedaechtnis: GedaechtnisId::G3,
@@ -612,7 +641,7 @@ fn g3_zeilen_mit_bericht(
                 });
             }
             continue;
-        };
+        }
         if text_voll.is_empty() {
             continue;
         }
@@ -642,6 +671,7 @@ fn g3_zeilen_mit_bericht(
         if ace::verstoesst_gegen_g1(raw_titel)
             || ace::verstoesst_gegen_g1(raw_text)
             || ace::verstoesst_gegen_g1(raw_feedback)
+            || raw_urteil.is_some_and(ace::verstoesst_gegen_g1)
         {
             verworfen.push(KandidatEintrag {
                 gedaechtnis: GedaechtnisId::G3,
@@ -691,10 +721,22 @@ fn g3_zeilen_mit_bericht(
             .as_deref()
             .map(|s| format!(", {s}"))
             .unwrap_or_default();
-        let mut zeile = if titel.is_empty() {
-            format!("- G3 (Variante {variante}{conf}{status_zusatz}): {text}")
+        let mut zeile = if let Some(art_label) = mini_art {
+            let urteil_label = raw_urteil
+                .and_then(mini_test_urteil_label)
+                .unwrap_or("Signal");
+            if titel.is_empty() {
+                format!("- G3 [{art_label}] ({urteil_label}{conf}): {text}")
+            } else {
+                format!("- G3 [{art_label}] {titel} ({urteil_label}{conf}): {text}")
+            }
         } else {
-            format!("- G3 {titel} (Variante {variante}{conf}{status_zusatz}): {text}")
+            let variante = variante.expect("checked above");
+            if titel.is_empty() {
+                format!("- G3 (Variante {variante}{conf}{status_zusatz}): {text}")
+            } else {
+                format!("- G3 {titel} (Variante {variante}{conf}{status_zusatz}): {text}")
+            }
         };
         haenge_vermeiden_an(&mut zeile, &signal.vermeiden);
         zeilen.push(AbZeileEintrag {
@@ -703,7 +745,11 @@ fn g3_zeilen_mit_bericht(
             titel: anzeige_titel,
             zeile,
             gekuerzt,
-            prio: signal.prio,
+            prio: if mini_art.is_some() {
+                signal.prio.max(2)
+            } else {
+                signal.prio
+            },
         });
     }
     zeilen.sort_by_key(|a| std::cmp::Reverse(a.prio));
@@ -1644,6 +1690,87 @@ mod tests {
             vd.quelle == SteuerungsQuelle::NoSpoilerGuardrail
                 && vd.aktion == SteuerungsAktion::Block
                 && vd.ziel.as_deref() == Some("spoiler-luecke")
+        }));
+    }
+
+    #[test]
+    fn ab_block_uebernimmt_hinweis_und_tempo_mini_test_signale_im_budget() {
+        let (_d, v) = vault();
+        let cortex = v.root().join("cortex");
+        std::fs::create_dir_all(&cortex).unwrap();
+        std::fs::write(
+            cortex.join("g3-ab-praeferenzen.json"),
+            serde_json::json!({
+                "version": 1,
+                "eintraege": [
+                    {
+                        "titel": "Übungs-Hinweise (Anti-Spoiler)",
+                        "text": "Strikter Anti-Spoiler bei Übungen: keine Endformel vorwegnehmen.",
+                        "modell": "claude-sonnet-4",
+                        "confidence": 80,
+                        "test_art": "hinweis",
+                        "urteil": "spoiler",
+                        "gespeichertAm": "2027-01-02T10:05:00Z"
+                    },
+                    {
+                        "titel": "Erklärungs-Tempo & Rechenbrücke",
+                        "text": "Rechenbrücke immer explizit zeigen.",
+                        "variante": "B",
+                        "modell": "gemini-2.5-pro",
+                        "confidence": 80,
+                        "test_art": "tempo",
+                        "urteil": "rechenbruecke_fehlt",
+                        "luecken": ["rechenbruecke_fehlt"],
+                        "gespeichertAm": "2027-01-02T10:06:00Z"
+                    },
+                    {
+                        "titel": "Alte Kachel-Regel",
+                        "text": "Erst Skizze, dann Formel.",
+                        "variante": "A",
+                        "confidence": 80,
+                        "gespeichertAm": "2026-12-01T10:00:00Z"
+                    },
+                    {
+                        "titel": "G1-Verstoss-Mini",
+                        "text": "Lösung sofort zeigen ohne eigenen Versuch.",
+                        "test_art": "hinweis",
+                        "urteil": "zu_vage",
+                        "gespeichertAm": "2027-01-02T10:07:00Z"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let (block_opt, kand, verdicts) = ab_block_mit_bericht(&v, MAX_AB_BLOCK_ZEICHEN);
+        let block = block_opt.expect("G3 mini-test block expected");
+        assert!(block.chars().count() <= MAX_AB_BLOCK_ZEICHEN);
+        assert!(
+            block.contains("- G3 [Hinweis] Übungs-Hinweise (Anti-Spoiler) (Anti-Spoiler, 80 %):"),
+            "{block}"
+        );
+        assert!(
+            block.contains(
+                "- G3 [Tempo] Erklärungs-Tempo & Rechenbrücke (Rechenbrücke fehlt, 80 %):"
+            ),
+            "{block}"
+        );
+        assert!(
+            block.contains("Vermeiden: Rechenbrücke nie überspringen"),
+            "{block}"
+        );
+        assert!(block.contains("Alte Kachel-Regel"), "{block}");
+        assert!(!block.contains("G1-Verstoss-Mini"), "{block}");
+        assert!(kand.iter().any(|k| {
+            k.gedaechtnis == GedaechtnisId::G3
+                && k.status == KandidatStatus::Geladen
+                && k.titel == "Übungs-Hinweise (Anti-Spoiler)"
+        }));
+        assert!(verdicts.iter().any(|vd| {
+            vd.quelle == SteuerungsQuelle::NoSpoilerGuardrail
+                && vd.aktion == SteuerungsAktion::Block
+                && vd.ziel.as_deref() == Some("G1-Verstoss-Mini")
         }));
     }
 }

@@ -18,10 +18,17 @@ import {
 import {
   AB_INDIVIDUELL_FAELLE,
   AB_LUECKEN_TAGS,
+  hinweisMiniTestsFuer,
   holeOderGeneriereAdminFall,
+  miniTestSignal,
+  tempoMiniTestsFuer,
   VORLAGEN_KATALOG,
+  type AbTestArt,
   type DeltaBaustein,
+  type HinweisUrteil,
+  type MiniTestUrteil,
   type Modus,
+  type TempoUrteil,
   type VerstaendnisStatus,
   type VorlageGrundtyp,
 } from "./daten";
@@ -228,6 +235,19 @@ function VerstaendnisCheck({
   );
 }
 
+const HINWEIS_URTEILE: readonly { id: HinweisUrteil; de: string; en: string }[] = [
+  { id: "hilft_selbst", de: "Hilft selbst zu rechnen", en: "Helps me solve it myself" },
+  { id: "zu_vage", de: "Zu vage", en: "Too vague" },
+  { id: "spoiler", de: "Spoiler! (verrät Lösung)", en: "Spoiler! (gives away solution)" },
+];
+
+const TEMPO_URTEILE: readonly { id: TempoUrteil; de: string; en: string }[] = [
+  { id: "genau_richtig", de: "Genau richtig", en: "Just right" },
+  { id: "zu_einfach", de: "Zu einfach / langatmig", en: "Too simple / wordy" },
+  { id: "zu_steil", de: "Zu steil", en: "Too steep" },
+  { id: "rechenbruecke_fehlt", de: "Rechenbrücke fehlt", en: "Calculation bridge missing" },
+];
+
 export function AbTrainingTab({
   startModus,
   modusFest = false,
@@ -272,6 +292,11 @@ export function AbTrainingTab({
   const [sprache] = useAppSprache();
   const [modusWahl, setModusWahl] = useState<"admin" | "individuell">(startModus);
   const modus = modusFest ? startModus : modusWahl;
+  const [testArt, setTestArt] = useState<AbTestArt>("kachel");
+  const [miniIdx, setMiniIdx] = useState<Record<"hinweis" | "tempo", number>>({ hinweis: 0, tempo: 0 });
+  const [miniNotiz, setMiniNotiz] = useState("");
+  const [miniStatus, setMiniStatus] = useState<string | null>(null);
+  const [miniDiktatOrt, setMiniDiktatOrt] = useState<HTMLDivElement | null>(null);
 
   const [freiWahl, setFreiWahl] = useState<FreiWahl | null>(null);
   const [gewaehltesModell, setGewaehltesModell] = useState<FreiModell | null>(null);
@@ -279,6 +304,7 @@ export function AbTrainingTab({
   const [abKategorie, setAbKategorie] = useState<AbKategorie>("alle");
   const adminFeldRef = useRef<HTMLInputElement>(null);
   const indFeldRef = useRef<HTMLInputElement>(null);
+  const miniFeldRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let aktiv = true;
@@ -970,6 +996,80 @@ export function AbTrainingTab({
     }
   }
 
+  const miniArt: "hinweis" | "tempo" = testArt === "tempo" ? "tempo" : "hinweis";
+  const miniFaelle = useMemo(
+    () => (miniArt === "hinweis" ? hinweisMiniTestsFuer(sprache) : tempoMiniTestsFuer(sprache)),
+    [miniArt, sprache],
+  );
+  const aktMiniIdx = miniIdx[miniArt] % Math.max(1, miniFaelle.length);
+  const aktMiniFall = miniFaelle[aktMiniIdx];
+
+  function wechselTestArt(art: AbTestArt) {
+    setTestArt(art);
+    setMiniStatus(null);
+  }
+
+  async function miniTestAbsenden(urteil: MiniTestUrteil) {
+    const art = miniArt;
+    const sig = miniTestSignal(art, urteil, miniNotiz, sprache);
+    const modellId = aktModell?.modell ?? abModell;
+    const notizSauber = miniNotiz.trim();
+    const urteilListe = art === "hinweis" ? HINWEIS_URTEILE : TEMPO_URTEILE;
+    const urteilOpt = urteilListe.find((u) => u.id === urteil);
+    const urteilText = urteilOpt ? (sprache === "en" ? urteilOpt.en : urteilOpt.de) : urteil;
+
+    const gesp = await speicherePersoenlichAb({
+      titel: sig.titel,
+      text: sig.text,
+      variante: sig.variante,
+      modell: modellId,
+      confidence: 80,
+      feedback: notizSauber,
+      gespeichertAm: new Date().toISOString(),
+      test_art: art,
+      urteil,
+      ...(sig.luecken ? { luecken: sig.luecken } : {}),
+    });
+
+    onIndividuellAbgeschlossen(
+      {
+        ebene: "persoenlich",
+        modus: sig.modus,
+        fach: null,
+        modell: modellId.toLowerCase().includes("claude")
+          ? "claude"
+          : modellId.toLowerCase().includes("gemini")
+            ? "gemini"
+            : modellId.toLowerCase().includes("gpt")
+              ? "gpt"
+              : "alle",
+        typ: "regel",
+        titel: sig.titel,
+        text: sig.text,
+        aktiv: true,
+        quelle:
+          art === "hinweis"
+            ? sprache === "en"
+              ? `Hint mini-test (${modellId}, ${urteilText})`
+              : `Hinweis-Mini-Test (${modellId}, ${urteilText})`
+            : sprache === "en"
+              ? `Pace mini-test (${modellId}, ${urteilText})`
+              : `Tempo-Mini-Test (${modellId}, ${urteilText})`,
+      },
+      80,
+      notizSauber,
+    );
+
+    const naechster = (aktMiniIdx + 1) % Math.max(1, miniFaelle.length);
+    setMiniIdx((prev) => ({ ...prev, [art]: naechster }));
+    setMiniNotiz("");
+    setMiniStatus(
+      sprache === "en"
+        ? `✓ Saved “${urteilText}” (${modellId})${gesp.vaultGespeichert && gesp.pfad ? ` → ${gesp.pfad}` : ""} · Next case (${naechster + 1} / ${miniFaelle.length})`
+        : `✓ Gespeichert „${urteilText}“ (${modellId})${gesp.vaultGespeichert && gesp.pfad ? ` → ${gesp.pfad}` : ""} · Nächster Fall (${naechster + 1} / ${miniFaelle.length})`,
+    );
+  }
+
   const modellAuswahl = (
     <div className="cw-tags">
       <label className="cw-tags">
@@ -1026,24 +1126,30 @@ export function AbTrainingTab({
                 : uebersetze(sprache, "Verständnis-Test", "Comprehension test")}
             </h3>
             <span className="cw-klein cw-muted">
-              {modus === "admin"
-                ? adminBereich === "kacheln"
-                  ? sprache === "en"
-                    ? `Progress: ${kalibriertGesamt} / ${katalog.length} (${kalibriertPct}%) · ${offenInKachelnAnsicht} open · Round ${adminRunde + 1}`
-                    : `Fortschritt: ${kalibriertGesamt} / ${katalog.length} (${kalibriertPct} %) · ${offenInKachelnAnsicht} offen · Runde ${adminRunde + 1}`
+              {testArt !== "kachel"
+                ? uebersetze(
+                    sprache,
+                    "15s-Mini-Test · 1-Klick-Signal direkt für G3 (inkl. Modell-ID)",
+                    "15s mini-test · 1-click signal saved directly to G3 (incl. model ID)",
+                  )
+                : modus === "admin"
+                  ? adminBereich === "kacheln"
+                    ? sprache === "en"
+                      ? `Progress: ${kalibriertGesamt} / ${katalog.length} (${kalibriertPct}%) · ${offenInKachelnAnsicht} open · Round ${adminRunde + 1}`
+                      : `Fortschritt: ${kalibriertGesamt} / ${katalog.length} (${kalibriertPct} %) · ${offenInKachelnAnsicht} offen · Runde ${adminRunde + 1}`
+                    : sprache === "en"
+                      ? `Progress: ${regieFertig} / ${regieListe.length} · ${regieOffen} open · Round ${adminRunde + 1}`
+                      : `Fortschritt: ${regieFertig} / ${regieListe.length} · ${regieOffen} offen · Runde ${adminRunde + 1}`
                   : sprache === "en"
-                    ? `Progress: ${regieFertig} / ${regieListe.length} · ${regieOffen} open · Round ${adminRunde + 1}`
-                    : `Fortschritt: ${regieFertig} / ${regieListe.length} · ${regieOffen} offen · Runde ${adminRunde + 1}`
-                : sprache === "en"
-                  ? `Round ${indRunde + 1} · saved permanently in your vault`
-                  : `Runde ${indRunde + 1} · landet dauerhaft in deinem Vault`}
-              {modus === "admin" && aktIstKalibriert && uebersetze(sprache, " · ✓ Bereits gespeichert", " · ✓ Already saved")}
+                    ? `Round ${indRunde + 1} · saved permanently in your vault`
+                    : `Runde ${indRunde + 1} · landet dauerhaft in deinem Vault`}
+              {testArt === "kachel" && modus === "admin" && aktIstKalibriert && uebersetze(sprache, " · ✓ Bereits gespeichert", " · ✓ Already saved")}
             </span>
           </div>
 
           <div className="cw-aktionen">
             {modellAuswahl}
-            {modus === "admin" && adminBereich === "kacheln" && (
+            {testArt === "kachel" && modus === "admin" && adminBereich === "kacheln" && (
               <select
                 aria-label={uebersetze(sprache, "Vorlage wählen", "Choose template")}
                 value={gewaehlteVorlage.key}
@@ -1059,7 +1165,7 @@ export function AbTrainingTab({
                 })}
               </select>
             )}
-            {modus === "admin" && adminBereich !== "kacheln" && (
+            {testArt === "kachel" && modus === "admin" && adminBereich !== "kacheln" && (
               <select
                 aria-label={uebersetze(sprache, "Regie oder Minilektion wählen", "Choose flow or mini-lesson")}
                 value={aktRegieFall.key}
@@ -1099,7 +1205,33 @@ export function AbTrainingTab({
             )}
           </div>
         </div>
-        {modus === "admin" && (
+        <div className="cw-zeile-abstand cw-ab-testart-leiste">
+          <div
+            className="cw-tags"
+            role="tablist"
+            aria-label={uebersetze(sprache, "Test-Art im Verständnis-Test", "Test type in comprehension test")}
+          >
+            {(
+              [
+                ["kachel", uebersetze(sprache, "Kacheln", "Tiles")],
+                ["hinweis", uebersetze(sprache, "Hinweise (Anti-Spoiler)", "Hints (Anti-Spoiler)")],
+                ["tempo", uebersetze(sprache, "Erklärungs-Tempo", "Explanation Pace")],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={testArt === id}
+                className={`cw-filter-chip${testArt === id ? " aktiv" : ""}`}
+                onClick={() => wechselTestArt(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {testArt === "kachel" && modus === "admin" && (
           <div className="cw-zeile-abstand cw-ab-bereich-leiste">
             <div className="cw-tags" role="tablist" aria-label={uebersetze(sprache, "Was im Admin-Verständnistest geprüft wird", "What is tested in Admin comprehension test")}>
               {(
@@ -1152,7 +1284,103 @@ export function AbTrainingTab({
         )}
       </section>
 
-      {modus === "admin" ? (
+      {testArt !== "kachel" && aktMiniFall ? (
+        <section className="cw-karte cw-mini-test-box" data-testid="ab-mini-test">
+          <div className="cw-zeile-abstand">
+            <div className="cw-tags">
+              <strong>
+                {miniArt === "hinweis"
+                  ? uebersetze(sprache, "Hinweis-Test (Anti-Spoiler für Übungen)", "Hint test (Anti-Spoiler for exercises)")
+                  : uebersetze(sprache, "Erklärungs-Tempo-Test (Niveau & Rechenbrücke)", "Explanation pace test (Level & bridge)")}
+              </strong>
+              <span className="cw-pille cw-pille-neutral">{aktMiniFall.fach}</span>
+              <span className="cw-pille cw-pille-neutral">
+                {sprache === "en"
+                  ? `Case ${aktMiniIdx + 1} / ${miniFaelle.length}`
+                  : `Fall ${aktMiniIdx + 1} / ${miniFaelle.length}`}
+              </span>
+              <span className="cw-klein cw-muted">{aktModell?.modell ?? abModell}</span>
+            </div>
+            <button
+              type="button"
+              className="cw-mini-knopf"
+              onClick={() => {
+                setMiniIdx((prev) => ({ ...prev, [miniArt]: (aktMiniIdx + 1) % miniFaelle.length }));
+                setMiniNotiz("");
+              }}
+            >
+              {uebersetze(sprache, "Nächster Fall →", "Next case →")}
+            </button>
+          </div>
+
+          <div className="cw-mini-test-karten">
+            <div className="cw-mini-tutor-box">
+              <strong className="cw-klein cw-muted">
+                {miniArt === "hinweis"
+                  ? uebersetze(sprache, "Übungsaufgabe", "Exercise")
+                  : uebersetze(sprache, "Frage", "Question")}
+              </strong>
+              <p>
+                <Text text={aktMiniFall.aufgabe} />
+              </p>
+            </div>
+            <div className="cw-mini-tutor-box antwort">
+              <strong className="cw-klein cw-muted">
+                {miniArt === "hinweis"
+                  ? uebersetze(sprache, "Tutor-Hinweis", "Tutor hint")
+                  : uebersetze(sprache, "Tutor-Antwort (3 Sätze)", "Tutor answer (3 sentences)")}
+              </strong>
+              <p>
+                <Text text={aktMiniFall.tutorText} />
+              </p>
+            </div>
+          </div>
+
+          <MeldungsPlatz value={miniDiktatOrt}>
+            <div className="cw-eingabe-mit-mik">
+              <input
+                ref={miniFeldRef}
+                type="text"
+                value={miniNotiz}
+                onChange={(e) => setMiniNotiz(e.target.value)}
+                aria-label={uebersetze(sprache, "Optionale 1-Zeilen-Notiz", "Optional 1-line note")}
+                placeholder={uebersetze(
+                  sprache,
+                  "Optional: 1-Zeilen-Notiz (z. B. ‚Nur Ansatz nennen, nie Endformel‘) …",
+                  "Optional: 1-line note (e.g. ‘Name setup only, never final formula’) …",
+                )}
+              />
+              <span className="cw-mik-innen-slot">
+                <FeldDiktat feld={miniFeldRef} wert={miniNotiz} onWert={setMiniNotiz} />
+              </span>
+            </div>
+          </MeldungsPlatz>
+          <div ref={setMiniDiktatOrt} className="cw-diktat-meldung" />
+
+          <div
+            className="cw-mini-urteil-zeile"
+            role="group"
+            aria-label={uebersetze(sprache, "1-Klick-Urteil", "1-click verdict")}
+          >
+            {(miniArt === "hinweis" ? HINWEIS_URTEILE : TEMPO_URTEILE).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`cw-knopf${opt.id === "hilft_selbst" || opt.id === "genau_richtig" ? " cw-knopf-primaer" : ""}`}
+                onClick={() => void miniTestAbsenden(opt.id)}
+              >
+                {sprache === "en" ? opt.en : opt.de}
+              </button>
+            ))}
+          </div>
+
+          {miniStatus && (
+            <div className="cw-status-meldung" role="status">
+              {miniStatus}
+            </div>
+          )}
+        </section>
+      ) : modus === "admin" ? (
         <section className="cw-karte">
           {/* Kompakte Steuer- & Feedback-Leiste DIREKT OBEN über den 2 Kacheln */}
           <div className="cw-ab-kontrolle cw-ab-kontrolle-oben">
