@@ -11,7 +11,7 @@ import {
 const FREIE_THEMEN = [
   {
     name: "Fock-Zustände",
-    erwartetTop1: ["potential-niveaus", "matrix-abbildung"],
+    erwartetTop1: ["operator-kommutator", "potential-niveaus", "matrix-abbildung"],
     verbotenTop3: ["strahlengang", "geometrie-schnitt"],
   },
   {
@@ -26,7 +26,7 @@ const FREIE_THEMEN = [
   },
   {
     name: "Carnot-Prozess",
-    erwartetTop1: ["prozess-system"],
+    erwartetTop1: ["phasendiagramm-thermo", "prozess-system"],
     verbotenTop3: ["strahlengang", "geometrie-schnitt"],
   },
 ] as const;
@@ -119,15 +119,36 @@ describe("routeTop3Vorlagen & assembleCortexBriefing (AT1851)", () => {
     expect(darstellung.map((r) => r.vorlage.key)).not.toContain("koordinaten-element");
 
     const fock = routeTop3Vorlagen("Leiteroperatoren Kommutator Eigenzustände Hamilton", VORLAGEN_KATALOG);
-    expect(["potential-niveaus", "matrix-abbildung"]).toContain(fock[0].vorlage.key);
+    expect(["operator-kommutator", "potential-niveaus", "matrix-abbildung"]).toContain(fock[0].vorlage.key);
     expect(fock[0].treffer.length).toBeGreaterThanOrEqual(3);
 
     const vektoranalysis = routeTop3Vorlagen("Wegintegral Satz von Stokes Rotation Divergenz Gradient Vektorfeld", VORLAGEN_KATALOG);
     expect(vektoranalysis[0].vorlage.key).toBe("feldlinien-2d");
 
     const thermo = routeTop3Vorlagen("Entropie Enthalpie isotherme adiabatische Wärmepumpe Thermodynamik", VORLAGEN_KATALOG);
-    expect(["prozess-system", "funktion-regler", "verteilung-grenzwert"]).toContain(thermo[0].vorlage.key);
+    expect(["phasendiagramm-thermo", "prozess-system", "funktion-regler", "verteilung-grenzwert"]).toContain(
+      thermo[0].vorlage.key,
+    );
     expect(thermo.map((r) => r.vorlage.key)).not.toContain("strahlengang");
+  });
+
+  it("routet die 4 neuen Physik-Vorlagen (Experiment, Operatoren, pV/TS, Bode) auf Platz 1 (#3590)", () => {
+    expect(
+      routeTop3Vorlagen("Hanbury-Brown-Twiss-Experiment mit Strahlteiler und Koinzidenz-Detektor", VORLAGEN_KATALOG)[0]
+        .vorlage.key,
+    ).toBe("experiment-aufbau");
+    expect(
+      routeTop3Vorlagen("Normalordnung von Leiteroperatoren, Kommutator und Fock-Zustandsleiter", VORLAGEN_KATALOG)[0]
+        .vorlage.key,
+    ).toBe("operator-kommutator");
+    expect(
+      routeTop3Vorlagen("pV-Diagramm und TS-Diagramm eines Kreisprozesses mit isobarer Arbeit-Fläche", VORLAGEN_KATALOG)[0]
+        .vorlage.key,
+    ).toBe("phasendiagramm-thermo");
+    expect(
+      routeTop3Vorlagen("RC-Tiefpass Schaltkreis mit Grenzfrequenz im Bode-Diagramm (Amplitudengang)", VORLAGEN_KATALOG)[0]
+        .vorlage.key,
+    ).toBe("schaltkreis-bode");
   });
 
   it("nutzt bei unbekannten Themen einen fachneutralen Fallback statt strahlengang und behält echte Optik-Treffer", () => {

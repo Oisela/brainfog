@@ -2719,7 +2719,7 @@ export function GehirnVisualTab({
             {onStartAb && (
               <button type="button" className="cw-knopf cw-knopf-primaer cw-c3d-ab-btn" onClick={onStartAb}>
                 <Icon name="compare" />
-                <span>{t("A/B-Training öffnen", "Open A/B training")}</span>
+                <span>{t("Verständnis-Test öffnen", "Open comprehension test")}</span>
               </button>
             )}
             {!onStartAb && onOeffneWerkstatt && (

@@ -90,7 +90,7 @@ export function UebersichtTab({
                 <strong>Proactive Cortex Trigger:</strong> <code>herleitung-fluss</code> had{" "}
                 <strong>3 blockers</strong> in the last 7 days (Optics &amp; Calculus III).
                 <div className="cw-klein cw-muted">
-                  Instead of blindly appending rules: a short personal A/B training (60 sec) calibrates your derivation style.
+                  Instead of blindly appending rules: a short personal comprehension test (60 sec) calibrates your derivation style.
                 </div>
               </>
             ) : (
@@ -98,18 +98,18 @@ export function UebersichtTab({
                 <strong>Proaktiver Cortex-Trigger:</strong> Bei <code>herleitung-fluss</code> gab es in den letzten 7 Tagen{" "}
                 <strong>3× Hänger</strong> (Optik &amp; Analysis III).
                 <div className="cw-klein cw-muted">
-                  Statt blind Regeln anzuhängen: kurzes individuelles A/B-Training (60 Sek.) kalibriert deinen Herleitungs-Stil.
+                  Statt blind Regeln anzuhängen: kurzer persönlicher Verständnistest (60 Sek.) kalibriert deinen Herleitungs-Stil.
                 </div>
               </>
             )}
           </div>
           <div className="cw-aktionen">
             <button type="button" className="cw-knopf cw-knopf-primaer" onClick={onStartIndividuellAb}>
-              {uebersetze(sprache, "Individuelles A/B öffnen →", "Open Personal A/B →")}
+              {uebersetze(sprache, "Persönlichen Verständnistest öffnen →", "Open personal comprehension test →")}
             </button>
             {onStartAdminAb && (
               <button type="button" className="cw-knopf" onClick={onStartAdminAb}>
-                {uebersetze(sprache, "Admin-A/B hier öffnen", "Open Admin A/B here")}
+                {uebersetze(sprache, "Admin-Verständnistest öffnen", "Open Admin comprehension test")}
               </button>
             )}
           </div>
@@ -565,14 +565,14 @@ export function UebersichtTab({
                   className="cw-knopf cw-knopf-primaer"
                   onClick={() => onStartAdminAbBereich("regie")}
                 >
-                  {uebersetze(sprache, "In Admin-A/B: Wann / Wo / Wie trainieren →", "In Admin A/B: Train When / Where / How →")}
+                  {uebersetze(sprache, "Im Admin-Verständnistest: Wann / Wo / Wie prüfen →", "In Admin comprehension test: Test When / Where / How →")}
                 </button>
                 <button
                   type="button"
                   className="cw-knopf"
                   onClick={() => onStartAdminAbBereich("minilektion")}
                 >
-                  {uebersetze(sprache, "Minilektionen (G1+G2) trainieren →", "Train mini-lessons (G1+G2) →")}
+                  {uebersetze(sprache, "Minilektionen (G1+G2) prüfen →", "Test mini-lessons (G1+G2) →")}
                 </button>
               </>
             )}
@@ -584,7 +584,7 @@ export function UebersichtTab({
                     className="cw-knopf cw-knopf-primaer"
                     onClick={() => onStartAdminAbBereich("kacheln")}
                   >
-                    {uebersetze(sprache, "In Admin-A/B: Einzel-Kacheln trainieren →", "In Admin A/B: Train single tiles →")}
+                    {uebersetze(sprache, "Im Admin-Verständnistest: Einzel-Kacheln prüfen →", "In Admin comprehension test: Test single tiles →")}
                   </button>
                 )}
                 <button type="button" className="cw-knopf" onClick={onOeffneVorlagen}>
@@ -594,7 +594,7 @@ export function UebersichtTab({
             )}
             {gInfo.id === "G3" && (
               <button type="button" className="cw-knopf cw-knopf-primaer" onClick={onStartIndividuellAb}>
-                {uebersetze(sprache, "Individuelles A/B (Dein Stil) öffnen →", "Open Personal A/B (Your style) →")}
+                {uebersetze(sprache, "Persönlichen Verständnistest (Dein Stil) öffnen →", "Open personal comprehension test (Your style) →")}
               </button>
             )}
             {gInfo.id === "G4" && (

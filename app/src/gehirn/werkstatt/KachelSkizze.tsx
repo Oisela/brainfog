@@ -528,6 +528,87 @@ function inhalt(art: string, p: number) {
           ))}
         </>
       );
+    case "experiment":
+      return (
+        <>
+          <rect x="14" y="48" width="34" height="22" rx="3" fill="var(--sheet)" stroke="var(--accent)" strokeWidth="1.2" />
+          <text x="31" y="62" textAnchor="middle" fontSize="8" fill="var(--ink)">Q</text>
+          <line x1="48" y1="59" x2="106" y2="59" stroke="var(--accent)" strokeWidth="1.8" />
+          <line x1="96" y1="71" x2="116" y2="47" stroke="var(--ink)" strokeWidth="2.2" />
+          <line x1="106" y1="59" x2="162" y2="59" stroke="var(--accent)" strokeWidth="1.6" />
+          <line x1="106" y1="59" x2="106" y2="24" stroke="var(--x1)" strokeWidth="1.6" />
+          <line x1="106" y1="24" x2="162" y2="24" stroke="var(--x1)" strokeWidth="1.6" />
+          <rect x="162" y="48" width="44" height="22" rx="3" fill="var(--sheet)" stroke="var(--accent)" strokeWidth="1.2" />
+          <text x="184" y="62" textAnchor="middle" fontSize="8" fill="var(--ink)">D₁</text>
+          <rect x="162" y="13" width="44" height="22" rx="3" fill="var(--sheet)" stroke="var(--x1)" strokeWidth="1.2" />
+          <text x="184" y="27" textAnchor="middle" fontSize="8" fill="var(--ink)">D₂</text>
+          <text x="110" y="102" textAnchor="middle" fontSize="8" fill="var(--ok)">g⁽²⁾(0) = 0</text>
+        </>
+      );
+    case "operator":
+      return (
+        <>
+          {[0, 1, 2, 3].map((k) => {
+            const y = 96 - k * 24;
+            return (
+              <g key={k}>
+                <line
+                  x1="56"
+                  y1={y}
+                  x2="132"
+                  y2={y}
+                  stroke={k === 1 ? "var(--accent)" : "var(--rule)"}
+                  strokeWidth={k === 1 ? 2.2 : 1.3}
+                />
+                <text x="46" y={y + 3} textAnchor="end" fontSize="8.5" fill={k === 1 ? "var(--accent)" : "var(--ink)"}>
+                  |{k}⟩
+                </text>
+              </g>
+            );
+          })}
+          <text x="144" y="54" fontSize="8.5" fill="var(--ok)">↑ a†</text>
+          <text x="144" y="80" fontSize="8.5" fill="var(--x1)">↓ a</text>
+          <text x="144" y="102" fontSize="8" fill="var(--muted)">[a, a†]=1</text>
+        </>
+      );
+    case "thermo":
+      return (
+        <>
+          <line x1="26" y1="98" x2="202" y2="98" stroke="var(--rule)" strokeWidth="1.2" />
+          <line x1="26" y1="16" x2="26" y2="98" stroke="var(--rule)" strokeWidth="1.2" />
+          <text x="16" y="24" fontSize="8.5" fill="var(--muted)">p</text>
+          <text x="196" y="110" fontSize="8.5" fill="var(--muted)">V</text>
+          <path
+            d="M 56 32 Q 96 38 138 46 Q 156 66 174 88 Q 126 84 82 76 Q 68 56 56 32 Z"
+            fill="var(--accent-bg)"
+            stroke="var(--accent)"
+            strokeWidth="1.8"
+          />
+          <text x="114" y="65" textAnchor="middle" fontSize="8.5" fontWeight="600" fill="var(--accent)">W</text>
+          <text x="108" y="24" textAnchor="middle" fontSize="7.8" fill="var(--x1)">T_h</text>
+          <text x="132" y="95" textAnchor="middle" fontSize="7.8" fill="var(--muted)">T_k</text>
+        </>
+      );
+    case "bode":
+      return (
+        <>
+          <line x1="14" y1="48" x2="28" y2="48" stroke="var(--ink)" strokeWidth="1.3" />
+          <rect x="28" y="42" width="24" height="12" fill="var(--sheet)" stroke="var(--ink)" strokeWidth="1.2" />
+          <text x="40" y="51" textAnchor="middle" fontSize="7.5" fill="var(--ink)">R</text>
+          <line x1="52" y1="48" x2="80" y2="48" stroke="var(--ink)" strokeWidth="1.3" />
+          <line x1="68" y1="48" x2="68" y2="62" stroke="var(--ink)" strokeWidth="1.3" />
+          <line x1="60" y1="62" x2="76" y2="62" stroke="var(--accent)" strokeWidth="1.8" />
+          <line x1="60" y1="68" x2="76" y2="68" stroke="var(--accent)" strokeWidth="1.8" />
+          <line x1="68" y1="68" x2="68" y2="86" stroke="var(--ink)" strokeWidth="1.3" />
+          <line x1="14" y1="86" x2="80" y2="86" stroke="var(--ink)" strokeWidth="1.3" />
+          <line x1="100" y1="92" x2="206" y2="92" stroke="var(--rule)" strokeWidth="1.1" />
+          <line x1="100" y1="22" x2="100" y2="92" stroke="var(--rule)" strokeWidth="1.1" />
+          <polyline points="102,34 150,34 204,84" fill="none" stroke="var(--accent)" strokeWidth="2" />
+          <line x1="150" y1="24" x2="150" y2="92" stroke="var(--x1)" strokeDasharray="3 3" strokeWidth="1.1" />
+          <circle cx="150" cy="39" r="3" fill="var(--x1)" />
+          <text x="150" y="105" textAnchor="middle" fontSize="8" fill="var(--x1)">f_g</text>
+        </>
+      );
     default:
       return <text x="20" y="60" fontSize="11" fill="var(--muted)">{art}</text>;
   }

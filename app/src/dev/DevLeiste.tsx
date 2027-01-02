@@ -97,7 +97,7 @@ export function DevLeiste() {
       <details className="dev-gruppe dev-aelter">
         <summary>Älter &amp; Werkzeuge</summary>
         <button type="button" className="varianten-knopf" onClick={oeffneAdminAb}>
-          ★ Admin-A/B-Test
+          ★ Admin-Verständnistest
         </button>
         <button
           type="button"

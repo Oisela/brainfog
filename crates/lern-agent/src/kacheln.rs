@@ -13,12 +13,12 @@ use lern_core::gehirn::{
     RoutingAuswahl, RoutingGrund, RoutingStand, GEWICHT_AB, GEWICHT_RETENTION_7T, GEWICHT_TRANSFER,
 };
 
-/// The 21 templates: `key`, title and when to use it, derived directly from
+/// The 25 templates: `key`, title and when to use it, derived directly from
 /// `lern_core::decision_router::KATALOG` (kept in full sync with `VORLAGEN_KATALOG` by test).
-pub const VORLAGEN: [(&str, &str, &str); 21] = {
-    let mut out = [("", "", ""); 21];
+pub const VORLAGEN: [(&str, &str, &str); 25] = {
+    let mut out = [("", "", ""); 25];
     let mut i = 0;
-    while i < 21 {
+    while i < 25 {
         let e = KATALOG[i];
         out[i] = (e.id, e.titel, e.wann);
         i += 1;
@@ -34,7 +34,7 @@ pub const STANDARD_BASELINE: f64 = 0.5;
 pub const MAX_KACHEL_BLOCK_ZEICHEN: usize = 950;
 
 /// Deterministic 64-bit seed per session so Top-3 routing stays byte-identical across turns
-/// (keeping prompt caches warm) while exploring all 21 templates across sessions.
+/// (keeping prompt caches warm) while exploring all 25 templates across sessions.
 pub fn sitzungs_seed(sitzung: lern_core::Id) -> u64 {
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0100_0000_01b3;
@@ -49,7 +49,7 @@ pub(crate) fn hat_abschnitt(system: &str, kopf: &str) -> bool {
     system.lines().any(|z| z.trim_end() == kopf)
 }
 
-/// Top 3 of all 21 templates for `kontext` (see [`waehle_top3`]).
+/// Top 3 of all 25 templates for `kontext` (see [`waehle_top3`]).
 pub fn waehle(
     stand: &RoutingStand,
     kontext: KontextRaster,
@@ -323,7 +323,7 @@ mod tests {
     /// Parses `VORLAGEN_KATALOG` entries and `FACHNEUTRALE_FALLBACKS` from `daten.ts` so every
     /// field (`key`, `titel`, `wann`, `stichwoerter`, `fachneutral`, `qualitaet`) stays in sync.
     #[test]
-    fn catalogue_has_the_21_templates_of_the_workshop() {
+    fn catalogue_has_the_25_templates_of_the_workshop() {
         let ts = include_str!("../../../app/src/gehirn/werkstatt/daten.ts");
 
         let fn_start = ts.find("const FACHNEUTRALE_FALLBACKS = new Set([").unwrap();
@@ -371,9 +371,9 @@ mod tests {
             ts_eintraege.push((key, titel, wann, stichwoerter, qualitaet));
         }
 
-        assert_eq!(ts_eintraege.len(), 21);
+        assert_eq!(ts_eintraege.len(), 25);
         let core: Vec<_> = katalog_vorlagen().collect();
-        assert_eq!(core.len(), 21);
+        assert_eq!(core.len(), 25);
 
         for (i, ((key, titel, wann, sw, qual), c)) in ts_eintraege.iter().zip(&core).enumerate() {
             assert_eq!(c.id, key.as_str(), "id mismatch at index {i}");
@@ -392,14 +392,14 @@ mod tests {
         }
         assert_eq!(
             VORLAGEN.iter().map(|v| v.0).collect::<BTreeSet<_>>().len(),
-            21
+            25
         );
     }
 
-    /// Without data every template may be picked; over seeds the routing reaches all 21, and
+    /// Without data every template may be picked; over seeds the routing reaches all 25, and
     /// every pick has 2 exploitation slots plus 1 exploration slot.
     #[test]
-    fn routing_draws_from_all_21_with_an_exploration_slot() {
+    fn routing_draws_from_all_25_with_an_exploration_slot() {
         let stand = RoutingStand::default();
         let mut gesehen = BTreeSet::new();
         for seed in 0..400 {
@@ -415,7 +415,7 @@ mod tests {
             );
             gesehen.extend(a.into_iter().map(|x| x.kachel_id));
         }
-        assert_eq!(gesehen.len(), 21);
+        assert_eq!(gesehen.len(), 25);
     }
 
     /// A tile that works is exploited; one below the G1 baseline never shows, whatever its A/B

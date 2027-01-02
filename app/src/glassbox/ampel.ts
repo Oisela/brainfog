@@ -40,7 +40,7 @@ export function ampelVon(zug: Zug | undefined, dropped: number, sprache: AppSpra
 export function nichtErfasst(sprache: AppSprache): string {
   return uebersetze(
     sprache,
-    "Gezeigt werden nur aufgezeichnete Aufrufe. Nicht aufgezeichnet werden zum Beispiel Board-Abschluss, A/B-Training, Gemini Live und ElevenLabs.",
-    "Only recorded calls are shown. Not recorded are, for example, closing a board, A/B training, Gemini Live and ElevenLabs.",
+    "Gezeigt werden nur aufgezeichnete Aufrufe. Nicht aufgezeichnet werden zum Beispiel Board-Abschluss, Verständnis-Test, Gemini Live und ElevenLabs.",
+    "Only recorded calls are shown. Not recorded are, for example, closing a board, comprehension test, Gemini Live and ElevenLabs.",
   );
 }

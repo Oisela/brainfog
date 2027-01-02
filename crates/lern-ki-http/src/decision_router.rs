@@ -1111,8 +1111,8 @@ mod tests {
         let router = DecisionRouter::neu(Some(mock), isolierte_konfig("benchmark"));
 
         let vergleich = fuehre_benchmark_aus(&router, BENCHMARK_FAELLE).await;
-        assert_eq!(vergleich.alt.gesamt, 19);
-        assert_eq!(vergleich.neu.gesamt, 19);
+        assert_eq!(vergleich.alt.gesamt, BENCHMARK_FAELLE.len());
+        assert_eq!(vergleich.neu.gesamt, BENCHMARK_FAELLE.len());
         assert!(
             vergleich.neu.treffer > vergleich.alt.treffer,
             "expected decision router ({}/{}) to outperform keyword heuristic ({}/{})",
@@ -1121,7 +1121,7 @@ mod tests {
             vergleich.alt.treffer,
             vergleich.alt.gesamt,
         );
-        assert_eq!(vergleich.neu.treffer, 19);
+        assert_eq!(vergleich.neu.treffer, BENCHMARK_FAELLE.len());
         assert_eq!(vergleich.neu.verboten_treffer, 0);
         assert_eq!(vergleich.neu.neutral_treffer, vergleich.neu.neutral_gesamt);
         assert!(

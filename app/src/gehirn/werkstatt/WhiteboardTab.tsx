@@ -423,7 +423,7 @@ const KNOTEN_DETAILS: Record<string, KnotenDetail> = {
       },
     ],
     zielTab: "ab",
-    zielLabel: "A/B-Training öffnen",
+    zielLabel: "Verständnis-Test öffnen",
   },
   g4: {
     id: "g4",
@@ -999,7 +999,7 @@ const KNOTEN_DETAILS_EN: Record<string, KnotenDetailEn> = {
         wirkung: "Loads only rules for your profile & active language model.",
       },
     ],
-    zielLabel: "Open A/B Training",
+    zielLabel: "Open comprehension test",
   },
   g4: {
     gruppe: "Column 1 · 6 Memories",
