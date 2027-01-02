@@ -180,7 +180,7 @@ export const SEITEN: readonly Seite[] = [
     titel: "Tutor-Werkstatt",
     symbol: "werkstatt",
     gruppe: "system",
-    kurz: "Übersicht, Flowchart, Live-Assembler, Regeln & Playbook, 21 Vorlagen, Admin-A/B, Individuelles A/B, Curator-Test und System-Prüfstand.",
+    kurz: "Übersicht, Flowchart, Live-Assembler, Regeln & Playbook, 25 Vorlagen, Admin-Verständnistest, Persönlicher Verständnistest, Curator-Test und System-Prüfstand.",
     stichworte: [
       "Cortex",
       "Workshop",
@@ -196,6 +196,8 @@ export const SEITEN: readonly Seite[] = [
       "Prüfstand",
       "Diagnose",
       "Diagnostics",
+      "Verständnis-Test",
+      "Comprehension test",
       "A/B",
     ],
   },

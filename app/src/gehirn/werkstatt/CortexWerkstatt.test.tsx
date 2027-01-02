@@ -245,8 +245,8 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
       fsSchliessen!.click();
     });
 
-    // A/B-Training wechseln
-    await klickText(/A\/B-Training öffnen|60-Sek-A\/B starten/);
+    // Verständnis-Test wechseln
+    await klickText(/Verständnis-Test öffnen/);
     expect(host.textContent).toContain("Variante A hat mir mehr geholfen");
     await klickText(/^Gehirn$/);
 
@@ -330,11 +330,11 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(host.textContent).toContain("QM: Rückmeldung aus Übung umsetzen");
   });
 
-  it("erzeugt im individuellen A/B-Training (Gehirn) einen persönlichen Cortex-Baustein ohne Admin-Umschalter", async () => {
+  it("erzeugt im persönlichen Verständnistest (Gehirn) einen persönlichen Cortex-Baustein ohne Admin-Umschalter", async () => {
     await act(async () => {
       root.render(<CortexWerkstatt bereich="gehirn" />);
     });
-    await klickText(/^A\/B-Training$/);
+    await klickText(/^Verständnis-Test$/);
     expect(host.textContent).not.toContain("A · Allgemein (Admin / Standard");
     await klickText(/Variante A hat mir mehr geholfen/);
     await klickText(/In meinen Cortex speichern/);
@@ -417,11 +417,11 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(svg.textContent).toContain("≈ 90° (Brewster!)");
   });
 
-  it("startet im Admin-A/B-Training bei Confidence < 75 % den Verzweigungs-Verlauf ohne Individuell-Umschalter", async () => {
+  it("startet im Admin-Verständnistest bei Confidence < 75 % den Verzweigungs-Verlauf ohne Individuell-Umschalter", async () => {
     await act(async () => {
       root.render(<CortexWerkstatt bereich="einstellungen" />);
     });
-    await klickText(/Admin-A\/B-Training/);
+    await klickText(/Admin-Verständnistest/);
     expect(host.textContent).not.toContain("B · Individuell (Nutzer / Stil");
     const varianteB = host.querySelectorAll(".cw-ab-karte")[1]!;
     expect(varianteB.querySelector(".cw-pille")).toBeTruthy();
@@ -442,11 +442,11 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(host.textContent).toContain("Verlauf dieser Kachel");
   });
 
-  it("arbeitet im Admin-A/B erst alle offenen Fälle durch und wiederholt erst nach bewusster neuer Runde", async () => {
+  it("arbeitet im Admin-Verständnistest erst alle offenen Fälle durch und wiederholt erst nach bewusster neuer Runde", async () => {
     await act(async () => {
       root.render(<CortexWerkstatt bereich="einstellungen" />);
     });
-    await klickText(/Admin-A\/B-Training/);
+    await klickText(/Admin-Verständnistest/);
     await klickText(/Wann \/ Wo \/ Wie/);
 
     // Fall 1 speichern → springt zu Fall 2
@@ -556,8 +556,8 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(optik.tokens.gesamt).toBeLessThan(3000);
   });
 
-  it("liefert für alle 21 Vorlagen echte A/B-Kacheln ohne KachelSkizze-Fallback und mit sauberem KaTeX", async () => {
-    expect(VORLAGEN_KATALOG).toHaveLength(21);
+  it("liefert für alle 25 Vorlagen echte Kacheln ohne KachelSkizze-Fallback und mit sauberem KaTeX", async () => {
+    expect(VORLAGEN_KATALOG).toHaveLength(25);
     for (const v of VORLAGEN_KATALOG) {
       for (const ab of ["A", "B"] as const) {
         const kachel =
@@ -583,7 +583,7 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     await act(async () => {
       root.render(<CortexWerkstatt bereich="einstellungen" />);
     });
-    await klickText(/Admin-A\/B-Training/);
+    await klickText(/Admin-Verständnistest/);
 
     const sel = host.querySelector<HTMLSelectElement>('select[aria-label="Vorlage wählen"]')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
@@ -622,11 +622,11 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(karten[1].querySelectorAll(".brett-rz").length).toBe(4);
   });
 
-  it("zeigt bei Wann/Wo/Wie (G1), Minilektionen (G1+G2) und Individuell interaktive Szenen + echte Kacheln", async () => {
+  it("zeigt bei Wann/Wo/Wie (G1), Minilektionen (G1+G2) und Persönlich interaktive Szenen + echte Kacheln", async () => {
     await act(async () => {
       root.render(<CortexWerkstatt bereich="einstellungen" />);
     });
-    await klickText(/Admin-A\/B-Training/);
+    await klickText(/Admin-Verständnistest/);
 
     // 1. Wann / Wo / Wie (G1-Regie): Arbeitsflächen-Vorschau + KaTeX
     await klickText(/Wann \/ Wo \/ Wie/);
@@ -640,26 +640,26 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     await klickText(/Schritt 3 · Lektion links/);
     expect(host.querySelector(".cw-ab-buehne .brett-el.brett-rechnung")).toBeTruthy();
 
-    // 3. Individuelles A/B im Gehirn: kein KachelSkizze-Dummy mehr
+    // 3. Persönlicher Verständnistest im Gehirn: kein KachelSkizze-Dummy mehr
     await act(async () => {
       root.render(<CortexWerkstatt bereich="gehirn" />);
     });
-    await klickText(/^A\/B-Training$/);
+    await klickText(/^Verständnis-Test$/);
     expect(host.querySelector(".cw-ab-buehne .cw-svg")).toBeNull();
     expect(host.querySelector(".cw-ab-buehne .brett-el.brett-rechnung")).toBeTruthy();
     expect(host.querySelectorAll(".cw-ab-buehne .katex").length).toBeGreaterThan(2);
   });
 
-  it("behält neu angelegte Vorlagen über Tab-Wechsel & Reload und setzt beim Sprung ins Admin-A/B auf Einzel-Kacheln zurück", async () => {
+  it("behält neu angelegte Vorlagen über Tab-Wechsel & Reload und setzt beim Sprung ins Admin-Verständnistest auf Einzel-Kacheln zurück", async () => {
     localStorage.clear();
     try {
       await act(async () => {
         root.render(<CortexWerkstatt bereich="einstellungen" />);
       });
-      expect(host.querySelector('[data-testid="cw-tab-vorlagen"] .cw-tab-badge')?.textContent).toBe("21");
+      expect(host.querySelector('[data-testid="cw-tab-vorlagen"] .cw-tab-badge')?.textContent).toBe("25");
 
-      // Zuerst Admin-A/B auf Regie (G1) stellen
-      await klickText(/Admin-A\/B-Training/);
+      // Zuerst Admin-Verständnistest auf Regie (G1) stellen
+      await klickText(/Admin-Verständnistest/);
       await klickText(/Wann \/ Wo \/ Wie/);
       expect(host.querySelector('.cw-ab-bereich-leiste [role="tab"][aria-selected="true"]')?.textContent).toContain(
         "Wann / Wo / Wie",
@@ -681,12 +681,12 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
 
       const vorlagenTab = host.querySelector('button[role="tab"][aria-selected="true"]');
       expect(vorlagenTab?.textContent).toContain("Vorlagen-Katalog");
-      expect(vorlagenTab?.querySelector(".cw-tab-badge")?.textContent).toBe("22");
-      expect(host.textContent).toContain("22 Grundtypen");
+      expect(vorlagenTab?.querySelector(".cw-tab-badge")?.textContent).toBe("26");
+      expect(host.textContent).toContain("26 Grundtypen");
       expect(host.querySelector(".cw-vorlage-detail code")?.textContent).toBe("feynman-diagramm");
 
-      // Sprung ins Admin-A/B-Training muss trotz vorherigem Regie-Tab wieder auf Einzel-Kacheln (G2) landen
-      await klickText(/Im Admin-A\/B-Training kalibrieren/);
+      // Sprung ins Admin-Verständnistest muss trotz vorherigem Regie-Tab wieder auf Einzel-Kacheln (G2) landen
+      await klickText(/Im Admin-Verständnistest prüfen/);
       expect(host.querySelector('.cw-ab-bereich-leiste [role="tab"][aria-selected="true"]')?.textContent).toContain(
         "Einzel-Kacheln (G2)",
       );
@@ -707,7 +707,7 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
         await Promise.resolve();
       });
       await klickText(/Vorlagen-Katalog/);
-      expect(host.textContent).toContain("22 Grundtypen");
+      expect(host.textContent).toContain("26 Grundtypen");
       expect(host.textContent).toContain("Feynman-Diagramm");
     } finally {
       localStorage.clear();
@@ -734,7 +734,7 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
         await Promise.resolve();
       });
 
-      expect(host.textContent).toContain("22 Grundtypen");
+      expect(host.textContent).toContain("26 Grundtypen");
       expect(host.querySelector(".cw-vorlage-detail code")?.textContent).toBe("geometrie-schnitt-2");
 
       // Unmount + Remount (Reload): neuer Eintrag bleibt erhalten und wird nicht weggefiltert
@@ -750,7 +750,7 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
         await Promise.resolve();
       });
       await klickText(/Vorlagen-Katalog/);
-      expect(host.textContent).toContain("22 Grundtypen");
+      expect(host.textContent).toContain("26 Grundtypen");
       await klickText(/Geometrie Schnitt/);
       expect(host.querySelector(".cw-vorlage-detail code")?.textContent).toBe("geometrie-schnitt-2");
     } finally {
@@ -784,7 +784,7 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
       await act(async () => {
         await Promise.resolve();
       });
-      expect(host.textContent).toContain("22 Grundtypen");
+      expect(host.textContent).toContain("26 Grundtypen");
       expect(host.querySelector(".cw-vorlage-detail code")?.textContent).toBe("lokal-schnell");
 
       // Jetzt trifft die verspätete IPC-Antwort mit einem älteren Eintrag aus dem Vault ein
@@ -807,7 +807,7 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
         await Promise.resolve();
       });
 
-      expect(host.textContent).toContain("23 Grundtypen");
+      expect(host.textContent).toContain("27 Grundtypen");
       expect(host.textContent).toContain("Lokal Schnell");
       expect(host.textContent).toContain("Vault Vorlage");
     } finally {
@@ -841,12 +841,12 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(css).toMatch(/\.cw-g-oben\s*>\s*\.cw-pille[^{]*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;[^}]*flex-shrink:\s*1;/s);
   });
 
-  it("beschreibt die tatsächlichen Tutor-Werkstatt-Reiter inkl. Flowchart & Individuellem A/B und formatiert Curator-Status deutsch (#1764, #2201)", async () => {
+  it("beschreibt die tatsächlichen Tutor-Werkstatt-Reiter inkl. Flowchart & Persönlichem Verständnistest und formatiert Curator-Status deutsch (#1764, #2201)", async () => {
     const werkstattSeite = SEITEN.find((s) => s.id === "werkstatt")!;
     expect(werkstattSeite.kurz).toContain("Flowchart");
-    expect(werkstattSeite.kurz).toContain("Individuelles A/B");
+    expect(werkstattSeite.kurz).toContain("Persönlicher Verständnistest");
     expect(EINSTELLUNGEN_EN.werkstatt.kurz).toContain("flowchart");
-    expect(EINSTELLUNGEN_EN.werkstatt.kurz).toContain("personal A/B");
+    expect(EINSTELLUNGEN_EN.werkstatt.kurz).toContain("personal comprehension test");
 
     await act(async () => {
       root.render(<CortexWerkstatt bereich="einstellungen" />);
@@ -1015,7 +1015,7 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     expect(host.textContent).toContain("Quantenmechanik · Potentialtopf");
   });
 
-  it("öffnet Individuelles A/B und Flowchart direkt als Reiter der Tutor-Werkstatt statt ins leere Gehirn (#2201)", async () => {
+  it("öffnet Persönlichen Verständnistest und Flowchart direkt als Reiter der Tutor-Werkstatt statt ins leere Gehirn (#2201)", async () => {
     const geheZu = vi.fn();
     const nav = { geheZu } as unknown as Navigation;
     await act(async () => {
@@ -1029,29 +1029,29 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
       Array.from(host.querySelectorAll(".cw-tabs button")).find((b) => b.textContent === name);
 
     // Übersicht-Knopf führt in den Reiter, nicht mehr per geheZu ins Gehirn
-    await klickText(/^Individuelles A\/B öffnen →$/);
+    await klickText(/^Persönlichen Verständnistest öffnen →$/);
     expect(geheZu).not.toHaveBeenCalled();
-    expect(reiter("Individuelles A/B")?.getAttribute("aria-selected")).toBe("true");
+    expect(reiter("Persönlicher Verständnistest")?.getAttribute("aria-selected")).toBe("true");
     expect(host.textContent).not.toContain("A · Allgemein (Admin / Standard");
     await klickText(/Variante A hat mir mehr geholfen/);
     await klickText(/In meinen Cortex speichern/);
     expect(host.textContent).toContain("Persönlicher Cortex-Baustein gespeichert");
 
-    // Admin-A/B bleibt Admin
-    await klickText(/^Admin-A\/B-Training$/);
-    expect(host.querySelector('[aria-label="Was im Admin-A/B trainiert wird"]')).toBeTruthy();
+    // Admin-Verständnistest bleibt Admin
+    await klickText(/^Admin-Verständnistest$/);
+    expect(host.querySelector('[aria-label="Was im Admin-Verständnistest geprüft wird"]')).toBeTruthy();
 
     // 90°-Flowchart als eigener Reiter
     await klickText(/^Flowchart$/);
     expect(reiter("Flowchart")?.getAttribute("aria-selected")).toBe("true");
     expect(host.querySelector('[aria-label="Interaktiver 90°-Flowchart-Canvas"]')).toBeTruthy();
 
-    // Flowchart → G3 → „A/B-Training öffnen" führt ins Individuelle A/B, nicht ins Admin-A/B
+    // Flowchart → G3 → „Verständnis-Test öffnen" führt ins Persönliche, nicht ins Admin
     await klickText(/G3 Stil & Modell/);
-    await klickText(/^A\/B-Training öffnen →$/);
-    expect(reiter("Individuelles A/B")?.getAttribute("aria-selected")).toBe("true");
-    expect(reiter("Admin-A/B-Training")?.getAttribute("aria-selected")).toBe("false");
-    expect(host.querySelector('[aria-label="Was im Admin-A/B trainiert wird"]')).toBeNull();
+    await klickText(/^Verständnis-Test öffnen →$/);
+    expect(reiter("Persönlicher Verständnistest")?.getAttribute("aria-selected")).toBe("true");
+    expect(reiter("Admin-Verständnistest")?.getAttribute("aria-selected")).toBe("false");
+    expect(host.querySelector('[aria-label="Was im Admin-Verständnistest geprüft wird"]')).toBeNull();
   });
 
   it("setzt sprachunabhängige data-tab- und data-testid-Selektoren auf allen Reitern in DE und EN (Karte 3241)", async () => {
@@ -1083,6 +1083,12 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
         expect(host.querySelector('[data-testid="cw-tab-uebersicht"]')?.textContent).toBe(
           sprache === "en" ? "Overview" : "Übersicht",
         );
+        expect(host.querySelector('[data-testid="cw-tab-ab"]')?.textContent).toBe(
+          sprache === "en" ? "Admin comprehension test" : "Admin-Verständnistest",
+        );
+        expect(host.querySelector('[data-testid="cw-tab-abIndividuell"]')?.textContent).toBe(
+          sprache === "en" ? "Personal comprehension test" : "Persönlicher Verständnistest",
+        );
 
         const assemblerTab = host.querySelector<HTMLButtonElement>('[data-testid="cw-tab-assembler"]')!;
         await act(async () => {
@@ -1097,6 +1103,9 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
         expect(gButtons.map((b) => b.getAttribute("data-tab"))).toEqual(gehirnTabs);
         expect(gButtons.map((b) => b.getAttribute("data-testid"))).toEqual(gehirnTabs.map((id) => `cw-tab-${id}`));
         expect(host.querySelector('[data-testid="cw-tab-gehirn"]')?.textContent).toBe(sprache === "en" ? "Brain" : "Gehirn");
+        expect(host.querySelector('[data-testid="cw-tab-ab"]')?.textContent).toBe(
+          sprache === "en" ? "Comprehension test" : "Verständnis-Test",
+        );
       }
     } finally {
       await act(async () => {
@@ -1106,12 +1115,12 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
     }
   });
 
-  it("zeigt im A/B-Training konkrete Prüffrage, Lösungs-Check, Vorwissen-Häkchen und 1-Klick-Lücken-Tags (Karte 3530)", async () => {
+  it("zeigt im Verständnis-Test konkrete Prüffrage, Lösungs-Check, Vorwissen-Häkchen und 1-Klick-Lücken-Tags (Karte 3530)", async () => {
     localStorage.clear();
     await act(async () => {
       root.render(<CortexWerkstatt bereich="einstellungen" />);
     });
-    await klickText(/Admin-A\/B-Training/);
+    await klickText(/Admin-Verständnistest/);
 
     const sel = host.querySelector<HTMLSelectElement>('select[aria-label="Vorlage wählen"]')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;

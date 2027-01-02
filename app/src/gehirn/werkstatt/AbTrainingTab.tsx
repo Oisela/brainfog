@@ -883,8 +883,8 @@ export function AbTrainingTab({
         aktiv: true,
         quelle:
           sprache === "en"
-            ? `Personal A/B (${abModell}, Variant ${indWahl}, ${indConf}%)`
-            : `Individuelles A/B (${abModell}, Variante ${indWahl}, ${indConf} %)`,
+            ? `Personal comprehension test (${abModell}, Variant ${indWahl}, ${indConf}%)`
+            : `Persönlicher Verständnistest (${abModell}, Variante ${indWahl}, ${indConf} %)`,
       },
       indConf,
       indFeedback,
@@ -975,7 +975,7 @@ export function AbTrainingTab({
       <label className="cw-tags">
         <span className="cw-klein cw-muted">{uebersetze(sprache, "API / Modell:", "API / Model:")}</span>
         <ModellAuswahl
-          ariaLabel={uebersetze(sprache, "Verbindung und KI-Modell für A/B-Training", "Connection and AI model for A/B training")}
+          ariaLabel={uebersetze(sprache, "Verbindung und KI-Modell für Verständnis-Test", "Connection and AI model for comprehension test")}
           modelle={aktiveWahl.modelle}
           wert={aktModell ? modellKey(aktModell) : ""}
           leerText={uebersetze(sprache, "Keine Verbindung aktiv", "No active connection")}
@@ -989,7 +989,7 @@ export function AbTrainingTab({
       </label>
       {aktiveWahl.aufwaende.length > 0 && (
         <select
-          aria-label={uebersetze(sprache, "Denkstufe für A/B-Training", "Thinking effort for A/B training")}
+          aria-label={uebersetze(sprache, "Denkstufe für Verständnis-Test", "Thinking effort for comprehension test")}
           value={abAufwand}
           disabled={!aktModell}
           onChange={(e) => {
@@ -1021,9 +1021,9 @@ export function AbTrainingTab({
             <h3>
               {modusFest
                 ? modus === "admin"
-                  ? uebersetze(sprache, "Admin-A/B-Training (Standard → Repo)", "Admin A/B Training (Default → Repo)")
-                  : uebersetze(sprache, "Individuelles A/B-Training (Dein Stil → Vault)", "Personal A/B Training (Your Style → Vault)")
-                : uebersetze(sprache, "A/B-Training", "A/B Training")}
+                  ? uebersetze(sprache, "Admin-Verständnistest (Standard → Repo)", "Admin comprehension test (Default → Repo)")
+                  : uebersetze(sprache, "Persönlicher Verständnistest (Dein Stil → Vault)", "Personal comprehension test (Your Style → Vault)")
+                : uebersetze(sprache, "Verständnis-Test", "Comprehension test")}
             </h3>
             <span className="cw-klein cw-muted">
               {modus === "admin"
@@ -1076,7 +1076,7 @@ export function AbTrainingTab({
               </select>
             )}
             {!modusFest && (
-              <div className="cw-tags" role="tablist" aria-label={uebersetze(sprache, "A/B-Modus", "A/B mode")}>
+              <div className="cw-tags" role="tablist" aria-label={uebersetze(sprache, "Verständnis-Test-Modus", "Comprehension test mode")}>
                 <button
                   type="button"
                   role="tab"
@@ -1093,7 +1093,7 @@ export function AbTrainingTab({
                   className={`cw-filter-chip${modus === "individuell" ? " aktiv" : ""}`}
                   onClick={() => setModusWahl("individuell")}
                 >
-                  {uebersetze(sprache, "Individuell", "Personal")}
+                  {uebersetze(sprache, "Persönlich", "Personal")}
                 </button>
               </div>
             )}
@@ -1101,7 +1101,7 @@ export function AbTrainingTab({
         </div>
         {modus === "admin" && (
           <div className="cw-zeile-abstand cw-ab-bereich-leiste">
-            <div className="cw-tags" role="tablist" aria-label={uebersetze(sprache, "Was im Admin-A/B trainiert wird", "What is trained in Admin A/B")}>
+            <div className="cw-tags" role="tablist" aria-label={uebersetze(sprache, "Was im Admin-Verständnistest geprüft wird", "What is tested in Admin comprehension test")}>
               {(
                 [
                   ["kacheln", uebersetze(sprache, "Einzel-Kacheln (G2)", "Single Tiles (G2)")],
@@ -1122,7 +1122,7 @@ export function AbTrainingTab({
               ))}
             </div>
             {adminBereich === "kacheln" && (
-              <div className="cw-tags" role="group" aria-label={uebersetze(sprache, "Kachel-Kategorie für A/B-Reihe", "Tile category for A/B queue")}>
+              <div className="cw-tags" role="group" aria-label={uebersetze(sprache, "Kachel-Kategorie für Verständnis-Test", "Tile category for comprehension test")}>
                 {(
                   [
                     ["alle", uebersetze(sprache, "Alle", "All")],

@@ -264,6 +264,50 @@ export const VORLAGEN_GERUEST: Readonly<Record<string, VorlageGeruest>> = {
     nieUeberspringen: "Die Probe am Ende: Vorzeichen, Einheit, Grenzfall.",
     kontrollfrage: "Woran hättest du am Endergebnis allein gesehen, dass etwas nicht stimmt?",
   },
+  "experiment-aufbau": {
+    schritte: [
+      { wo: "Quelle, Strahlteiler, Detektoren D₁/D₂", tun: "Zeig den Weg eines Photons von der Quelle bis zu beiden Detektoren." },
+      { wo: "Strahlteiler (50:50)", tun: "Lass vorhersagen: Klicken bei einem einzelnen Photon beide Detektoren gleichzeitig oder nur einer?" },
+      { wo: "Phasen-/Modus-Regler", tun: "Schalte zwischen Einzelphoton und klassischer Welle bzw. verschiebe die Phase und zeig die Zählraten." },
+      { wo: "Koinzidenz-Anzeige", tun: "Benenne das Messergebnis: g⁽²⁾(0) = 0 (Anti-Bunching) beim Einzelphoton vs. Interferenz am Ausgang." },
+      { wo: "Grenzfall ohne Strahlteiler / Δφ = π", tun: "Prüfe, welcher Detektor dunkel bleibt und warum." },
+    ],
+    nieUeberspringen: "Die Vorhersage vor dem Umschalten: Was messen D₁ und D₂ gleichzeitig?",
+    kontrollfrage: "Warum beweist eine Koinzidenzrate von 0 bei HBT den Teilchencharakter einzelner Photonen?",
+  },
+  "operator-kommutator": {
+    schritte: [
+      { wo: "Zustandsleiter |0⟩, |1⟩, |2⟩, …", tun: "Zeig die Stufen der Leiter und den konstanten Abstand ℏω." },
+      { wo: "Aktueller Zustand |n⟩", tun: "Lass vorhersagen: Auf welcher Stufe landest du nach a†|n⟩ bzw. a|n⟩ — und was passiert bei a|0⟩?" },
+      { wo: "Sprungpfeile a† (hoch) und a (runter)", tun: "Zeig den Vorfaktor direkt am Pfeil: √(n+1) beim Aufsteiger, √n beim Absteiger." },
+      { wo: "Kommutator-Vergleich a·a† vs. a†·a", tun: "Beide Wege hintereinander gehen und die Vorfaktoren vergleichen: (n+1) − n = 1." },
+      { wo: "Grundzustand |0⟩", tun: "Grenzfall: a|0⟩ = 0 bricht die Leiter nach unten ab." },
+    ],
+    nieUeberspringen: "Dass die Reihenfolge von a und a† den Faktor um 1 ändert: [a, a†] = 1.",
+    kontrollfrage: "Welcher Faktor entsteht, wenn du zuerst a† und dann a auf |2⟩ anwendest?",
+  },
+  "phasendiagramm-thermo": {
+    schritte: [
+      { wo: "Achsen p und V", tun: "Sag, was auf den Achsen liegt und in welchem Umlaufsinn der Kreisprozess läuft." },
+      { wo: "Isotherme und Adiabate", tun: "Lass vorhersagen: Welche der beiden Kurven fällt im pV-Diagramm steiler ab?" },
+      { wo: "Eingeschlossene Fläche", tun: "Zeig die 4 Teilschritte der Reihe nach: Expansion leistet Arbeit, Kompression kostet Arbeit — die Differenz ist die Fläche." },
+      { wo: "Temperatur-Regler T_h / T_k", tun: "Verändere das Temperaturverhältnis und lies ab, wie Fläche und Wirkungsgrad η = 1 − T_k/T_h wachsen." },
+      { wo: "Grenzfall T_k → T_h", tun: "Wenn beide Temperaturen gleich sind, schrumpft die Fläche auf 0 und η = 0." },
+    ],
+    nieUeberspringen: "Den Umlaufsinn: Im Uhrzeigersinn liefert der Prozess Arbeit (Kraftmaschine), gegen den Uhrzeigersinn nimmt er sie auf (Wärmepumpe).",
+    kontrollfrage: "Warum kann der Carnot-Wirkungsgrad für endliche Temperaturen nie 100 % erreichen?",
+  },
+  "schaltkreis-bode": {
+    schritte: [
+      { wo: "RC-Schaltbild links", tun: "Zeig Eingang U_e, Widerstand R, Kondensator C und Ausgang U_a." },
+      { wo: "Frequenz-Grenzfall f → 0 und f → ∞", tun: "Lass vorhersagen: Sperrt oder leitet der Kondensator bei hohen Frequenzen?" },
+      { wo: "Bode-Amplitudengang rechts", tun: "Zeig den Knick bei f_g = 1/(2πRC): dort fällt |H| auf −3 dB (1/√2) und dahinter mit −20 dB/Dekade." },
+      { wo: "Phasengang", tun: "Koppeln: Genau bei f_g liegt die Phase bei −45°, für hohe Frequenzen geht sie gegen −90°." },
+      { wo: "R/C-Regler", tun: "Verdopple R oder C und zeig, wie sich f_g nach links verschiebt." },
+    ],
+    nieUeberspringen: "Die physikalische Bedeutung von −3 dB bei f_g: halbe Leistung, |H| = 1/√2 und genau −45° Phase.",
+    kontrollfrage: "Wie ändert sich die Grenzfrequenz f_g, wenn du die Kapazität C verdoppelst?",
+  },
 };
 
 const GERUEST_ALLGEMEIN_EN: VorlageGeruest = {
@@ -505,6 +549,50 @@ const VORLAGEN_GERUEST_EN: Readonly<Record<string, VorlageGeruest>> = {
     ],
     nieUeberspringen: "The sanity check at the end: sign, unit, limit case.",
     kontrollfrage: "How could you have spotted from the final result alone that something was off?",
+  },
+  "experiment-aufbau": {
+    schritte: [
+      { wo: "Source, beam splitter, detectors D₁/D₂", tun: "Trace a photon's path from the source to both detectors." },
+      { wo: "50:50 beam splitter", tun: "Ask for a prediction: for a single photon, do both detectors click together or only one?" },
+      { wo: "Phase / mode slider", tun: "Switch between single photon and classical wave or vary the phase, and read the count rates." },
+      { wo: "Coincidence readout", tun: "Name the result: g⁽²⁾(0) = 0 (antibunching) for single photons vs. interference at the output." },
+      { wo: "Limit case Δφ = π", tun: "Check which detector goes dark and why." },
+    ],
+    nieUeberspringen: "The prediction before switching: what do D₁ and D₂ measure simultaneously?",
+    kontrollfrage: "Why does zero coincidence rate in HBT demonstrate the particle nature of single photons?",
+  },
+  "operator-kommutator": {
+    schritte: [
+      { wo: "State ladder |0⟩, |1⟩, |2⟩, …", tun: "Show the rungs of the ladder and the uniform spacing ℏω." },
+      { wo: "Current state |n⟩", tun: "Ask for a prediction: which rung do you land on after a†|n⟩ or a|n⟩ — and what happens to a|0⟩?" },
+      { wo: "Step arrows a† (up) and a (down)", tun: "Show the prefactor directly on the arrow: √(n+1) going up, √n going down." },
+      { wo: "Commutator comparison a·a† vs. a†·a", tun: "Walk both orders and subtract the prefactors: (n+1) − n = 1." },
+      { wo: "Ground state |0⟩", tun: "Limit case: a|0⟩ = 0 terminates the ladder from below." },
+    ],
+    nieUeberspringen: "That reversing the order of a and a† shifts the factor by 1: [a, a†] = 1.",
+    kontrollfrage: "What prefactor do you get when applying a† first and then a to |2⟩?",
+  },
+  "phasendiagramm-thermo": {
+    schritte: [
+      { wo: "Axes p and V", tun: "State what is on each axis and the cycle orientation." },
+      { wo: "Isotherm and adiabat", tun: "Ask for a prediction: which curve drops more steeply in the pV diagram?" },
+      { wo: "Enclosed area", tun: "Follow the 4 legs in order: expansion does work, compression costs work — the net work is the enclosed area." },
+      { wo: "Temperature sliders T_h / T_k", tun: "Vary the temperature ratio and read how area and efficiency η = 1 − T_k/T_h grow." },
+      { wo: "Limit case T_k → T_h", tun: "When both temperatures match, the area collapses to 0 and η = 0." },
+    ],
+    nieUeberspringen: "The cycle orientation: clockwise delivers work (heat engine), counter-clockwise absorbs work (heat pump).",
+    kontrollfrage: "Why can Carnot efficiency never reach 100% at finite temperatures?",
+  },
+  "schaltkreis-bode": {
+    schritte: [
+      { wo: "RC circuit on the left", tun: "Show input U_e, resistor R, capacitor C, and output U_a." },
+      { wo: "Frequency limits f → 0 and f → ∞", tun: "Ask for a prediction: does the capacitor block or pass high frequencies?" },
+      { wo: "Bode magnitude plot on the right", tun: "Point to the corner at f_g = 1/(2πRC): |H| drops to −3 dB (1/√2) and rolls off at −20 dB/decade." },
+      { wo: "Phase plot", tun: "Couple it: right at f_g the phase is −45°, approaching −90° at high frequencies." },
+      { wo: "R/C slider", tun: "Double R or C and watch f_g shift left." },
+    ],
+    nieUeberspringen: "The physical meaning of −3 dB at f_g: half power, |H| = 1/√2, and −45° phase.",
+    kontrollfrage: "How does the cutoff frequency f_g change if you double the capacitance C?",
   },
 };
 

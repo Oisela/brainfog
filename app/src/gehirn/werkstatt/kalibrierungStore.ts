@@ -308,7 +308,7 @@ export function vorlageWunschZuGrundtyp(w: VorlageWunsch): VorlageGrundtyp {
     skizze: "3d-feld",
     wann: beschreibung,
     stichwoerter: [w.key, ...unter.map((u) => u.toLowerCase())].filter(Boolean),
-    kopplung: "Wird im Admin-A/B-Training & Code-Router als neues Ziel-Schema verankert",
+    kopplung: "Wird im Admin-Verständnistest & Code-Router als neues Ziel-Schema verankert",
     reglerMax: 2,
     prinzipien: ["Wachsender Katalog", "O(1)-Tag-Routing"],
     probeQuote: 90,

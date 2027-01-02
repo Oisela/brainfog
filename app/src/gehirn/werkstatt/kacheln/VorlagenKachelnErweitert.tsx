@@ -23,6 +23,14 @@ export function renderVorlagenKachelErweitert(
       return <AbfrageReglerAbgleichKachel variante={variante} parameter={parameter} />;
     case "abfrage-fehler-finden":
       return <AbfrageFehlerFindenKachel variante={variante} parameter={parameter} />;
+    case "experiment-aufbau":
+      return <ExperimentAufbauKachel variante={variante} parameter={parameter} />;
+    case "operator-kommutator":
+      return <OperatorKommutatorKachel variante={variante} parameter={parameter} />;
+    case "phasendiagramm-thermo":
+      return <PhasendiagrammThermoKachel variante={variante} parameter={parameter} />;
+    case "schaltkreis-bode":
+      return <SchaltkreisBodeKachel variante={variante} parameter={parameter} />;
     default:
       return null;
   }
@@ -639,6 +647,314 @@ function AbfrageFehlerFindenKachel({ variante }: KachelProps) {
       ) : (
         <span className="cw-klein cw-muted">Klicke den Schritt an, in dem der Fehler entsteht (nicht den, in dem er nur weiterläuft).</span>
       )}
+    </div>
+  );
+}
+
+/* ── 5. experiment-aufbau ────────────────────────────────────────────────── */
+
+function ExperimentAufbauKachel({ variante, parameter }: KachelProps) {
+  const [phiDeg, setPhiDeg] = useParamWert(parameter, 60, (p) => Math.round(p * 360));
+  const [einzelphoton, setEinzelphoton] = useState(true);
+
+  if (variante === "A") {
+    return (
+      <div className="cw-echte-kachel kompakt">
+        <div className="cw-zeile-abstand">
+          <strong className="cw-klein cw-muted">Strahlteiler-Aufbau (Entwurf A)</strong>
+          <span className="cw-klein cw-muted">ohne Klick-Kopplung</span>
+        </div>
+        <div className="cw-formel-kasten">
+          <Text text="$g^{(2)}(0) = \frac{\langle \hat{n}_1 \hat{n}_2 \rangle}{\langle \hat{n}_1 \rangle \langle \hat{n}_2 \rangle}$ — statische Beschreibung ohne Detektor-Klicks." />
+        </div>
+      </div>
+    );
+  }
+
+  const phiRad = (phiDeg * Math.PI) / 180;
+  const p1 = Math.round(Math.cos(phiRad / 2) ** 2 * 100);
+  const p2 = 100 - p1;
+  const g2 = einzelphoton ? 0 : 1;
+
+  return (
+    <div className="cw-echte-kachel kompakt">
+      <div className="cw-zeile-abstand">
+        <div className="cw-tags" onClick={stoppEvent}>
+          <button
+            type="button"
+            className={`cw-mini-knopf${einzelphoton ? " aktiv" : ""}`}
+            onClick={(e) => {
+              stoppEvent(e);
+              setEinzelphoton(true);
+            }}
+          >
+            Einzelphoton (HBT)
+          </button>
+          <button
+            type="button"
+            className={`cw-mini-knopf${!einzelphoton ? " aktiv" : ""}`}
+            onClick={(e) => {
+              stoppEvent(e);
+              setEinzelphoton(false);
+            }}
+          >
+            Klassisch (Kohärent)
+          </button>
+        </div>
+        <span className="cw-pille cw-pille-neutral">
+          <Text text={`$g^{(2)}(0) = ${g2}$`} />
+        </span>
+      </div>
+
+      <svg className="cw-echte-svg" viewBox="0 0 340 132" role="img" aria-label="Interferometer und Detektor-Aufbau">
+        <rect x="4" y="4" width="332" height="124" rx="6" fill="var(--sheet)" />
+        <rect x="16" y="54" width="44" height="24" rx="4" fill="var(--accent-bg)" stroke="var(--accent)" strokeWidth="1.3" />
+        <text x="38" y="69" textAnchor="middle" fontSize="9" fontWeight="600" fill="var(--ink)">Quelle</text>
+        <line x1="60" y1="66" x2="146" y2="66" stroke="var(--accent)" strokeWidth="2" />
+        <line x1="132" y1="80" x2="160" y2="52" stroke="var(--ink)" strokeWidth="2.4" />
+        <text x="146" y="94" textAnchor="middle" fontSize="8.5" fill="var(--muted)">Strahlteiler 50:50</text>
+        <line x1="146" y1="66" x2="252" y2="66" stroke="var(--accent)" strokeWidth="1.8" strokeDasharray={p1 === 0 ? "3 3" : undefined} />
+        <line x1="146" y1="66" x2="146" y2="24" stroke="var(--due)" strokeWidth="1.8" strokeDasharray={p2 === 0 ? "3 3" : undefined} />
+        <line x1="146" y1="24" x2="252" y2="24" stroke="var(--due)" strokeWidth="1.8" />
+        <rect x="252" y="54" width="74" height="24" rx="4" fill="var(--paper)" stroke="var(--accent)" strokeWidth="1.4" />
+        <text x="289" y="69" textAnchor="middle" fontSize="8.8" fontWeight="600" fill="var(--ink)">D₁ · {p1} %</text>
+        <rect x="252" y="12" width="74" height="24" rx="4" fill="var(--paper)" stroke="var(--due)" strokeWidth="1.4" />
+        <text x="289" y="27" textAnchor="middle" fontSize="8.8" fontWeight="600" fill="var(--ink)">D₂ · {p2} %</text>
+        <text x="170" y="116" textAnchor="middle" fontSize="8.6" fontWeight="600" fill={einzelphoton ? "var(--ok)" : "var(--muted)"}>
+          {einzelphoton ? "Koinzidenz D₁ ∧ D₂ = 0 (Anti-Bunching)" : "Koinzidenz D₁ ∧ D₂ > 0 (Poisson-Klicks)"}
+        </text>
+      </svg>
+
+      <div className="cw-echte-regler-grid" onClick={stoppEvent}>
+        <ReglerFeld
+          label={<><strong>Phase <Text text="$\Delta\varphi$" />:</strong> {phiDeg}°</>}
+          value={phiDeg}
+          min={0}
+          max={360}
+          step={15}
+          onChange={setPhiDeg}
+        />
+      </div>
+    </div>
+  );
+}
+
+/* ── 6. operator-kommutator ──────────────────────────────────────────────── */
+
+function OperatorKommutatorKachel({ variante, parameter }: KachelProps) {
+  const [n, setN] = useParamWert(parameter, 2, (p) => clamp(Math.round(p * 4), 0, 4));
+
+  if (variante === "A") {
+    return (
+      <div className="cw-echte-kachel kompakt">
+        <div className="cw-zeile-abstand">
+          <strong className="cw-klein cw-muted">Leiteroperatoren (Entwurf A)</strong>
+          <span className="cw-klein cw-muted">reine Gleichung</span>
+        </div>
+        <div className="cw-formel-kasten">
+          <Text text="$[\hat{a}, \hat{a}^\dagger] = 1,\quad \hat{a}^\dagger|n\rangle = \sqrt{n+1}|n+1\rangle,\quad \hat{a}|n\rangle = \sqrt{n}|n-1\rangle$" />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="cw-echte-kachel kompakt">
+      <div className="cw-zeile-abstand">
+        <strong className="cw-klein">
+          <Text text={`$[\\hat{a}, \\hat{a}^\\dagger]|${n}\\rangle = (${n + 1} - ${n})|${n}\\rangle = |${n}\\rangle$`} />
+        </strong>
+        <span className="cw-pille cw-pille-neutral">
+          <Text text={`$|n\\rangle = |${n}\\rangle$`} />
+        </span>
+      </div>
+
+      <svg className="cw-echte-svg" viewBox="0 0 340 132" role="img" aria-label="Fock-Zustandsleiter mit Auf- und Absteiger">
+        <rect x="4" y="4" width="332" height="124" rx="6" fill="var(--sheet)" />
+        {[0, 1, 2, 3, 4].map((k) => {
+          const y = 110 - k * 22;
+          const aktiv = k === n;
+          return (
+            <g key={k}>
+              <line
+                x1="74"
+                y1={y}
+                x2="184"
+                y2={y}
+                stroke={aktiv ? "var(--accent)" : "var(--rule-stark)"}
+                strokeWidth={aktiv ? 2.6 : 1.3}
+              />
+              <text x="64" y={y + 3} textAnchor="end" fontSize="9" fontWeight={aktiv ? "700" : "500"} fill={aktiv ? "var(--accent)" : "var(--ink)"}>
+                |{k}⟩
+              </text>
+              <text x="194" y={y + 3} fontSize="8" fill="var(--muted)">
+                E = ({k} + ½)ℏω
+              </text>
+            </g>
+          );
+        })}
+        {n < 4 && (
+          <text x="276" y={110 - n * 22 - 8} fontSize="8.5" fontWeight="600" fill="var(--ok)">
+            ↑ a† : √{n + 1}
+          </text>
+        )}
+        <text x="276" y={110 - n * 22 + 12} fontSize="8.5" fontWeight="600" fill="var(--due)">
+          {n > 0 ? `↓ a : √${n}` : "a|0⟩ = 0"}
+        </text>
+      </svg>
+
+      <div className="cw-echte-regler-grid" onClick={stoppEvent}>
+        <ReglerFeld
+          label={<><strong>Besetzungszahl <Text text="$n$" />:</strong> {n}</>}
+          value={n}
+          min={0}
+          max={4}
+          step={1}
+          onChange={setN}
+        />
+      </div>
+    </div>
+  );
+}
+
+/* ── 7. phasendiagramm-thermo ────────────────────────────────────────────── */
+
+function PhasendiagrammThermoKachel({ variante, parameter }: KachelProps) {
+  const [tHot, setTHot] = useParamWert(parameter, 600, (p) => Math.round(350 + p * 450));
+  const tCold = 300;
+
+  if (variante === "A") {
+    return (
+      <div className="cw-echte-kachel kompakt">
+        <div className="cw-zeile-abstand">
+          <strong className="cw-klein cw-muted">Carnot-Kreisprozess (Entwurf A)</strong>
+          <span className="cw-klein cw-muted">ohne Flächen-Kopplung</span>
+        </div>
+        <div className="cw-formel-kasten">
+          <Text text="$\eta_C = 1 - \frac{T_k}{T_h},\quad W = \oint p\,\mathrm{d}V$" />
+        </div>
+      </div>
+    );
+  }
+
+  const eta = Math.max(0, 1 - tCold / tHot);
+  const scale = clamp((tHot - tCold) / 500, 0.12, 1);
+  const topY = Math.round(78 - scale * 52);
+
+  return (
+    <div className="cw-echte-kachel kompakt">
+      <div className="cw-zeile-abstand">
+        <strong className="cw-klein">
+          <Text text={`$\\eta_C = 1 - \\frac{${tCold}\\,\\text{K}}{${tHot}\\,\\text{K}} = ${deTex(eta * 100, 1)}\\,\\%$`} />
+        </strong>
+        <span className="cw-pille cw-pille-neutral">Fläche = Nutzarbeit W</span>
+      </div>
+
+      <svg className="cw-echte-svg" viewBox="0 0 340 132" role="img" aria-label="pV-Diagramm eines Carnot-Kreisprozesses">
+        <rect x="4" y="4" width="332" height="124" rx="6" fill="var(--sheet)" />
+        <line x1="36" y1="110" x2="316" y2="110" stroke="var(--rule-stark)" strokeWidth="1.2" />
+        <line x1="36" y1="16" x2="36" y2="110" stroke="var(--rule-stark)" strokeWidth="1.2" />
+        <text x="24" y="22" fontSize="9" fontWeight="600" fill="var(--ink)">p</text>
+        <text x="312" y="122" fontSize="9" fontWeight="600" fill="var(--ink)">V</text>
+        <path
+          d={`M 88 ${topY} Q 150 ${topY + 14} 214 ${topY + 28} L 258 92 Q 186 84 128 74 Z`}
+          fill="var(--accent-bg)"
+          stroke="var(--accent)"
+          strokeWidth="2"
+        />
+        <text x="166" y={topY + 8} fontSize="8.2" fill="var(--due)">Isotherm T_h = {tHot} K</text>
+        <text x="172" y="102" fontSize="8.2" fill="var(--muted)">Isotherm T_k = {tCold} K</text>
+        <text x="176" y={(topY + 90) / 2} textAnchor="middle" fontSize="9" fontWeight="700" fill="var(--accent)">
+          W = ∮ p dV
+        </text>
+      </svg>
+
+      <div className="cw-echte-regler-grid" onClick={stoppEvent}>
+        <ReglerFeld
+          label={<><strong>Heiß-Temperatur <Text text="$T_h$" />:</strong> {tHot} K</>}
+          value={tHot}
+          min={350}
+          max={800}
+          step={25}
+          onChange={setTHot}
+        />
+      </div>
+    </div>
+  );
+}
+
+/* ── 8. schaltkreis-bode ─────────────────────────────────────────────────── */
+
+function SchaltkreisBodeKachel({ variante, parameter }: KachelProps) {
+  const [fgHz, setFgHz] = useParamWert(parameter, 1000, (p) => Math.round(200 + p * 3800));
+
+  if (variante === "A") {
+    return (
+      <div className="cw-echte-kachel kompakt">
+        <div className="cw-zeile-abstand">
+          <strong className="cw-klein cw-muted">RC-Tiefpass (Entwurf A)</strong>
+          <span className="cw-klein cw-muted">getrennte Formel</span>
+        </div>
+        <div className="cw-formel-kasten">
+          <Text text="$H(i\omega) = \frac{1}{1 + i\omega R C},\quad f_g = \frac{1}{2\pi R C}$" />
+        </div>
+      </div>
+    );
+  }
+
+  const xFg = 166 + ((Math.log10(fgHz) - 2) / 2) * 124;
+
+  return (
+    <div className="cw-echte-kachel kompakt">
+      <div className="cw-zeile-abstand">
+        <strong className="cw-klein">
+          <Text text={`$f_g = \\frac{1}{2\\pi R C} = ${fgHz}\\,\\text{Hz}$`} />
+        </strong>
+        <span className="cw-pille cw-pille-neutral">−3 dB · −45° bei f_g</span>
+      </div>
+
+      <svg className="cw-echte-svg" viewBox="0 0 340 132" role="img" aria-label="RC-Schaltbild gekoppelt mit Bode-Diagramm">
+        <rect x="4" y="4" width="332" height="124" rx="6" fill="var(--sheet)" />
+        {/* Links: RC-Schaltbild */}
+        <text x="16" y="24" fontSize="8.5" fontWeight="600" fill="var(--muted)">RC-Tiefpass</text>
+        <line x1="18" y1="54" x2="42" y2="54" stroke="var(--ink)" strokeWidth="1.5" />
+        <rect x="42" y="46" width="34" height="16" fill="var(--paper)" stroke="var(--ink)" strokeWidth="1.4" />
+        <text x="59" y="57" textAnchor="middle" fontSize="8.5" fill="var(--ink)">R</text>
+        <line x1="76" y1="54" x2="122" y2="54" stroke="var(--ink)" strokeWidth="1.5" />
+        <line x1="98" y1="54" x2="98" y2="74" stroke="var(--ink)" strokeWidth="1.5" />
+        <line x1="86" y1="74" x2="110" y2="74" stroke="var(--accent)" strokeWidth="2" />
+        <line x1="86" y1="82" x2="110" y2="82" stroke="var(--accent)" strokeWidth="2" />
+        <line x1="98" y1="82" x2="98" y2="104" stroke="var(--ink)" strokeWidth="1.5" />
+        <line x1="18" y1="104" x2="122" y2="104" stroke="var(--ink)" strokeWidth="1.5" />
+        <text x="114" y="81" fontSize="8.5" fill="var(--accent)">C</text>
+        <text x="18" y="48" fontSize="8" fill="var(--muted)">U_e</text>
+        <text x="112" y="48" fontSize="8" fill="var(--ink)">U_a</text>
+
+        {/* Rechts: Bode-Amplitudengang */}
+        <line x1="154" y1="106" x2="324" y2="106" stroke="var(--rule-stark)" strokeWidth="1.1" />
+        <line x1="154" y1="22" x2="154" y2="106" stroke="var(--rule-stark)" strokeWidth="1.1" />
+        <polyline
+          points={`156,34 ${xFg.toFixed(1)},34 320,96`}
+          fill="none"
+          stroke="var(--accent)"
+          strokeWidth="2.1"
+        />
+        <line x1={xFg} y1="24" x2={xFg} y2="106" stroke="var(--due)" strokeDasharray="3 3" strokeWidth="1.2" />
+        <circle cx={xFg} cy="40" r="3.4" fill="var(--due)" />
+        <text x={xFg} y="118" textAnchor="middle" fontSize="8" fontWeight="600" fill="var(--due)">f_g</text>
+        <text x="322" y="32" textAnchor="end" fontSize="8" fill="var(--muted)">−20 dB/Dek.</text>
+      </svg>
+
+      <div className="cw-echte-regler-grid" onClick={stoppEvent}>
+        <ReglerFeld
+          label={<><strong>Grenzfrequenz <Text text="$f_g$" />:</strong> {fgHz} Hz</>}
+          value={fgHz}
+          min={200}
+          max={4000}
+          step={100}
+          onChange={setFgHz}
+        />
+      </div>
     </div>
   );
 }

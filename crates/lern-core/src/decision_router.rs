@@ -480,6 +480,99 @@ pub const KATALOG: &[KatalogEintrag] = &[
         qualitaet: 8,
     },
     KatalogEintrag {
+        id: "experiment-aufbau",
+        titel: "Experiment & Detektor-Aufbau",
+        wann: "Interferometer, Hanbury-Brown-Twiss, Strahlteiler, Koinzidenz & Detektor-Klicks",
+        stichwoerter: &[
+            "experiment",
+            "detektor",
+            "interferometer",
+            "mach",
+            "zehnder",
+            "michelson",
+            "strahlteiler",
+            "koinzidenz",
+            "hbt",
+            "hanbury",
+            "klick",
+            "messaufbau",
+            "photon",
+            "zaehlrate",
+        ],
+        fachneutral: false,
+        qualitaet: 7,
+    },
+    KatalogEintrag {
+        id: "operator-kommutator",
+        titel: "Operatoren & Zustandsleiter",
+        wann: "Quantenmechanik: Normalordnung, Leiteroperatoren, Kommutator [a, a†] = 1, Fock-Zustände |n⟩ → |n±1⟩",
+        stichwoerter: &[
+            "operator",
+            "kommutator",
+            "normalordnung",
+            "leiteroperator",
+            "aufsteiger",
+            "absteiger",
+            "fock",
+            "erzeuger",
+            "vernichter",
+            "zustandsleiter",
+            "dirac",
+            "besetzungszahl",
+            "quantenoptik",
+        ],
+        fachneutral: false,
+        qualitaet: 7,
+    },
+    KatalogEintrag {
+        id: "phasendiagramm-thermo",
+        titel: "pV-/TS-Diagramm & Kreisprozess",
+        wann: "Thermodynamik: pV-/TS-Diagramm, Kreisprozess, Zustandsänderungen, Arbeit- & Wärme-Fläche",
+        stichwoerter: &[
+            "pv",
+            "ts",
+            "phasendiagramm",
+            "kreisprozess",
+            "carnot",
+            "isotherm",
+            "adiabat",
+            "isobar",
+            "isochor",
+            "thermodynamik",
+            "arbeit",
+            "waerme",
+            "entropie",
+            "wirkungsgrad",
+            "zustandsaenderung",
+        ],
+        fachneutral: false,
+        qualitaet: 7,
+    },
+    KatalogEintrag {
+        id: "schaltkreis-bode",
+        titel: "Schaltkreis & Bode-Diagramm",
+        wann: "RC-/RLC-Schaltbild gekoppelt mit Amplituden- & Phasengang (Bode-Diagramm, Grenzfrequenz)",
+        stichwoerter: &[
+            "schaltkreis",
+            "bode",
+            "tiefpass",
+            "hochpass",
+            "bandpass",
+            "rc",
+            "rlc",
+            "grenzfrequenz",
+            "amplitudengang",
+            "phasengang",
+            "uebertragungsfunktion",
+            "resonanz",
+            "impedanz",
+            "filter",
+            "dezibel",
+        ],
+        fachneutral: false,
+        qualitaet: 7,
+    },
+    KatalogEintrag {
         id: NEUTRAL_ID,
         titel: "Keine Vorlage (Neutral)",
         wann: "Allgemeine, mehrdeutige oder reine Text-/Formel-Anfragen ohne passende Kachel-Vorlage",
@@ -930,7 +1023,7 @@ pub const BENCHMARK_FAELLE: &[BenchmarkFall] = &[
         id: "thermo_carnot_kreisprozess",
         gebiet: "Thermodynamik",
         anfrage: "Carnot-Kreisprozess einer Wärmepumpe mit isothermen und adiabatischen Teilschritten",
-        erwartet: &["prozess-system"],
+        erwartet: &["phasendiagramm-thermo", "prozess-system"],
         verboten: &["strahlengang"],
     },
     BenchmarkFall {
@@ -959,6 +1052,34 @@ pub const BENCHMARK_FAELLE: &[BenchmarkFall] = &[
         gebiet: "Elektrodynamik",
         anfrage: "Zeigerdarstellung von Strom und Spannung mit Phasenverschiebung im Wechselstromkreis",
         erwartet: &["phasor-komplex"],
+        verboten: &["strahlengang"],
+    },
+    BenchmarkFall {
+        id: "qoptik_hbt_experiment_aufbau",
+        gebiet: "Quantenoptik",
+        anfrage: "Hanbury-Brown-Twiss-Experiment mit Strahlteiler, zwei Detektoren und Koinzidenz-Klicks",
+        erwartet: &["experiment-aufbau"],
+        verboten: &["strahlengang"],
+    },
+    BenchmarkFall {
+        id: "qm_leiteroperatoren_normalordnung",
+        gebiet: "Quantenmechanik",
+        anfrage: "Normalordnung von Leiteroperatoren, Kommutator [a, a†] und Fock-Zustandsleiter",
+        erwartet: &["operator-kommutator"],
+        verboten: &["strahlengang"],
+    },
+    BenchmarkFall {
+        id: "thermo_pv_ts_diagramm",
+        gebiet: "Thermodynamik",
+        anfrage: "pV-Diagramm und TS-Diagramm eines Kreisprozesses mit isobarer und isochorer Arbeit-Fläche",
+        erwartet: &["phasendiagramm-thermo"],
+        verboten: &["strahlengang"],
+    },
+    BenchmarkFall {
+        id: "eltech_rc_schaltkreis_bode",
+        gebiet: "Elektrotechnik",
+        anfrage: "RC-Tiefpass Schaltkreis mit Grenzfrequenz im Bode-Diagramm (Amplitudengang und Phasengang)",
+        erwartet: &["schaltkreis-bode"],
         verboten: &["strahlengang"],
     },
     BenchmarkFall {
@@ -1099,14 +1220,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_contains_all_21_templates_plus_neutral_without_duplicates() {
-        assert_eq!(katalog().len(), 22);
-        assert_eq!(katalog_vorlagen().count(), 21);
+    fn catalog_contains_all_25_templates_plus_neutral_without_duplicates() {
+        assert_eq!(katalog().len(), 26);
+        assert_eq!(katalog_vorlagen().count(), 25);
         assert!(ist_gueltige_id(NEUTRAL_ID));
         assert!(ist_gueltige_id("strahlengang"));
+        for neu in [
+            "experiment-aufbau",
+            "operator-kommutator",
+            "phasendiagramm-thermo",
+            "schaltkreis-bode",
+        ] {
+            assert!(ist_gueltige_id(neu), "missing new template {neu}");
+        }
         assert!(!ist_gueltige_id("unbekannt"));
         let ids: BTreeSet<&str> = katalog().iter().map(|e| e.id).collect();
-        assert_eq!(ids.len(), 22);
+        assert_eq!(ids.len(), 26);
     }
 
     #[test]
@@ -1310,21 +1439,42 @@ mod tests {
     fn classifier_prompt_caps_long_and_utf8_input_safely() {
         let lang = classifier_prompt(&"x".repeat(50_000));
         assert!(
-            lang.chars().count() < 4_500,
+            lang.chars().count() < 5_200,
             "prompt too long: {} chars",
             lang.chars().count()
         );
         // Multi-byte UTF-8 boundary (umlauts + math symbols) must never panic or exceed the cap.
         let utf8 = "äöüß∇Φ".repeat(400);
         let p_utf8 = classifier_prompt(&utf8);
-        assert!(p_utf8.chars().count() < 4_500);
+        assert!(p_utf8.chars().count() < 5_200);
         let erwartet: String = utf8.chars().take(MAX_ROUTER_ANFRAGE_ZEICHEN).collect();
         assert!(p_utf8.contains(&erwartet));
     }
 
     #[test]
-    fn benchmark_suite_has_19_valid_cases_and_evaluates_heuristic_baseline() {
-        assert!((15..=20).contains(&BENCHMARK_FAELLE.len()));
+    fn benchmark_suite_has_23_valid_cases_and_evaluates_heuristic_baseline() {
+        assert!((20..=30).contains(&BENCHMARK_FAELLE.len()));
+        for (anfrage, erwartet) in [
+            (
+                "Hanbury-Brown-Twiss-Experiment mit Strahlteiler und Koinzidenz-Detektor",
+                "experiment-aufbau",
+            ),
+            (
+                "Normalordnung von Leiteroperatoren, Kommutator und Fock-Zustandsleiter",
+                "operator-kommutator",
+            ),
+            (
+                "pV-Diagramm und TS-Diagramm eines Kreisprozesses mit isobarer Arbeit-Fläche",
+                "phasendiagramm-thermo",
+            ),
+            (
+                "RC-Tiefpass Schaltkreis mit Grenzfrequenz im Bode-Diagramm (Amplitudengang)",
+                "schaltkreis-bode",
+            ),
+        ] {
+            let ent = heuristik_waehlen(anfrage);
+            assert_eq!(ent.vorlage, erwartet, "heuristic mismatch for: {anfrage}");
+        }
         let mut ids = BTreeSet::new();
         for f in BENCHMARK_FAELLE {
             assert!(ids.insert(f.id), "duplicate benchmark id {}", f.id);

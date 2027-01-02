@@ -443,8 +443,8 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
         { id: "assembler", name: t("Live-Assembler", "Live Assembler") },
         { id: "playbook", name: t("Regeln & Playbook", "Rules & Playbook"), badge: String(bausteine.filter((b) => b.aktiv).length) },
         { id: "vorlagen", name: t("Vorlagen-Katalog", "Template Catalog"), badge: String(vorlagenKatalog.length) },
-        { id: "ab", name: t("Admin-A/B-Training", "Admin A/B Training") },
-        { id: "abIndividuell", name: t("Individuelles A/B", "Personal A/B") },
+        { id: "ab", name: t("Admin-Verständnistest", "Admin comprehension test") },
+        { id: "abIndividuell", name: t("Persönlicher Verständnistest", "Personal comprehension test") },
         { id: "reflector", name: t("Curator-Test", "Curator Simulator"), badge: offeneDiffs > 0 ? String(offeneDiffs) : undefined },
         { id: "pruefstand", name: t("System-Prüfstand", "System Diagnostics"), badge: "5" },
       ]
@@ -452,7 +452,7 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
         { id: "gehirn", name: t("Gehirn", "Brain") },
         { id: "whiteboard", name: t("Flowchart", "Flowchart") },
         { id: "reflector", name: t("Curator & Rückfragen", "Curator & Prompts"), badge: offeneDiffs > 0 ? String(offeneDiffs) : undefined },
-        { id: "ab", name: t("A/B-Training", "A/B Training") },
+        { id: "ab", name: t("Verständnis-Test", "Comprehension test") },
       ];
 
   return (
@@ -472,8 +472,8 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
             <h1>{t("Gehirn & Cortex", "Brain & Cortex")}</h1>
             <p className="cw-klein cw-muted">
               {t(
-                "Sieh auf einen Blick, was dein Cortex gerade gelernt hat, welche Fächer sitzen, was automatisch aktualisiert wurde (mit 1-Klick-Undo) und kalibriere deinen Lernstil im A/B-Training.",
-                "See at a glance what your Cortex just learned, which subjects are solid, what was updated automatically (with 1-click undo), and calibrate your learning style in A/B training.",
+                "Sieh auf einen Blick, was dein Cortex gerade gelernt hat, welche Fächer sitzen, was automatisch aktualisiert wurde (mit 1-Klick-Undo) und kalibriere deinen Lernstil im Verständnis-Test.",
+                "See at a glance what your Cortex just learned, which subjects are solid, what was updated automatically (with 1-click undo), and calibrate your learning style in the comprehension test.",
               )}
             </p>
           </div>
@@ -664,8 +664,8 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
                   id: `log-${Date.now()}`,
                   zeit: t("Gerade eben", "Just now"),
                   ausloeser: t(
-                    `Admin-A/B (${info.vorlageKey}, Runde ${info.runde}, ${info.confidence} %)`,
-                    `Admin A/B (${info.vorlageKey}, round ${info.runde}, ${info.confidence}%)`,
+                    `Admin-Verständnistest (${info.vorlageKey}, Runde ${info.runde}, ${info.confidence} %)`,
+                    `Admin comprehension test (${info.vorlageKey}, round ${info.runde}, ${info.confidence}%)`,
                   ),
                   phase: "Curator",
                   gedanke: info.codeFixNoetig
@@ -696,8 +696,8 @@ export function CortexWerkstatt({ bereich = "gehirn" }: { bereich?: "gehirn" | "
               handleHinzufuegen(regel);
               zeigeHinweis(
                 t(
-                  `Individuelles A/B (${confidence} %) gespeichert → neuer persönlicher Baustein „${regel.titel}“ im Cortex aktiv.`,
-                  `Saved personal A/B (${confidence}%) → new personal block “${regel.titel}” active in Cortex.`,
+                  `Persönlicher Verständnistest (${confidence} %) gespeichert → neuer persönlicher Baustein „${regel.titel}“ im Cortex aktiv.`,
+                  `Saved personal comprehension test (${confidence}%) → new personal block “${regel.titel}” active in Cortex.`,
                 ),
               );
             }}
