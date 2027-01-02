@@ -1253,3 +1253,112 @@ it("reports the open exercise sheet id via meldeFachOffen (VF-09)", async () => 
   expect(meldeFachOffen).toHaveBeenCalledWith(expect.objectContaining({ fach: "F-E4", blatt: "B3" }));
   await ende();
 });
+
+it("wires Cortex v2 hub with real data, robust folder match, chapter progress and CortexThemen materials for regular subjects (#3603)", async () => {
+  ansichtCache.leere();
+  const apiMod = await import("../api");
+  const explorerMod = await import("../explorer/api");
+  const brettMod = await import("../brett/api");
+  const befehleMod = await import("../cortex/befehle");
+  const lernMod = await import("../lernen/api");
+
+  const vaultsSpy = vi.spyOn(explorerMod.explorerApi, "vaults").mockResolvedValue([
+    { id: "V-UNI", name: "Uni", pfad: "/uni" },
+  ]);
+  const baumSpy = vi.spyOn(explorerMod.explorerApi, "baum").mockResolvedValue({
+    dateien: [
+      { kennung: "D-E4-SKRIPT", pfad: "04-E4-Festkoerper/Skript.pdf", art: "skript", cortex: "04-E4-Festkoerper", herkunft: null, da: true },
+    ],
+    ordner: ["04-E4-Festkoerper"],
+    cortex: ["04-E4-Festkoerper"],
+    verschieben: [],
+  });
+  const notizenSpy = vi.spyOn(apiMod, "notizenListe").mockResolvedValue({
+    ordner: [],
+    notizen: [
+      { id: "N1", titel: "Gitter-Notiz", pfad: "notizen/gitter.md", fach: "F-E4", themen: ["T-GITTER"], knoten: [], text: "", geaendert: null, gedanke: false, erstellt: null },
+    ],
+    papierkorb: [],
+    doppelte: [],
+    kaputt: [],
+    fach_ordner: {},
+  });
+  const vlSpy = vi.spyOn(apiMod, "vorlesungenListe").mockResolvedValue([
+    { id: "VL1", titel: "VL 01 Kristalle", nummer: 1, datum: "2026-10-10", dauer: 3600, text: true, ton: true, marker_offen: 0 },
+  ]);
+  const wbSpy = vi.spyOn(brettMod, "whiteboardsListe").mockResolvedValue([
+    { id: "WB-E4", titel: "Tafel Gitter", cortex: "E4", zuletzt: "2026-10-10" },
+  ]);
+  const lektSpy = vi.spyOn(lernMod.tauriLernApi, "lektionen").mockResolvedValue([
+    { id: "LEK-GITTER", titel: "Lektion Gitter", fach: "F-E4", thema: "T-GITTER", dauer_min: 15, stufe: "A", begonnen: true, abgeschlossen: true, zuletzt: null },
+  ]);
+  const tocSpy = vi.spyOn(befehleMod, "skriptCacheLesen").mockResolvedValue({
+    schema: 1,
+    quelle: "04-E4-Festkoerper/Skript.pdf",
+    stempel: "1",
+    seiten: 60,
+    toc_herkunft: "lesezeichen",
+    toc: [
+      { titel: "1. Kristallstruktur", ebene: 1, von: 1, bis: 20 },
+      { titel: "2. Gitterschwingungen", ebene: 1, von: 21, bis: 45 },
+    ],
+  });
+  vi.mocked(befehleMod.cortexThemen).mockResolvedValueOnce({
+    themen: [
+      { thema: "T-GITTER", titel: "Gitter", wichtigkeit: "muss", gewaehlt: null, pruefungen: 2, anfang: true, hakte: null },
+    ],
+    bereit: { muss: 1, bereit: 1, gesehen: 1, tage_bis: 15 },
+    raten: { muss: 0.95, behalten: 0.9, nicht_vergessen: 0.8 },
+  });
+
+  try {
+    const { wurzel, ende } = await zeige(<Faecher />);
+    await act(async () => {});
+
+    // Open regular subject F-E4 ("E4 Festkörperphysik") via Cortex selector
+    const wahl = wurzel.querySelector<HTMLSelectElement>('select[aria-label="Cortex wählen"]')!;
+    await act(async () => {
+      wahl.value = "F-E4";
+      wahl.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {});
+
+    // Cortex v2 Zentrale is immediately visible on regular FachAnsicht (not only loose folders)
+    expect(wurzel.querySelector('[data-testid="cortex-zentrale-ueberblick"]')).not.toBeNull();
+    // Multi-source overview counts PDF (from robustly matched 04-E4-Festkoerper), Note, Lecture, Whiteboard
+    expect(wurzel.querySelector('[data-testid="cortex-quelle-typ-pdf"]')?.textContent).toContain("1");
+    expect(wurzel.querySelector('[data-testid="cortex-quelle-typ-notiz"]')?.textContent).toContain("1");
+    expect(wurzel.querySelector('[data-testid="cortex-quelle-typ-sprache"]')?.textContent).toContain("1");
+    expect(wurzel.querySelector('[data-testid="cortex-quelle-typ-whiteboard"]')?.textContent).toContain("1");
+
+    // RemNote chapter grouping with progress bar & TOC page range
+    const kap1 = wurzel.querySelector('[data-testid="cortex-kapitel-gruppe-kap-1"]')!;
+    expect(kap1.textContent).toContain("Kristallstruktur");
+    expect(kap1.textContent).toContain("S. 1–20");
+    expect(wurzel.querySelector('[data-testid="cortex-kapitel-fortschritt-kap-1"]')).not.toBeNull();
+    expect(kap1.querySelector('[data-testid="cortex-wb-WB-E4"]')?.textContent).toContain("Tafel Gitter");
+    expect(kap1.querySelector('[data-testid="cortex-punkt-update-T-GITTER"]')?.textContent).toBe("Lektion updaten");
+    expect(kap1.querySelector('[data-testid="cortex-punkt-vorab-T-MILLER"]')?.textContent).toBe("Vorab generieren");
+
+    // Working mode toggle switches to "Nach Aufgaben & Probeprüfungen"
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-modus-aufgaben"]')!.click());
+    expect(wurzel.querySelector('[data-testid="cortex-aufgaben-liste"]')?.textContent).toContain("Prüfung März 2025");
+
+    // Switching to "Mehr" -> CortexThemen receives whiteboards & lessons from FachAnsicht
+    await act(async () => knopf(wurzel, "Mehr").click());
+    await act(async () => {});
+    expect(wurzel.querySelector('[data-testid="thema-update-T-GITTER"]')?.textContent).toBe("Lektion updaten");
+    expect(wurzel.textContent).toContain("Tafel Gitter");
+
+    await ende();
+  } finally {
+    vaultsSpy.mockRestore();
+    baumSpy.mockRestore();
+    notizenSpy.mockRestore();
+    vlSpy.mockRestore();
+    wbSpy.mockRestore();
+    lektSpy.mockRestore();
+    tocSpy.mockRestore();
+  }
+});
+

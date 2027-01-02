@@ -314,4 +314,59 @@ describe("CortexDetailAnsicht (Cortex v2 Zentrale)", () => {
       datei: "Elektrostatik/kap1.pdf",
     });
   });
+
+  it("groups chapter mode by subject chapters & PDF TOC with per-chapter progress bars and clickable exercises (#3603)", async () => {
+    const onVorab = vi.fn();
+    const api = {
+      cortexDurchsehen: vi.fn(async () => beispielDurchsicht()),
+      cortexEinrichten: vi.fn(async () => ({})),
+    };
+
+    await act(async () => {
+      root.render(
+        <CortexDetailAnsicht
+          cortex={{ id: "ordner-cortex:v1:Elektrostatik", vaultId: "v1", ordner: "Elektrostatik", dateien: [] }}
+          api={api}
+          onZurueck={vi.fn()}
+          themen={[
+            { id: "t-gauss", titel: "Gaußscher Satz", kapitel: 1, kapitelTitel: "Felder", stand: "allein" },
+            { id: "t-pot", titel: "Elektrisches Potential", kapitel: 2, stand: "offen" },
+          ]}
+          aufgaben={[
+            { id: "a-g1", titel: "Blatt 1, 1a", pruefung: "id-blatt1", nr: "1a", themaId: "t-gauss", stand: "allein" },
+          ]}
+          whiteboards={[{ id: "wb-1", titel: "Skizze Feld", themaId: "t-gauss" }]}
+          lektionen={[]}
+          skriptToc={[
+            { titel: "1. Elektrische Felder", ebene: 1, von: 1, bis: 24 },
+            { titel: "2. Potential und Spannung", ebene: 1, von: 25, bis: 48 },
+            { titel: "3. Magnetostatik", ebene: 1, von: 49, bis: 80 },
+          ]}
+          onVorabGenerieren={onVorab}
+        />,
+      );
+    });
+
+    // Chapter 1: 2 of 2 done (t-gauss + a-g1) => 100%, with TOC page range S. 1–24
+    const kap1 = wurzel.querySelector('[data-testid="cortex-kapitel-gruppe-kap-1"]')!;
+    expect(kap1.textContent).toContain("1 · Felder");
+    expect(kap1.textContent).toContain("S. 1–24");
+    expect(wurzel.querySelector('[data-testid="cortex-kapitel-fortschritt-kap-1"]')?.textContent).toContain("100 % (2/2)");
+    expect(kap1.querySelector('[data-testid="cortex-aufgabe-a-g1"]')?.textContent).toContain("Blatt 1, 1a");
+
+    // Chapter 2 gets missing title enriched from TOC ("2. Potential und Spannung")
+    const kap2 = wurzel.querySelector('[data-testid="cortex-kapitel-gruppe-kap-2"]')!;
+    expect(kap2.textContent).toContain("2. Potential und Spannung");
+    expect(wurzel.querySelector('[data-testid="cortex-kapitel-fortschritt-kap-2"]')?.textContent).toContain("0 % (0/1)");
+
+    // Chapter 3 from PDF TOC without vault topics yet renders with chapter-level pre-generate button
+    const toc3 = wurzel.querySelector('[data-testid="cortex-kapitel-gruppe-toc-3"]')!;
+    expect(toc3.textContent).toContain("3. Magnetostatik");
+    expect(toc3.textContent).toContain("S. 49–80");
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kapitel-vorab-toc-3"]')!.click());
+    expect(onVorab).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "toc-3", titel: "3. Magnetostatik", istUpdate: false, datei: "Elektrostatik/skript.pdf" }),
+    );
+  });
 });
+

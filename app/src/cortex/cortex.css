@@ -495,3 +495,56 @@ button.cortex-kachel-chip[aria-pressed="true"] {
   padding-top: var(--s2);
   min-width: 0;
 }
+.cortex-kapitel-gruppen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+}
+.cortex-kapitel-gruppe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+.cortex-kapitel-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+}
+.cortex-kapitel-titel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2);
+  min-width: 0;
+}
+.cortex-kapitel-titel h3 {
+  margin: 0;
+  font-size: var(--t-m);
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cortex-kapitel-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+.cortex-kapitel-balken {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 10em;
+  max-width: 18em;
+}
+.cortex-kapitel-balken .balken {
+  flex: 1 1 6em;
+  min-width: 4em;
+}
+

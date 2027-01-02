@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   berechneCortexFortschritt,
+  findePassendenOrdner,
   gruppiereAufgabenModus,
   gruppiereMultiQuellen,
+  gruppiereNachKapiteln,
   multiQuellenTypLabel,
   ordneMaterialZuThema,
+  passtCortexName,
   type CortexAufgabeEintrag,
   type CortexLektionRef,
   type CortexPruefungEintrag,
@@ -172,4 +175,90 @@ describe("cortexZentrale", () => {
       expect(rest.verknuepfteThemen.map((t) => t.id)).toEqual(["t-kap"]);
     });
   });
+
+  describe("findePassendenOrdner & passtCortexName", () => {
+    const ordner = [
+      { ordner: "10-Quantenmechanik" },
+      { ordner: "04-E4-Festkoerper" },
+      { ordner: "Optik" },
+      { ordner: "T4_Statistische_Physik" },
+    ];
+
+    it("matches exact, numeric-prefix-stripped, kurz-token and substring folders robustly", () => {
+      expect(findePassendenOrdner({ id: "F-OPTIK", titel: "Optik" }, ordner)?.ordner).toBe("Optik");
+      expect(findePassendenOrdner({ id: "F-T3", titel: "T3 Quantenmechanik", kurz: "T3" }, ordner)?.ordner).toBe(
+        "10-Quantenmechanik",
+      );
+      expect(findePassendenOrdner({ id: "F-E4", titel: "E4 Festkörperphysik", kurz: "E4" }, ordner)?.ordner).toBe(
+        "04-E4-Festkoerper",
+      );
+      expect(findePassendenOrdner({ id: "F-T4", titel: "Thermodynamik", kurz: "T4" }, ordner)?.ordner).toBe(
+        "T4_Statistische_Physik",
+      );
+      expect(findePassendenOrdner({ id: "F-BIO", titel: "Biologie", kurz: "B1" }, ordner)).toBeNull();
+    });
+
+    it("matches Cortex tags regardless of case or leading numeric prefix", () => {
+      expect(passtCortexName("e4", ["E4 Festkörperphysik", "E4"])).toBe(true);
+      expect(passtCortexName("10-Quantenmechanik", ["Quantenmechanik"])).toBe(true);
+      expect(passtCortexName("Optik", ["Thermodynamik"])).toBe(false);
+    });
+  });
+
+  describe("gruppiereNachKapiteln", () => {
+    it("groups subject chapters with per-chapter progress and enriches from SkriptCache.toc", () => {
+      const gruppen = gruppiereNachKapiteln(
+        [
+          { id: "t1", titel: "Gitter", kapitel: 1, kapitelTitel: "Kristalle", stand: "allein" },
+          { id: "t2", titel: "Bravais", kapitel: 1, stand: "offen" },
+          { id: "t3", titel: "Phononen", kapitel: 2, stand: "offen" },
+        ],
+        [
+          { id: "a1", titel: "Blatt 1.1", themaId: "t1", stand: "allein" },
+          { id: "a2", titel: "Blatt 2.1", themaId: "t3", stand: "offen" },
+        ],
+        [{ id: "wb1", titel: "Tafel Gitter", themaId: "t1" }],
+        [{ id: "l1", titel: "Lektion Gitter", themaId: "t1", status: "erledigt" }],
+        [
+          { titel: "1. Kristallstruktur", ebene: 1, von: 1, bis: 20 },
+          { titel: "2. Gitterschwingungen", ebene: 1, von: 21, bis: 45 },
+          { titel: "3. Elektronen im Festkörper", ebene: 1, von: 46, bis: 72 },
+        ],
+      );
+
+      expect(gruppen.map((g) => g.id)).toEqual(["kap-1", "kap-2", "toc-3"]);
+      // Chapter 1: t1 (done) + t2 (open) + a1 (done) + l1 (done) => 3/4 = 75%
+      expect(gruppen[0].titel).toBe("Kristalle");
+      expect(gruppen[0].seiteVon).toBe(1);
+      expect(gruppen[0].seiteBis).toBe(20);
+      expect(gruppen[0].fortschritt.prozent).toBe(75);
+      expect(gruppen[0].punkte[0].aufgaben.map((a) => a.id)).toEqual(["a1"]);
+
+      // Chapter 2 gets missing title from TOC
+      expect(gruppen[1].titel).toBe("2. Gitterschwingungen");
+      expect(gruppen[1].fortschritt.prozent).toBe(0);
+
+      // Chapter 3 comes from TOC with 0% progress
+      expect(gruppen[2].titel).toBe("3. Elektronen im Festkörper");
+      expect(gruppen[2].seiteVon).toBe(46);
+    });
+
+    it("builds chapters from SkriptCache.toc when topics have no chapter numbers yet", () => {
+      const gruppen = gruppiereNachKapiteln(
+        [{ id: "t1", titel: "Elektrostatik Einführung", stand: "allein" }],
+        [],
+        [],
+        [],
+        [
+          { titel: "1. Elektrostatik", ebene: 1, von: 1, bis: 30 },
+          { titel: "2. Magnetostatik", ebene: 1, von: 31, bis: 60 },
+        ],
+      );
+      expect(gruppen.map((g) => g.id)).toEqual(["toc-1", "toc-2"]);
+      expect(gruppen[0].punkte.map((p) => p.id)).toEqual(["t1"]);
+      expect(gruppen[0].fortschritt.prozent).toBe(100);
+      expect(gruppen[1].punkte).toHaveLength(0);
+    });
+  });
 });
+
