@@ -20,8 +20,9 @@ use lern_core::{Id, Vault};
 use lern_ki_http::{
     blatt_lesen, frei_zug_mit_optionen, vorbereiten_zug_mit_optionen, Anbieter, Austausch,
     BlattQuelle, Client, FreiOptionen, Gemini, GeminiKonfig, Konfig, OpenAi, OpenAiKonfig,
-    PanelStand, ZusatzWerkzeug, BLATT_MAX_TOKENS, FREI_MAX_TOKENS, FREI_MAX_VERLAUF, LEHR_AUFWAND,
-    LEHR_MODELL, MAX_BLATT_FOTOS, NEU_ANMELDEN, OHNE_BUDGET, OHNE_KEY, VORBEREITEN_MAX_TOKENS,
+    PanelStand, WebSucheWerkzeug, ZusatzWerkzeug, BLATT_MAX_TOKENS, FREI_MAX_TOKENS,
+    FREI_MAX_VERLAUF, LEHR_AUFWAND, LEHR_MODELL, MAX_BLATT_FOTOS, NEU_ANMELDEN, OHNE_BUDGET,
+    OHNE_KEY, VORBEREITEN_MAX_TOKENS,
 };
 use lern_mcp::tutor::{blatt_eintragen, TutorKasten, Vorhaben};
 use serde::{Deserialize, Serialize};
@@ -729,6 +730,7 @@ pub(crate) fn werkzeug_aktion(
         "dateien_ordner" => Some("Ordner prüfen".into()),
         "lernstand" => Some("Assembler · Lernstand abfragen".into()),
         "suche" => Some(mit_detail("Assembler · Suche", eingabe, &["text", "frage"])),
+        "web_suche" => Some(mit_detail("Web-Suche", eingabe, &["anfrage"])),
         "lies" => Some("Assembler · Notiz lesen".into()),
         "cortex_zettel" | "cortex_frage" => Some(mit_detail(
             "Assembler · Cortex-Wissen prüfen",
@@ -2165,8 +2167,30 @@ where
             live,
             _marker: std::marker::PhantomData,
         });
-    let (system_zusatz, asm_kand, asm_verdicts) =
+    let (mut system_zusatz, asm_kand, asm_verdicts) =
         assembler_system_zusatz_mit_bericht(vault, sitzung, leitplanken, None, &[]);
+    let in_pruefung = lern_core::web_suche::ist_pruefung_gesperrt(vault, &kontext.ansicht);
+    let web_modus = lern_core::web_suche::effektiver_modus(
+        vault,
+        kontext.internet_fallback,
+        zweck == Zweck::Vorbereiten,
+        &kontext.ansicht,
+    );
+    let web_prompt = lern_core::web_suche::prompt_abschnitt(web_modus, in_pruefung);
+    if !web_prompt.is_empty() {
+        system_zusatz.push_str(&web_prompt);
+    }
+    let web_kanal = kanal.clone();
+    let mut web_suche = (!in_pruefung && !web_modus.ist_aus()).then(|| {
+        WebSucheWerkzeug::neu(vault, web_modus, kontext.ansicht.clone()).mit_quellen_callback(
+            move |quellen| {
+                let _ = web_kanal.send(TutorStueck {
+                    web_quellen: quellen.to_vec(),
+                    ..TutorStueck::default()
+                });
+            },
+        )
+    });
     let assembler_vorlauf = baue_assembler_vorlauf(
         vault,
         kontext,
@@ -2193,6 +2217,9 @@ where
                 zusatz_werkzeug: denker
                     .as_mut()
                     .map(|d| d as &mut (dyn ZusatzWerkzeug + Send)),
+                web_suche: web_suche
+                    .as_mut()
+                    .map(|w| w as &mut (dyn ZusatzWerkzeug + Send)),
                 didaktik: didaktik.as_ref(),
                 assembler_vorlauf: Some(&assembler_vorlauf),
                 max_such_runden,

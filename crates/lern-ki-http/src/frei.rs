@@ -323,8 +323,10 @@ pub struct FreiOptionen<'a> {
     pub system_skript_kontext: &'a str,
     /// Short deterministic guardrails appended inside the cached system prompt.
     pub system_zusatz: &'a str,
-    /// Optional guarded async tool exposed alongside `kasten`.
+    /// Optional guarded async tool exposed alongside `kasten` (e.g. `denker_fragen`).
     pub zusatz_werkzeug: Option<&'a mut (dyn ZusatzWerkzeug + Send)>,
+    /// Optional guarded async `web_suche` fallback tool exposed alongside `kasten` (#3554).
+    pub web_suche: Option<&'a mut (dyn ZusatzWerkzeug + Send)>,
     /// Optional deterministic didactic policy state (D1/D1b): appends `# Didaktik-Regie` last,
     /// logs output guardrail findings, and emits cleaned text on buffered turns.
     pub didaktik: Option<&'a DidaktikState>,
@@ -336,12 +338,9 @@ pub struct FreiOptionen<'a> {
     pub max_such_runden: Option<usize>,
 }
 
-fn sammle_werkzeuge<K: Werkzeugkasten>(
-    kasten: &K,
-    zusatz: Option<&WerkzeugDef>,
-) -> Vec<WerkzeugDef> {
+fn sammle_werkzeuge<K: Werkzeugkasten>(kasten: &K, zusatz: &[WerkzeugDef]) -> Vec<WerkzeugDef> {
     let mut werkzeuge = kasten.werkzeuge();
-    if let Some(def) = zusatz {
+    for def in zusatz {
         if !werkzeuge.iter().any(|w| w.name == def.name) {
             werkzeuge.push(def.clone());
         }
@@ -706,10 +705,16 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         });
     }
     let zusatz_def = optionen.zusatz_werkzeug.as_ref().map(|z| z.def());
+    let web_suche_def = optionen.web_suche.as_ref().map(|z| z.def());
+    let zusatz_defs: Vec<WerkzeugDef> = zusatz_def
+        .iter()
+        .chain(web_suche_def.iter())
+        .cloned()
+        .collect();
     let mut bitte = Bitte {
         system,
         nachrichten,
-        werkzeuge: sammle_werkzeuge(kasten, zusatz_def.as_ref()),
+        werkzeuge: sammle_werkzeuge(kasten, &zusatz_defs),
         wahl: Wahl::Parallel,
     };
     let skript_bytes: &[u8] = optionen
@@ -776,7 +781,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     while runde < FREI_MAX_RUNDEN {
         // PA3: a skill fetched in the round before brings its tools from this one on.
         // Changed tools invalidate the prompt cache prefix.
-        let neue_werkzeuge = sammle_werkzeuge(kasten, zusatz_def.as_ref());
+        let neue_werkzeuge = sammle_werkzeuge(kasten, &zusatz_defs);
         if neue_werkzeuge != bitte.werkzeuge {
             warmer_praefix = 0;
             let tools_bytes = serialisiere_werkzeuge_fuer_praefix(&neue_werkzeuge);
@@ -1033,20 +1038,29 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             }
             break;
         }
-        let (mut teile, dauern) = if optionen.zusatz_werkzeug.is_some() {
+        let (mut teile, dauern) = if optionen.zusatz_werkzeug.is_some()
+            || optionen.web_suche.is_some()
+        {
             let kasten_werkzeuge = kasten.werkzeuge();
             let mut teile = Vec::with_capacity(zug.aufrufe.len());
             let mut dauern = Vec::with_capacity(zug.aufrufe.len());
             for a in &zug.aufrufe {
                 let start = Instant::now();
-                let nutze_zusatz = zusatz_def.as_ref().is_some_and(|d| d.name == a.name)
-                    && !kasten_werkzeuge.iter().any(|w| w.name == a.name);
+                let in_kasten = kasten_werkzeuge.iter().any(|w| w.name == a.name);
+                let nutze_zusatz =
+                    !in_kasten && zusatz_def.as_ref().is_some_and(|d| d.name == a.name);
+                let nutze_web =
+                    !in_kasten && web_suche_def.as_ref().is_some_and(|d| d.name == a.name);
                 let e = if let Some(z) = optionen
                     .zusatz_werkzeug
                     .as_deref_mut()
                     .filter(|_| nutze_zusatz)
                 {
                     let (e, k) = z.ausfuehren(&a.eingabe).await;
+                    kosten_usd += k;
+                    e
+                } else if let Some(w) = optionen.web_suche.as_deref_mut().filter(|_| nutze_web) {
+                    let (e, k) = w.ausfuehren(&a.eingabe).await;
                     kosten_usd += k;
                     e
                 } else {
@@ -1154,7 +1168,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
                 "Kein Text nach Werkzeugrunden ({vor_grund}); fordere Plan ohne Werkzeuge nach."
             ),
         );
-        let neue_werkzeuge = sammle_werkzeuge(kasten, zusatz_def.as_ref());
+        let neue_werkzeuge = sammle_werkzeuge(kasten, &zusatz_defs);
         if neue_werkzeuge != bitte.werkzeuge {
             warmer_praefix = 0;
         }

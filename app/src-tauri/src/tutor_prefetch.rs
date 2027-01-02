@@ -376,6 +376,7 @@ pub(crate) async fn fuehre_prefetch_aus<A: Anbieter + Sync>(
         system_skript_kontext: "",
         system_zusatz: &system_zusatz,
         zusatz_werkzeug: None,
+        web_suche: None,
         didaktik: didaktik.as_ref(),
         assembler_vorlauf: None,
         max_such_runden: Some(1),

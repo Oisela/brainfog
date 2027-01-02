@@ -716,6 +716,15 @@ pub struct Einstellungen {
     /// How much the tutor talks (`crate::redemenge`); missing means its default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redemenge: Option<crate::redemenge::Redemenge>,
+    /// Internet search fallback mode (`crate::web_suche`, #3554); missing means `aus`.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::web_suche::InternetFallback::ist_aus"
+    )]
+    pub internet_fallback: crate::web_suche::InternetFallback,
+    /// Whether lesson/exercise preparation may also use internet fallback; missing means `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internet_vorbereitung: bool,
     #[serde(flatten)]
     pub rest: BTreeMap<String, Value>,
 }
@@ -729,6 +738,8 @@ impl Default for Einstellungen {
             budget_je_verbindung: BTreeMap::new(),
             grenze_stimme: BTreeMap::new(),
             redemenge: None,
+            internet_fallback: crate::web_suche::InternetFallback::Aus,
+            internet_vorbereitung: false,
             rest: BTreeMap::new(),
         }
     }
