@@ -364,6 +364,20 @@ const PREISE: &[(&str, Preis)] = &[
         },
     ),
     (
+        "gemini-decision-2",
+        Preis {
+            ein: 0.10,
+            aus: 0.0,
+        },
+    ),
+    (
+        "google/gemini-decision-2",
+        Preis {
+            ein: 0.10,
+            aus: 0.0,
+        },
+    ),
+    (
         "gemini-decision-1",
         Preis {
             ein: 0.10,

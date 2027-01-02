@@ -6,8 +6,7 @@ import type { Verbindungen } from "../tutor/verbindungen";
 import { GespeichertRahmen } from "./gespeichert";
 import {
   DecisionRouterEinstellung,
-  geminiKeyStatus,
-  hatAktivenGeminiKey,
+  decisionRouterKeyStatus,
 } from "./DecisionRouterEinstellung";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,6 +25,33 @@ function datenMitGemini(decisionRouter?: boolean): Verbindungen {
     ],
     tutoren: { frei: "g1" },
     ...(decisionRouter === undefined ? {} : { decision_router: decisionRouter }),
+  };
+}
+
+function datenMitOpenRouter(auchGemini = false): Verbindungen {
+  return {
+    schema: "verbindungen/1",
+    verbindungen: [
+      {
+        id: "or1",
+        name: "OpenRouter",
+        art: "openrouter",
+        modelle: { normal: "anthropic/claude-sonnet-4", schnell: "google/gemini-2.5-flash" },
+        schluessel: "openrouter-api-key-or1",
+      },
+      ...(auchGemini
+        ? [
+            {
+              id: "g1",
+              name: "Gemini 1",
+              art: "google-api" as const,
+              modelle: { normal: "gemini-4-argon", schnell: "gemini-3.5-flash-lite" },
+              schluessel: "google-api-key-g1",
+            },
+          ]
+        : []),
+    ],
+    tutoren: { frei: "or1" },
   };
 }
 
@@ -57,15 +83,15 @@ describe("DecisionRouterEinstellung", () => {
   it("ist standardmäßig aktiv, sobald ein Gemini-API-Schlüssel vorhanden ist, und speichert Umschalten", () => {
     const onSpeichere = vi.fn();
     const daten = datenMitGemini();
-    expect(hatAktivenGeminiKey(daten, { g1: true })).toBe(true);
-    expect(hatAktivenGeminiKey(daten, { g1: false })).toBe(false);
-    expect(geminiKeyStatus(daten, {})).toBe("ungeprueft");
+    expect(decisionRouterKeyStatus(daten, { g1: true })).toBe("gemini");
+    expect(decisionRouterKeyStatus(daten, { g1: false })).toBe("fehlt");
+    expect(decisionRouterKeyStatus(daten, {})).toBe("ungeprueft");
 
     const { container, unmount } = render(daten, { g1: true }, onSpeichere);
     const schalter = container.querySelector("button[role='switch']") as HTMLButtonElement;
     expect(schalter.getAttribute("aria-checked")).toBe("true");
     expect(container.querySelector("[data-testid='decision-router-status']")?.textContent).toContain(
-      "Aktiv (Gemini-API-Schlüssel vorhanden",
+      "Bereit über Gemini API",
     );
 
     act(() => schalter.click());
@@ -73,6 +99,30 @@ describe("DecisionRouterEinstellung", () => {
     expect(onSpeichere.mock.calls[0][0].decision_router).toBe(false);
     expect(onSpeichere.mock.calls[0][1]).toBe("decision-router");
     unmount();
+  });
+
+  it("zeigt OpenRouter als zweite Option und priorisiert direkten Gemini-API-Schlüssel", () => {
+    const onSpeichere = vi.fn();
+    const nurOr = datenMitOpenRouter(false);
+    expect(decisionRouterKeyStatus(nurOr, { or1: true })).toBe("openrouter");
+    expect(decisionRouterKeyStatus(nurOr, {})).toBe("ungeprueft");
+    expect(decisionRouterKeyStatus(nurOr, { or1: false })).toBe("fehlt");
+
+    const orView = render(nurOr, { or1: true }, onSpeichere);
+    expect(orView.container.querySelector("[data-testid='decision-router-status']")?.textContent).toContain(
+      "Bereit über OpenRouter",
+    );
+    orView.unmount();
+
+    const beide = datenMitOpenRouter(true);
+    expect(decisionRouterKeyStatus(beide, { or1: true, g1: true })).toBe("gemini");
+    expect(decisionRouterKeyStatus(beide, { or1: true, g1: false })).toBe("openrouter");
+
+    const prioView = render(beide, { or1: true, g1: true }, onSpeichere);
+    expect(prioView.container.querySelector("[data-testid='decision-router-status']")?.textContent).toContain(
+      "Bereit über Gemini API",
+    );
+    prioView.unmount();
   });
 
   it("unterscheidet ungeprüften Schlüssel nach Neustart, fehlenden Schlüssel und Aus-Zustand", () => {
@@ -85,7 +135,7 @@ describe("DecisionRouterEinstellung", () => {
 
     const ohneKey = render(datenMitGemini(), { g1: false }, onSpeichere);
     expect(ohneKey.container.querySelector("[data-testid='decision-router-status']")?.textContent).toContain(
-      "lokal auf Heuristik",
+      "Lokal auf Heuristik — hinterlege einen Gemini- oder OpenRouter-Schlüssel",
     );
     ohneKey.unmount();
 

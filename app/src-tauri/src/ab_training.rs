@@ -881,13 +881,20 @@ pub async fn ab_varianten_erzeugen(
         .map_err(|e| crate::uebersetze(sprache, e))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DecisionAnbieter {
+    Gemini,
+    OpenRouter,
+}
+
 /// Runs the fail-safe Decision-Model Router before the deterministic Live-Assembler (#2636).
-/// Without a vault, without a Gemini API key, when disabled in settings, when KI-Budget blocks
-/// the call, or on timeout/error it falls back silently to the deterministic heuristic and logs
-/// `vorlage`, `konfidenz`, `ms`, `quelle` to `.lern/app.log`.
+/// Without a vault, without a Gemini or OpenRouter API key, when disabled in settings, when
+/// KI-Budget blocks the call, or on timeout/error it falls back silently to the deterministic
+/// heuristic and logs `vorlage`, `konfidenz`, `ms`, `quelle` to `.lern/app.log`.
 async fn decision_router_waehlen_aus(
     aktiviert: bool,
     vault: Option<&Vault>,
+    anbieter: DecisionAnbieter,
     api_key: Option<&str>,
     verbindung: Option<String>,
     anfrage: &str,
@@ -897,32 +904,58 @@ async fn decision_router_waehlen_aus(
         // Without a vault we cannot enforce KI-Budget or book costs in `ausgaben/`.
         return heuristik_waehlen(anfrage);
     };
-    let mut konfig = DecisionRouterKonfig {
-        aktiviert,
-        verbindung,
-        ..DecisionRouterKonfig::default()
+    let mut konfig = match anbieter {
+        DecisionAnbieter::Gemini => DecisionRouterKonfig {
+            aktiviert,
+            verbindung,
+            ..DecisionRouterKonfig::default()
+        },
+        DecisionAnbieter::OpenRouter => DecisionRouterKonfig {
+            aktiviert,
+            verbindung,
+            ..DecisionRouterKonfig::openrouter()
+        },
     };
     if let Some(url) = basis_url {
         konfig.basis_url = url.to_string();
     }
-    let router = DecisionRouter::mit_gemini_key(api_key, konfig);
-    router.waehle_und_logge(v, anfrage).await
+    match anbieter {
+        DecisionAnbieter::Gemini => {
+            DecisionRouter::mit_gemini_key(api_key, konfig)
+                .waehle_und_logge(v, anfrage)
+                .await
+        }
+        DecisionAnbieter::OpenRouter => {
+            DecisionRouter::mit_openrouter_key(api_key, konfig)
+                .waehle_und_logge(v, anfrage)
+                .await
+        }
+    }
 }
 
-/// Picks the first configured `google-api` connection that yields a non-empty key, returning
-/// `(verbindung_id, api_key)` so multi-connection setups match the Settings UI and budget booking.
-async fn finde_gemini_key<F, Fut>(
+/// Picks the first configured `google-api` connection with a non-empty key (priority 1), or else
+/// the first `openrouter` connection with a non-empty key (priority 2), returning
+/// `(anbieter, verbindung_id, api_key)` so multi-connection setups match the Settings UI and
+/// budget booking.
+async fn finde_decision_key<F, Fut>(
     alle: &lern_core::verbindungen::Verbindungen,
     mut lese_key: F,
-) -> Option<(String, String)>
+) -> Option<(DecisionAnbieter, String, String)>
 where
     F: FnMut(lern_core::verbindungen::Verbindung) -> Fut,
     Fut: std::future::Future<Output = Option<String>>,
 {
-    for v in alle.google_api_verbindungen() {
+    for (anbieter, v) in alle
+        .google_api_verbindungen()
+        .map(|v| (DecisionAnbieter::Gemini, v))
+        .chain(
+            alle.openrouter_verbindungen()
+                .map(|v| (DecisionAnbieter::OpenRouter, v)),
+        )
+    {
         if let Some(k) = lese_key(v.clone()).await.map(|s| s.trim().to_string()) {
             if !k.is_empty() {
-                return Some((v.id.clone(), k));
+                return Some((anbieter, v.id.clone(), k));
             }
         }
     }
@@ -930,15 +963,16 @@ where
 }
 
 /// Pre-check before spawning a blocking thread: returns `Some(alle)` only when a vault is open,
-/// the router switch is on, and at least one `google-api` connection may have a key. Otherwise
-/// `decision_router_fuer_anfrage` returns `heuristik_waehlen` directly in 0 ms without a thread.
+/// the router switch is on, and at least one `google-api` or `openrouter` connection may have a
+/// key. Otherwise `decision_router_fuer_anfrage` returns `heuristik_waehlen` directly in 0 ms
+/// without a thread.
 fn router_bereit(
     daten: Option<&Path>,
     vault: Option<&Vault>,
 ) -> Option<lern_core::verbindungen::Verbindungen> {
     vault?;
     let alle = verbindungen::lade_aus(daten?).ok()?;
-    // The router asks Gemini: what the free tutor gets on his own server must not go there.
+    // The router calls an external API: what the free tutor gets on his own server must not go there.
     if !alle.decision_router_erlaubt()
         || alle
             .fuer(Tutor::Frei)
@@ -946,10 +980,11 @@ fn router_bereit(
     {
         return None;
     }
-    let hat_google_key = alle
+    let hat_key = alle
         .google_api_verbindungen()
+        .chain(alle.openrouter_verbindungen())
         .any(verbindungen::key_may_exist);
-    hat_google_key.then_some(alle)
+    hat_key.then_some(alle)
 }
 
 /// Shared production entry point for both `decision_router_waehlen` (Live-Assembler) and
@@ -1002,7 +1037,7 @@ async fn decision_router_innen_mit(
     if std::time::Instant::now() >= ablauf {
         return heuristik_waehlen(anfrage);
     }
-    let gefunden = finde_gemini_key(alle, |v| async move {
+    let gefunden = finde_decision_key(alle, |v| async move {
         if std::time::Instant::now() >= ablauf {
             return None;
         }
@@ -1012,8 +1047,20 @@ async fn decision_router_innen_mit(
     if std::time::Instant::now() >= ablauf {
         return heuristik_waehlen(anfrage);
     }
-    let (verbindung, api_key) = gefunden.map_or((None, None), |(id, key)| (Some(id), Some(key)));
-    decision_router_waehlen_aus(true, vault, api_key.as_deref(), verbindung, anfrage, None).await
+    let (anbieter, verbindung, api_key) = gefunden.map_or(
+        (DecisionAnbieter::Gemini, None, None),
+        |(anbieter, id, key)| (anbieter, Some(id), Some(key)),
+    );
+    decision_router_waehlen_aus(
+        true,
+        vault,
+        anbieter,
+        api_key.as_deref(),
+        verbindung,
+        anfrage,
+        None,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -2043,10 +2090,11 @@ mod tests {
             assert_eq!(ohne_daten.ms, 0);
             assert!(lern_core::applog::letzte(&vault, 5).is_empty());
 
-            // Default (no Gemini key): 0 ms heuristic fallback + telemetry line in app.log.
+            // Default (no Gemini/OpenRouter key): 0 ms heuristic fallback + telemetry line in app.log.
             let ent = decision_router_waehlen_aus(
                 true,
                 Some(&vault),
+                DecisionAnbieter::Gemini,
                 None,
                 None,
                 "Sammellinse Brennpunkt Strahlengang",
@@ -2083,6 +2131,7 @@ mod tests {
             let aus = decision_router_waehlen_aus(
                 false,
                 Some(&vault),
+                DecisionAnbieter::Gemini,
                 Some("dummy-key"),
                 Some("g1".into()),
                 "Sammellinse Brennpunkt Strahlengang",
@@ -2096,7 +2145,20 @@ mod tests {
             );
             assert_eq!(aus.ms, 0);
 
-            // Multiple google-api connections: skips first without key, picks second with key.
+            // OpenRouter first in file order, then two google-api connections:
+            // Direct Gemini key always wins over OpenRouter; without Gemini key, OpenRouter is used.
+            alle.verbindungen.push(lern_core::verbindungen::Verbindung {
+                id: "or1".into(),
+                name: "OpenRouter 1".into(),
+                art: lern_core::verbindungen::ART_OPENROUTER.into(),
+                modelle: lern_core::verbindungen::Modelle {
+                    normal: "anthropic/claude-sonnet-4".into(),
+                    schnell: "google/gemini-2.5-flash".into(),
+                    ..Default::default()
+                },
+                schluessel: Some(lern_core::verbindungen::openrouter_konto_fuer("or1")),
+                rest: Default::default(),
+            });
             alle.verbindungen.push(lern_core::verbindungen::Verbindung {
                 id: "g1".into(),
                 name: "Gemini 1".into(),
@@ -2121,12 +2183,36 @@ mod tests {
                 schluessel: Some(lern_core::verbindungen::google_konto_fuer("g2")),
                 rest: Default::default(),
             });
-            let gefunden = finde_gemini_key(&alle, |v| {
+            let gefunden = finde_decision_key(&alle, |v| {
                 let id = v.id.clone();
-                async move { (id == "g2").then(|| "key-fuer-g2".to_string()) }
+                async move {
+                    match id.as_str() {
+                        "or1" => Some("key-fuer-or1".to_string()),
+                        "g2" => Some("key-fuer-g2".to_string()),
+                        _ => None,
+                    }
+                }
             })
             .await;
-            assert_eq!(gefunden, Some(("g2".into(), "key-fuer-g2".into())));
+            assert_eq!(
+                gefunden,
+                Some((DecisionAnbieter::Gemini, "g2".into(), "key-fuer-g2".into()))
+            );
+
+            // Without any Gemini key, OpenRouter is chosen as priority 2.
+            let nur_openrouter = finde_decision_key(&alle, |v| {
+                let id = v.id.clone();
+                async move { (id == "or1").then(|| "key-fuer-or1".to_string()) }
+            })
+            .await;
+            assert_eq!(
+                nur_openrouter,
+                Some((
+                    DecisionAnbieter::OpenRouter,
+                    "or1".into(),
+                    "key-fuer-or1".into()
+                ))
+            );
         });
     }
 
@@ -2141,7 +2227,7 @@ mod tests {
         assert!(router_bereit(None, Some(&vault)).is_none());
         assert!(router_bereit(Some(dir.path()), None).is_none());
 
-        // Default verbindungen.json without any google-api connection short-circuits.
+        // Default verbindungen.json without any google-api or openrouter connection short-circuits.
         assert!(router_bereit(Some(dir.path()), Some(&vault)).is_none());
 
         // google-api connection without key account still short-circuits.
@@ -2173,6 +2259,18 @@ mod tests {
             assert_eq!(ent.ms, 0);
             assert!(lern_core::applog::letzte(&vault, 5).is_empty());
         });
+
+        // OpenRouter connection with key account makes router_bereit ready when switch is on.
+        alle.verbindungen.push(lern_core::verbindungen::Verbindung {
+            id: "or-mit".into(),
+            name: "OpenRouter mit Key".into(),
+            art: lern_core::verbindungen::ART_OPENROUTER.into(),
+            modelle: Default::default(),
+            schluessel: Some(lern_core::verbindungen::openrouter_konto_fuer("or-mit")),
+            rest: Default::default(),
+        });
+        alle.speichere(dir.path()).unwrap();
+        assert!(router_bereit(Some(dir.path()), Some(&vault)).is_some());
 
         // With a key account configured, router_bereit becomes ready only when switch is on.
         alle.verbindungen.push(lern_core::verbindungen::Verbindung {
@@ -2206,7 +2304,7 @@ mod tests {
         alle.speichere(dir.path()).unwrap();
         assert!(router_bereit(Some(dir.path()), Some(&vault)).is_some());
 
-        // The question of a tutor on an own server must not go to Gemini on the side.
+        // The question of a tutor on an own server must not go to Gemini/OpenRouter on the side.
         alle.verbindungen.push(lern_core::verbindungen::Verbindung {
             id: "heim".into(),
             name: "Ollama".into(),
