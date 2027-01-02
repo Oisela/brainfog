@@ -128,6 +128,8 @@ pub struct FreiKontext {
     pub tafel_offen: Option<bool>,
     /// Whether Vorlesen (voice/live mode) is currently active so the tutor places formulas on the Tafel.
     pub vorlesen_an: Option<bool>,
+    /// Optional per-session internet fallback mode override (#3554); ignored during exams.
+    pub internet_fallback: Option<lern_core::web_suche::InternetFallback>,
     /// Active flashcard in "Wiederholen".
     pub karte: Option<Box<OffeneKarte>>,
     /// Active exercise bound to a running Live-Blick session (0.9, SW1889).

@@ -186,6 +186,9 @@ pub struct TutorStueck {
     /// Token usage of a finished AI round during preparation (#3103), with an empty `text`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verbrauch: Option<LiveVerbrauch>,
+    /// External web/Wikipedia sources fetched by `web_suche` during this turn (#3554).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub web_quellen: Vec<lern_core::web_suche::WebTreffer>,
 }
 
 // Only these targets have a keyring backend enabled in Cargo.toml. Everywhere
@@ -1118,6 +1121,26 @@ pub async fn tutor_redemenge_setzen(
 ) -> Result<(), String> {
     let sprache = crate::aktuelle_sprache(&state);
     lern_core::redemenge::setze(&aktueller_vault(&state)?, redemenge)
+        .map_err(|e| crate::ki_fehler(sprache, e))
+}
+
+/// Internet search fallback settings (`ki.json`, default `aus`, #3554).
+#[tauri::command]
+pub async fn tutor_internet_einstellungen(
+    state: State<'_, AppState>,
+) -> Result<lern_core::web_suche::InternetEinstellungen, String> {
+    Ok(lern_core::web_suche::lies_einstellungen(&aktueller_vault(
+        &state,
+    )?))
+}
+
+#[tauri::command]
+pub async fn tutor_internet_einstellungen_setzen(
+    state: State<'_, AppState>,
+    einstellungen: lern_core::web_suche::InternetEinstellungen,
+) -> Result<(), String> {
+    let sprache = crate::aktuelle_sprache(&state);
+    lern_core::web_suche::setze_einstellungen(&aktueller_vault(&state)?, einstellungen)
         .map_err(|e| crate::ki_fehler(sprache, e))
 }
 

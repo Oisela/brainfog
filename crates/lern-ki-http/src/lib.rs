@@ -44,6 +44,7 @@ mod skript;
 mod sse;
 pub mod sync_transport;
 mod vorlesung;
+pub mod web_suche;
 mod wiretap;
 
 pub use abruf::{hole, hole_api, lade_datei, AbrufFehler};
@@ -126,6 +127,7 @@ pub use sync_transport::{
     WebDavAuth, WebDavKonfig, WebDavSpeicher, STANDARD_S3_REGION,
 };
 pub use vorlesung::{abschnitte_anfrage, abschnitte_erstellen, Gegliedert, ABSCHNITTE_MAX_TOKENS};
+pub use web_suche::WebSucheWerkzeug;
 pub use wiretap::{
     aktuelle_lauf_id, bereinige_endpunkt, mit_lauf_id, naechste_lauf_id, serialisiere_einmal,
     HttpWireAufnahme, WahrheitsGrenze, Wiretap, MAX_WIRETAP_ANTWORT_BYTES,

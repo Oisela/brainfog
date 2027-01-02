@@ -32,6 +32,9 @@ pub const VORLESUNG_ABLAUF: &str = include_str!("skills/vorlesung-ablauf.md");
 /// schnell“, questions in between, „soll ich mir das merken?“. Only for the app's tutor, the
 /// bridge has no `brett_block`; a change here bumps `version` of `skills/frei.md` as well.
 pub const WHITEBOARD: &str = include_str!("skills/whiteboard.md");
+/// Fallback rules for `web_suche` (#3554): only appended when internet fallback is enabled and no
+/// mock exam is running.
+pub const WEB_SUCHE_REGEL: &str = include_str!("skills/web-suche.md");
 
 /// How a lesson hour starts and which guide it follows, the same for the tutor of the app (skill
 /// `lernstunde`, where `{start}` and `{anleitung}` stand) and for Claude over `lern-mcp` (prompt

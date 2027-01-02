@@ -151,6 +151,7 @@ pub mod vorwissen_check;
 pub mod watch;
 pub mod web_clip;
 pub mod web_kachel;
+pub mod web_suche;
 pub mod wobinich;
 pub mod zeitplan;
 pub mod zuruecksetzen;
