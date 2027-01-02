@@ -79,6 +79,7 @@ fn the_context_keeps_a_plain_word_and_real_objects_only() {
         router_entscheidung: None,
         tafel_offen: None,
         vorlesen_an: None,
+        internet_fallback: None,
         karte: None,
         uebung_liveblick: None,
         erklaer_ort: None,

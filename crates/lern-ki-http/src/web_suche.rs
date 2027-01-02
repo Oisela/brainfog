@@ -276,10 +276,6 @@ impl<'a> WebSucheWerkzeug<'a> {
     pub fn quellen(&self) -> &[WebTreffer] {
         &self.quellen
     }
-
-    pub fn in_quellen(self) -> Vec<WebTreffer> {
-        self.quellen
-    }
 }
 
 impl ZusatzWerkzeug for WebSucheWerkzeug<'_> {

@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use crate::aussen::prozent;
 use crate::dialog::{datenblock, WerkzeugDef};
-use crate::ki::{self, KiFehler};
+use crate::ki;
 use crate::nachrichten::klartext;
 use crate::probepruefung;
 use crate::skills::WEB_SUCHE_REGEL;
@@ -473,11 +473,6 @@ pub fn prompt_abschnitt(modus: InternetFallback, in_pruefung: bool) -> String {
 pub fn formatiere_werkzeug_antwort(erg: &WebSucheErgebnis) -> String {
     let json = serde_json::to_string_pretty(erg).unwrap_or_else(|_| "{}".to_string());
     datenblock(WERKZEUG_NAME, &json)
-}
-
-/// Helper for unit tests and callers that need a quick `KiFehler` check without importing `ki`.
-pub fn ist_ki_fehler(e: &KiFehler) -> bool {
-    matches!(e, KiFehler::Einstellungen(_))
 }
 
 #[cfg(test)]
