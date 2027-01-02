@@ -1,4 +1,48 @@
 {
+  "0.8.100": [
+    {
+      "id": "physik-plot-daten-formel-dag-08100",
+      "titel": "Oszi-/CASSY-Importer & Formel-DAG mit Fehlerfortpflanzung (Teil 2/4)",
+      "titel_en": "Oscilloscope/CASSY importer & formula DAG with error propagation (part 2/4)",
+      "kurz": "CSV/XLSX-Messdaten mit 8-Zeilen-Vorschau laden und über einen Formel-DAG auswerten.",
+      "kurz_en": "Import CSV/XLSX lab data with an 8-row preview and compute derived quantities via a formula DAG.",
+      "satz": "Du kannst Messdateien von Oszilloskop oder CASSY (CSV/XLSX) mit einer 8-Zeilen-Vorschau einlesen und abgeleitete Größen samt Kovarianz- sowie Typ-A/B-Fehlerfortpflanzung über einen deklarativen Formel-DAG berechnen lassen.",
+      "satz_en": "You can now import oscilloscope or CASSY measurement files (CSV/XLSX) with an 8-row preview and compute derived quantities with covariance and Type A/B uncertainty propagation via a declarative formula DAG.",
+      "ziel": "dateien",
+      "probier": "Öffne ein LaTeX-Laborprojekt, lade eine CSV- oder XLSX-Messdatei und prüfe die 8-Zeilen-Vorschau samt abgeleiteten Spalten.",
+      "probier_en": "Open a LaTeX lab project, import a CSV or XLSX measurement file, and inspect the 8-row preview and derived columns.",
+      "art": "feature",
+      "grafik": "dokument"
+    },
+    {
+      "id": "physik-plot-ui-pruefsiegel-autocomplete-08100",
+      "titel": "LaTeX-Datenfach, Plot-Dialog, Prüfsiegel & Makro-Autocomplete (Teil 3/4)",
+      "titel_en": "LaTeX data pane, plot dialog, verification badge & macro autocomplete (part 3/4)",
+      "kurz": "Seitenfach Gliederung | Daten, 3 Korrektur-Regler, 3-Farben-Prüfsiegel & werte.tex-Vervollständigung.",
+      "kurz_en": "Outline | Data sidebar, 3 correction controls, 3-color verification badge & werte.tex autocomplete.",
+      "satz": "Im LaTeX-Editor wechselt das Seitenfach zwischen Gliederung und Daten; der Plot-Dialog bietet drei Korrektur-Regler und ein 3-Farben-Prüfsiegel, während die Autovervollständigung Makros direkt aus generiert/werte.tex vorschlägt.",
+      "satz_en": "The LaTeX editor sidebar now switches between Outline and Data; the plot dialog offers three correction controls and a 3-color verification badge, while autocomplete suggests macros straight from generiert/werte.tex.",
+      "ziel": "dateien",
+      "probier": "Öffne ein LaTeX-Projekt, schalte im Seitenfach auf „Daten“, öffne den Plot-Dialog und tippe \\ im Editor für Makros aus werte.tex.",
+      "probier_en": "Open a LaTeX project, switch the sidebar to Data, open the plot dialog, and type \\ in the editor to autocomplete macros from werte.tex.",
+      "art": "feature",
+      "grafik": "stift"
+    },
+    {
+      "id": "physik-plot-tutor-mcp-werkzeuge-08100",
+      "titel": "Geprüfte Plot-Werkzeuge für Tutor & MCP + Protokoll-Regel (Teil 4/4)",
+      "titel_en": "Verified plot tools for tutor & MCP + lab report macro rule (part 4/4)",
+      "kurz": "plot_spec_schreiben & plot_ergebnis_lesen vollenden den deterministischen Physik-Plot-Workflow.",
+      "kurz_en": "plot_spec_schreiben & plot_ergebnis_lesen complete the deterministic physics plot workflow.",
+      "satz": "Tutor und MCP erhalten mit plot_spec_schreiben und plot_ergebnis_lesen geprüfte Werkzeuge für deterministische Plots, und der Protokoll-Schreib-Skill bindet Messwerte strikt an generierte LaTeX-Makros statt handgetippte Zahlen.",
+      "satz_en": "Tutor and MCP gain verified plot_spec_schreiben and plot_ergebnis_lesen tools for deterministic plots, while the lab-report writing skill strictly binds reported numbers to generated LaTeX macros instead of hand-typed values.",
+      "ziel": "tutor",
+      "probier": "Bitte den Tutor in einem LaTeX-Laborprojekt, eine Plot-Spezifikation zu schreiben und die berechneten Ergebnisse als Makros ins Protokoll einzubinden.",
+      "probier_en": "Ask the tutor in a LaTeX lab project to write a plot specification and reference the computed results via macros in your report.",
+      "art": "feature",
+      "grafik": "gehirn"
+    }
+  ],
   "0.8.99": [
     {
       "id": "eigener-modell-server-openai-api-0899",
