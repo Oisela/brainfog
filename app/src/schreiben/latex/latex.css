@@ -947,3 +947,323 @@
 .explorer-inhalt > .latex-flaeche > .latex-flaeche-teile {
   flex: 1 0 15rem;
 }
+
+/* ---- Physics plot sidebar tab (Gliederung | Daten), 3-color verification seals, and PlotDialog (FT3567). ---- */
+
+.latex-seiten-tabs {
+  flex: 0 0 auto;
+  padding: var(--s1) var(--s2);
+  border-bottom: 1px solid var(--rule);
+  background: var(--sheet);
+}
+
+.latex-seiten-auswahl {
+  display: flex;
+  width: 100%;
+}
+
+.latex-seiten-auswahl > button {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.latex-plot-kopf-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.latex-plot-siegel {
+  --status-farbe: var(--muted);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  white-space: nowrap;
+}
+
+.latex-plot-siegel[data-siegel="ok"] {
+  --status-farbe: var(--ok);
+  color: var(--ok);
+}
+
+.latex-plot-siegel[data-siegel="veraltet"] {
+  --status-farbe: var(--status-hilfe);
+  color: var(--status-hilfe);
+}
+
+.latex-plot-siegel[data-siegel="fehler"] {
+  --status-farbe: var(--bad);
+  color: var(--bad);
+}
+
+.latex-plot-alle-btn,
+.latex-daten-btn {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  white-space: nowrap;
+}
+
+.latex-daten-fach {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.latex-daten-gruppe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.latex-daten-gruppe > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.latex-daten-zeile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1);
+  min-width: 0;
+  padding: var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.latex-daten-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-xs);
+  color: var(--ink);
+}
+
+.latex-plot-karte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+}
+
+.latex-plot-karte-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.latex-plot-detail {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.latex-plot-karte-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+
+.latex-plot-dialog {
+  width: min(52rem, calc(100vw - var(--s8)));
+  max-height: calc(100vh - var(--s8));
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.latex-plot-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.latex-plot-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.latex-plot-kopf > h2 {
+  margin: 0;
+}
+
+.latex-plot-datei {
+  font-family: var(--mono);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latex-plot-abschnitt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.latex-plot-regler {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+}
+
+.latex-plot-regler-gruppe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.latex-plot-regler-gruppe > button {
+  min-height: var(--knopf-h-klein);
+  min-width: var(--knopf-h-klein);
+  padding: 0 var(--s1);
+}
+
+.latex-plot-zahl {
+  min-width: var(--s5);
+  text-align: center;
+  font-size: var(--t-s);
+  font-variant-numeric: tabular-nums;
+}
+
+.latex-plot-feld-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.latex-plot-feld-inline > select {
+  min-height: var(--knopf-h-klein);
+  font-size: var(--t-xs);
+}
+
+.latex-plot-tabelle-huelle {
+  overflow-x: auto;
+  scrollbar-gutter: stable;
+  border-bottom: 1px solid var(--rule);
+}
+
+.latex-plot-tabelle {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.latex-plot-tabelle th,
+.latex-plot-tabelle td {
+  padding: var(--s1) var(--s2);
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.latex-plot-tabelle th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.latex-plot-tabelle tbody tr:hover {
+  background: var(--faint);
+}
+
+.latex-plot-zelle-defekt {
+  background: color-mix(in srgb, var(--status-hilfe) 20%, transparent);
+  color: var(--status-hilfe);
+  font-weight: 600;
+}
+
+.latex-plot-raster {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.latex-plot-raster > label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+  min-width: 0;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.latex-plot-titel-feld {
+  grid-column: 1 / -1;
+}
+
+.latex-plot-ausschluss {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.latex-plot-ausschluss-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.latex-plot-ausschluss-zeile {
+  display: grid;
+  grid-template-columns: minmax(4rem, 5rem) minmax(0, 1fr) auto;
+  gap: var(--s1);
+  align-items: center;
+}
+
+.latex-plot-siegel-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  font-variant-numeric: tabular-nums;
+}
+
+.latex-plot-siegel-box[data-siegel="ok"] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.latex-plot-siegel-box[data-siegel="fehler"] {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.latex-plot-siegel-box > p {
+  margin: 0;
+}

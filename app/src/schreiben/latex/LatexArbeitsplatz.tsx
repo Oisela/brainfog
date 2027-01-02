@@ -5,6 +5,7 @@ import { Compartment, EditorState, RangeSetBuilder, type Extension } from "@code
 import { Decoration, type DecorationSet, EditorView, keymap, lineNumbers, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { SymbolBild } from "../../design/SymbolBild";
 import { uebersetze, useAppSprache } from "../../einstellungen/appSprache";
+import type { WerteMakro } from "./plotDaten";
 import "../schreiben.css";
 import "./latex.css";
 
@@ -108,10 +109,29 @@ const LATEX_BEFEHLE: readonly Completion[] = [
   { label: "\\textbf", apply: "\\textbf{}", detail: "Fett", type: "keyword" },
 ];
 
-function latexVorschlaege(context: CompletionContext) {
+export function latexVorschlaege(context: CompletionContext, makros: readonly WerteMakro[] = []) {
   const treffer = context.matchBefore(/\\[a-zA-Z0-9_{}]*/);
   if (!treffer || (treffer.from === treffer.to && !context.explicit)) return null;
-  return { from: treffer.from, options: [...LATEX_BEFEHLE], validFor: /^\\[a-zA-Z0-9_{}]*$/ };
+  const dynamisch: Completion[] = makros.map((m) => ({
+    label: m.befehl,
+    apply: m.befehl,
+    detail: m.detail,
+    type: "variable",
+    boost: 2,
+  }));
+  return { from: treffer.from, options: [...dynamisch, ...LATEX_BEFEHLE], validFor: /^\\[a-zA-Z0-9_{}]*$/ };
+}
+
+/** Inserts `text` at the current cursor/selection in a CodeMirror `EditorView` and focuses it. */
+export function fuegeInEditorEin(view: EditorView, text: string): void {
+  const { from, to } = view.state.selection.main;
+  const ende = from + text.length;
+  view.dispatch({
+    changes: { from, to, insert: text },
+    selection: { anchor: ende },
+    effects: EditorView.scrollIntoView(ende, { y: "center" }),
+  });
+  view.focus();
 }
 
 /** Lightweight syntax highlighting for LaTeX commands, comments, and math spans without extra deps. */
@@ -146,6 +166,7 @@ const latexHighlight = ViewPlugin.fromClass(
 
 const LEERE_MARKEN: LatexMarke[] = [];
 const LEERE_ERWEITERUNGEN: Extension[] = [];
+const LEERE_MAKROS: readonly WerteMakro[] = [];
 
 function baueMarken(text: string, marken: LatexMarke[]): DecorationSet {
   const stellen = marken
@@ -164,18 +185,22 @@ export function LatexQuelle({
   marken = LEERE_MARKEN,
   erweiterungen = LEERE_ERWEITERUNGEN,
   folgtQuelle = false,
+  makros = LEERE_MAKROS,
 }: {
   quelle: string;
   aendern: (text: string) => void;
   marken?: LatexMarke[];
   erweiterungen?: Extension[];
   folgtQuelle?: boolean;
+  makros?: readonly WerteMakro[];
 }) {
   const editor = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const markenFach = useRef(new Compartment());
   const aendernRef = useRef(aendern);
   aendernRef.current = aendern;
+  const makrosRef = useRef<readonly WerteMakro[]>(makros);
+  makrosRef.current = makros;
   useEffect(() => {
     if (!editor.current) return;
     const view = new EditorView({
@@ -187,7 +212,7 @@ export function LatexQuelle({
           history(),
           // Strg+Enter compiles (LatexArbeitsflaeche), so the editor does not take it for a blank line.
           keymap.of([...defaultKeymap.filter((k) => k.key !== "Mod-Enter"), ...historyKeymap]),
-          autocompletion({ override: [latexVorschlaege], activateOnTyping: true }),
+          autocompletion({ override: [(ctx) => latexVorschlaege(ctx, makrosRef.current)], activateOnTyping: true }),
           latexHighlight,
           EditorView.lineWrapping,
           markenFach.current.of(EditorView.decorations.of(baueMarken(quelle, marken))),

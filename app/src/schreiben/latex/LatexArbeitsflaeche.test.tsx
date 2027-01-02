@@ -1032,4 +1032,201 @@ describe("LatexArbeitsflaeche", () => {
     expect(onPdfNeu).not.toHaveBeenCalled();
     expect(vi.mocked(api.laden).mock.calls.filter(([p]) => p === pfadA)).toHaveLength(0);
   });
+
+  it("switches sidebar between Gliederung and Daten, shows 3-color seals, recomputes all, and inserts plot via PlotDialog (FT3567)", async () => {
+    const projektMitDaten: LatexProjekt = {
+      ...PROJEKT,
+      dateien: [
+        "main.tex",
+        "daten/pendel.csv",
+        "plots/pendel.plot.json",
+        "plots/spektrum.plot.json",
+        "generiert/werte.tex",
+      ],
+    };
+    const provOk = {
+      runner_version: "1.0.0",
+      rohdatei_sha256: "a",
+      spec_sha256: "b",
+      werte_sha256: "c",
+      n_punkte: 10,
+      n_ausgeschlossen: 0,
+      x_min: 0,
+      x_max: 1,
+      y_min: 0,
+      y_max: 4,
+      chi2_red: 1.02,
+      freiheitsgrade: 8,
+      pruefsiegel: "ok" as const,
+      fehler: [],
+      unsicherheiten: [{ makro: "FockGNull", wert: 9.81, u_a: 0.02, u_b: 0.01, u_c: 0.02, einheit: "m/s^2" }],
+    };
+    const api = latex({
+      laden: vi.fn(async (p: string) =>
+        p.endsWith("generiert/werte.tex")
+          ? { ...projektMitDaten, aktive_datei: "generiert/werte.tex", inhalt: "\\newcommand{\\FockGNull}{\\SI{9.81}{m/s^2}}" }
+          : projektMitDaten,
+      ),
+      plotProvenanceLesen: vi.fn(async (_root: string, name: string) => {
+        if (name === "pendel") return provOk;
+        throw new Error("not found");
+      }),
+      plotSpecSpeichern: vi.fn(async () => {}),
+      plotAusfuehren: vi.fn(async (_root: string, spec: string) => ({
+        ok: true,
+        pdf_pfad: `/uni/Labor/Pendel/${spec.replace(".plot.json", ".pdf")}`,
+        werte_tex_pfad: "/uni/Labor/Pendel/generiert/werte.tex",
+        provenance_pfad: `/uni/Labor/Pendel/${spec.replace(".plot.json", ".provenance.json")}`,
+        provenance: provOk,
+        stdout: "",
+        stderr: "",
+        dauer_ms: 150,
+      })),
+      datenVorschau: vi.fn(async () => ({
+        trenner: ";",
+        dezimalzeichen: ",",
+        encoding: "UTF-8",
+        uebersprungene_zeilen: 1,
+        spalten: ["l", "T2"],
+        einheiten: ["m", "s^2"],
+        blaetter: [],
+        gewaehltes_blatt: null,
+        zeilen: [["0,5", "2,0"]],
+        problem_zellen: [],
+        statistik: [],
+        gesamt_zeilen: 10,
+      })),
+    });
+
+    await zeige(api);
+    await warte(0);
+
+    // Header shows overall badge (veraltet because spektrum has no provenance yet) + Alle neu rechnen
+    const gesamt = el.querySelector("[data-testid=\"latex-plot-gesamt\"]")!;
+    expect(gesamt).not.toBeNull();
+    expect(gesamt.getAttribute("data-siegel")).toBe("veraltet");
+    expect(gesamt.textContent).toContain("⟳ Veraltet");
+
+    // Switch sidebar tab to Daten
+    const datenTab = [...el.querySelectorAll<HTMLButtonElement>("aside.latex-gliederung [role=\"tab\"]")].find(
+      (b) => b.textContent === "Daten",
+    )!;
+    await act(async () => datenTab.click());
+    expect(el.querySelector("[data-testid=\"latex-daten-fach\"]")).not.toBeNull();
+    expect(el.querySelector("[data-testid=\"plot-eintrag-pendel\"]")?.textContent).toContain("✓ Rechenkern · aktuell");
+    expect(el.querySelector("[data-testid=\"plot-eintrag-spektrum\"]")?.textContent).toContain("⟳ Veraltet");
+
+    // 1-click "Alle neu rechnen" updates overall badge to ok
+    await act(async () => knopf("Alle neu rechnen")!.click());
+    await warte(0);
+    expect(api.plotAusfuehren).toHaveBeenCalledTimes(2);
+    expect(el.querySelector("[data-testid=\"latex-plot-gesamt\"]")?.getAttribute("data-siegel")).toBe("ok");
+
+    // Open PlotDialog from raw file row and insert figure block into editor
+    const plotBtn = [...el.querySelectorAll<HTMLButtonElement>(".latex-daten-zeile button")][0]!;
+    await act(async () => plotBtn.click());
+    await warte(0);
+    const rechnenBtn = [...document.body.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Rechnen & Plot bauen"),
+    )!;
+    await act(async () => rechnenBtn.click());
+    await warte(0);
+    const einfuegenBtn = [...document.body.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Plot + \\Wert einfügen"),
+    )!;
+    await act(async () => einfuegenBtn.click());
+    expect(view().state.doc.toString()).toContain("\\includegraphics[width=0.85\\linewidth]{plots/pendel.pdf}");
+  });
+
+  it("detects stale plots via SHA-256 on changed CSV, uses Windows-safe werte.tex path, and opens existing plot with its own spec (Muss 2, 4, 5B)", async () => {
+    const specB = JSON.stringify({
+      version: 1,
+      name: "b",
+      template: "log_bode",
+      rohdatei: "daten/b.csv",
+      spalten: { x: "f", y: "A" },
+      x_einheit: "Hz",
+      y_einheit: "dB",
+      fit: "potenz",
+    });
+    const projektWin: LatexProjekt = {
+      ...PROJEKT,
+      projekt_ordner: "\\\\?\\C:\\Users\\demo\\Pendel",
+      dateien: ["main.tex", "daten/a.csv", "daten/b.csv", "plots/b.plot.json", "generiert/werte.tex"],
+    };
+    const ladenMock = vi.fn(async (ziel: string) =>
+      ziel.endsWith("generiert/werte.tex")
+        ? { ...projektWin, aktive_datei: "generiert/werte.tex", inhalt: "\\newcommand{\\FockGNull}{\\SI{9.81}{m/s^2}}" }
+        : projektWin,
+    );
+    const api = latex({
+      laden: ladenMock,
+      plotProvenanceLesen: vi.fn(async () => ({
+        runner_version: "1.0.0",
+        rohdatei_sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+        spec_sha256: "1111111111111111111111111111111111111111111111111111111111111111",
+        werte_sha256: "2222",
+        n_punkte: 8,
+        n_ausgeschlossen: 0,
+        x_min: 1,
+        x_max: 100,
+        y_min: -20,
+        y_max: 0,
+        chi2_red: 1.0,
+        freiheitsgrade: 6,
+        pruefsiegel: "ok" as const,
+        fehler: [],
+      })),
+      plotDateiLesen: vi.fn(async (_root: string, rel: string) => {
+        if (rel === "plots/b.plot.json") return specB;
+        if (rel === "daten/b.csv") return "f;A\n10;-3\n100;-20\n";
+        if (rel === "generiert/werte.tex") return "\\newcommand{\\FockGNull}{\\SI{9.81}{m/s^2}}";
+        throw new Error("not found");
+      }),
+      datenVorschau: vi.fn(async () => ({
+        trenner: ";",
+        dezimalzeichen: ".",
+        encoding: "UTF-8",
+        uebersprungene_zeilen: 0,
+        spalten: ["f", "A"],
+        einheiten: ["Hz", "dB"],
+        blaetter: [],
+        gewaehltes_blatt: null,
+        zeilen: [["10", "-3"]],
+        problem_zellen: [],
+        statistik: [],
+        gesamt_zeilen: 2,
+      })),
+    });
+
+    await act(async () =>
+      root.render(
+        <LatexArbeitsflaeche pfad="C:/Users/demo/Pendel/main.tex" speichern={vi.fn(async () => {})} latex={api} />,
+      ),
+    );
+    await warte(20);
+
+    // Muss 4: plotDateiLesen was called with non-canonical Windows folder (no \\?\ prefix)
+    expect(api.plotDateiLesen).toHaveBeenCalledWith("C:/Users/demo/Pendel", "generiert/werte.tex");
+
+    // Muss 2: despite pruefsiegel === "ok", hash mismatch marks plot b as yellow "veraltet"
+    const gesamt = el.querySelector("[data-testid=\"latex-plot-gesamt\"]")!;
+    expect(gesamt.getAttribute("data-siegel")).toBe("veraltet");
+    expect(gesamt.textContent).toContain("⟳ Veraltet");
+
+    // Muss 5B: clicking "Öffnen" on plot b opens PlotDialog with daten/b.csv (not daten/a.csv) and log_bode / potenz
+    const datenTab = [...el.querySelectorAll<HTMLButtonElement>("aside.latex-gliederung [role=\"tab\"]")].find(
+      (b) => b.textContent === "Daten",
+    )!;
+    await act(async () => datenTab.click());
+    const oeffnenBtn = [...el.querySelectorAll<HTMLButtonElement>("[data-testid=\"plot-eintrag-b\"] button")].find(
+      (b) => b.textContent === "Öffnen",
+    )!;
+    await act(async () => oeffnenBtn.click());
+    await warte(20);
+
+    expect(api.datenVorschau).toHaveBeenCalledWith("C:/Users/demo/Pendel", "daten/b.csv", null);
+    expect(document.body.querySelector<HTMLSelectElement>("select[aria-label=\"Vorlage\"]")?.value).toBe("log_bode");
+    expect(document.body.querySelector<HTMLSelectElement>("select[aria-label=\"Fit-Modell\"]")?.value).toBe("potenz");
+  });
 });
