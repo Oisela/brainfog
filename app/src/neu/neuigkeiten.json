@@ -1,4 +1,34 @@
 {
+  "0.8.101": [
+    {
+      "id": "tutor-werkstatt-verstaendnis-test-physik-vorlagen-08101",
+      "titel": "Tutor-Werkstatt: Verständnis-Test & 4 neue Physik-Vorlagen",
+      "titel_en": "Tutor Workshop: Comprehension test & 4 new physics templates",
+      "kurz": "„A/B-Training“ heißt jetzt „Verständnis-Test“, und der Vorlagen-Katalog wächst von 21 auf 25.",
+      "kurz_en": "A/B Training is now Comprehension test, and the template catalog grows from 21 to 25.",
+      "satz": "In der Tutor-Werkstatt wurde „A/B-Training“ klarer in „Verständnis-Test“ umbenannt, und vier neue interaktive Physik-Vorlagen (Experiment-Aufbau, Operator-Kommutator, Thermo-Phasendiagramm und Schaltkreis-Bode) erweitern den Katalog synchron in Kern, Decision-Router und Werkstatt auf 25 Vorlagen.",
+      "satz_en": "In the Tutor Workshop, A/B Training has been renamed to Comprehension test, and four new interactive physics templates (experiment setup, operator commutator, thermodynamic phase diagram, and circuit Bode plot) expand the catalog from 21 to 25 across core, decision router, and workshop.",
+      "ziel": "tutor",
+      "probier": "Öffne die Tutor-Werkstatt, starte einen Verständnis-Test oder probiere die vier neuen Physik-Vorlagen im Katalog aus.",
+      "probier_en": "Open the Tutor Workshop, start a Comprehension test, or try out the four new physics templates in the catalog.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "sicherheit-serde-json-1-0-157-08101",
+      "titel": "Sicherheits-Update: serde_json auf 1.0.157 angehoben",
+      "titel_en": "Security update: serde_json upgraded to 1.0.157",
+      "kurz": "Behebt die Rust-Sicherheitshinweise RUSTSEC-2026-0650, -0649 und -0659 im Kern.",
+      "kurz_en": "Addresses Rust security advisories RUSTSEC-2026-0650, -0649, and -0659 in the core.",
+      "satz": "Die Rust-Abhängigkeit serde_json wurde im Kern auf Version 1.0.157 aktualisiert, um die Sicherheitshinweise RUSTSEC-2026-0650, RUSTSEC-2026-0649 und RUSTSEC-2026-0659 zu schließen.",
+      "satz_en": "Updated the Rust serde_json dependency in the core to version 1.0.157 to resolve security advisories RUSTSEC-2026-0650, RUSTSEC-2026-0649, and RUSTSEC-2026-0659.",
+      "ziel": "einstellungen/ueber",
+      "probier": "Öffne Einstellungen › Über, um zu prüfen, dass deine App auf Version 0.8.101 läuft.",
+      "probier_en": "Open Settings › About to verify your app is running version 0.8.101.",
+      "art": "bug",
+      "grafik": "allgemein"
+    }
+  ],
   "0.8.100": [
     {
       "id": "physik-plot-daten-formel-dag-08100",
