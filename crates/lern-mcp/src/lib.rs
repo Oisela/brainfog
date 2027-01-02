@@ -20,6 +20,7 @@ mod handschrift;
 mod kartenstimme;
 mod loesungsblatt;
 mod plan;
+mod plots;
 /// Also without `server`: the subscription tutor of the app gets the same lesson-hour text.
 pub mod prompts;
 mod regeln;

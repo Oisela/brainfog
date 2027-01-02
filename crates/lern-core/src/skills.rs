@@ -1364,7 +1364,8 @@ mod tests {
                         "zuruecksetzen_vorschlagen",
                         "erklaer_bauen",
                         "drehbuch_schreiben",
-                        "datei_bearbeiten"
+                        "datei_bearbeiten",
+                        "plot_spec_schreiben"
                     ]
                     .contains(&w.name),
                     "{}",

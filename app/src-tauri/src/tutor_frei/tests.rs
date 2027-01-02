@@ -6841,3 +6841,169 @@ fn vorbereiten_neither_pulls_old_verlauf_nor_pollutes_next_gespraech_verlauf() {
     assert_eq!(nach_live.len(), 2);
     assert_eq!(nach_live[1].frage, "Erkläre Schritt 1 bitte kurz.");
 }
+
+// Karte 3565 (FT3565-PHYSIK-PLOT-TUTOR): tutor toolbox exposes checked plot tools via
+// `schreiben-helfen` (MCP == App), rejects invalid specs/path escapes/missing units, reads
+// verified provenance & `generiert/werte.tex` macros, and enforces the hard protocol rule.
+#[test]
+fn tutor_frei_plot_tools_and_protocol_skill_rule_work_end_to_end() {
+    use lern_core::dialog::{WerkzeugAufruf, Werkzeugkasten};
+    use lern_core::latex::plots::{self, GenerierterWert, PlotProvenance, PruefSiegel};
+    use lern_core::skills;
+    use serde_json::{json, Value};
+
+    // 1. Writing skill carries the hard protocol rule and registers both plot tools.
+    let skill = skills::alle()
+        .into_iter()
+        .find(|s| s.name == "schreiben-helfen")
+        .expect("schreiben-helfen skill must exist");
+    assert!(skill.werkzeuge.iter().any(|w| w == "plot_spec_schreiben"));
+    assert!(skill.werkzeuge.iter().any(|w| w == "plot_ergebnis_lesen"));
+    assert!(skill.text.contains("plot_spec_schreiben"), "{}", skill.text);
+    assert!(skill.text.contains("generiert/werte.tex"), "{}", skill.text);
+    assert!(skill.text.contains("daten/*"), "{}", skill.text);
+    assert!(skill.text.contains("niemals"), "{}", skill.text);
+
+    // 2. Live progress labels in `tutor_frei::werkzeug_aktion`.
+    let mut nr = 0;
+    assert_eq!(
+        werkzeug_aktion("plot_spec_schreiben", &json!({"name": "pendel"}), &mut nr).as_deref(),
+        Some("Plot-Spec schreiben: pendel")
+    );
+    assert_eq!(
+        werkzeug_aktion("plot_ergebnis_lesen", &json!({"name": "pendel"}), &mut nr).as_deref(),
+        Some("Plot-Ergebnis lesen: pendel")
+    );
+
+    // 3. TutorKasten dispatches `plot_spec_schreiben` and `plot_ergebnis_lesen` via the same
+    //    `lern-mcp` core logic.
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::init(dir.path()).unwrap();
+    let proj = vault.root().join("protokoll");
+    std::fs::create_dir_all(proj.join("daten")).unwrap();
+    std::fs::write(
+        proj.join("daten/messung.csv"),
+        "t,s,ds\n1.0,2.0,0.1\n2.0,4.1,0.1\n3.0,5.9,0.1\n",
+    )
+    .unwrap();
+
+    let wahl = skills::waehle(&["frei", "schreiben-helfen"]);
+    let mut kasten = TutorKasten::neu(vault.clone(), &wahl, Local::now().fixed_offset()).unwrap();
+    let tool_namen: Vec<String> = kasten.werkzeuge().into_iter().map(|d| d.name).collect();
+    assert!(tool_namen.iter().any(|n| n == "plot_spec_schreiben"));
+    assert!(tool_namen.iter().any(|n| n == "plot_ergebnis_lesen"));
+
+    // Valid spec write (`ausfuehren: false`)
+    let ok_res = kasten.ausfuehren(&WerkzeugAufruf {
+        id: "call-1".into(),
+        name: "plot_spec_schreiben".into(),
+        eingabe: json!({
+            "projekt_pfad": "protokoll",
+            "name": "pendel",
+            "ausfuehren": false,
+            "spec": {
+                "template": "xy_fit",
+                "rohdatei": "daten/messung.csv",
+                "spalten": { "x": "t", "y": "s", "dy": "ds" },
+                "x_einheit": "s",
+                "y_einheit": "m",
+                "fit": "linear"
+            }
+        }),
+    });
+    assert!(!ok_res.fehler, "{}", ok_res.text);
+    let ok_json: Value = serde_json::from_str(&ok_res.text).unwrap();
+    assert_eq!(ok_json["gespeichert"], true);
+    assert_eq!(ok_json["spec_pfad"], "protokoll/plots/pendel.plot.json");
+    assert!(proj.join("plots/pendel.plot.json").is_file());
+
+    // Reject missing unit and path escape through TutorKasten
+    let bad_unit = kasten.ausfuehren(&WerkzeugAufruf {
+        id: "call-2".into(),
+        name: "plot_spec_schreiben".into(),
+        eingabe: json!({
+            "projekt_pfad": "protokoll",
+            "name": "pendel_bad",
+            "ausfuehren": false,
+            "spec": {
+                "template": "xy_fit",
+                "rohdatei": "daten/messung.csv",
+                "spalten": { "x": "t", "y": "s" },
+                "x_einheit": "",
+                "y_einheit": "m"
+            }
+        }),
+    });
+    assert!(bad_unit.fehler, "{}", bad_unit.text);
+
+    let bad_escape = kasten.ausfuehren(&WerkzeugAufruf {
+        id: "call-3".into(),
+        name: "plot_spec_schreiben".into(),
+        eingabe: json!({
+            "projekt_pfad": "../ausserhalb",
+            "name": "pendel",
+            "ausfuehren": false,
+            "spec": {
+                "template": "xy_fit",
+                "rohdatei": "daten/messung.csv",
+                "spalten": { "x": "t", "y": "s" },
+                "x_einheit": "s",
+                "y_einheit": "m"
+            }
+        }),
+    });
+    assert!(bad_escape.fehler, "{}", bad_escape.text);
+
+    // Prepare verified provenance + `generiert/werte.tex` and read via `plot_ergebnis_lesen`
+    std::fs::create_dir_all(proj.join("generiert")).unwrap();
+    let werte_sha = plots::schreibe_werte_tex(
+        &proj.join("generiert/werte.tex"),
+        "pendel",
+        &[GenerierterWert {
+            makro: "FockGNull".into(),
+            wert: 9.81,
+            unsicherheit: 0.05,
+            einheit: "m/s^2".into(),
+        }],
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    )
+    .unwrap();
+    let prov = PlotProvenance {
+        runner_version: plots::PLOT_RUNNER_VERSION.into(),
+        rohdatei_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        spec_sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+        werte_sha256: werte_sha,
+        n_punkte: 3,
+        n_ausgeschlossen: 0,
+        x_min: Some(1.0),
+        x_max: Some(3.0),
+        y_min: Some(2.0),
+        y_max: Some(5.9),
+        chi2_red: Some(0.95),
+        freiheitsgrade: Some(1),
+        pruefsiegel: PruefSiegel::Ok,
+        fehler: vec![],
+        import_bericht: None,
+        dag_knoten: vec![],
+        unsicherheiten: vec![],
+    };
+    std::fs::write(
+        proj.join("plots/pendel.provenance.json"),
+        serde_json::to_string_pretty(&prov).unwrap(),
+    )
+    .unwrap();
+
+    let read_res = kasten.ausfuehren(&WerkzeugAufruf {
+        id: "call-4".into(),
+        name: "plot_ergebnis_lesen".into(),
+        eingabe: json!({
+            "projekt_pfad": "protokoll",
+            "name": "pendel"
+        }),
+    });
+    assert!(!read_res.fehler, "{}", read_res.text);
+    let read_json: Value = serde_json::from_str(&read_res.text).unwrap();
+    assert_eq!(read_json["pruefsiegel"], "ok");
+    assert_eq!(read_json["provenance"]["n_punkte"], 3);
+    assert_eq!(read_json["makros"], json!(["\\FockGNull"]));
+}

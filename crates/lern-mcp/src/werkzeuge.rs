@@ -135,6 +135,9 @@ pub struct Werkzeuge {
     pub(crate) angelegt: Vec<String>,
     /// Start of the tutor's turn (Unix ms), for `wb_block.dauer_ms` (test point 50).
     pub(crate) seit_ms: Option<i64>,
+    /// Optional app data directory (`app_daten/`) so `plot_spec_schreiben` finds the app-managed
+    /// isolated Python runtime (`app_daten/python/.venv/`) — MCP equals App.
+    pub(crate) app_daten: Option<PathBuf>,
 }
 
 impl Werkzeuge {
@@ -151,6 +154,7 @@ impl Werkzeuge {
             klick: false,
             angelegt: Vec::new(),
             seit_ms: None,
+            app_daten: None,
         }
     }
 
@@ -181,6 +185,13 @@ impl Werkzeuge {
     pub fn mit_geteiltem_index(mut self, index: Arc<Mutex<Index>>) -> Self {
         self.externer_index = Some(index);
         self.index_extern_aktuell = true;
+        self
+    }
+
+    /// Sets the app data directory (`app_daten/`) so `plot_spec_schreiben` discovers the
+    /// app-managed isolated Python environment (`app_daten/python/.venv/`).
+    pub fn mit_app_daten(mut self, app_daten: Option<PathBuf>) -> Self {
+        self.app_daten = app_daten;
         self
     }
 

@@ -1909,6 +1909,23 @@ impl TutorKasten {
             "schreib_auftrag" => {
                 schreiben::ansicht::auftrag(self.w.vault(), &id_arg(e)?).and_then(|v| pretty(&v))
             }
+            "plot_spec_schreiben" => {
+                let projekt_pfad = s("projekt_pfad").ok_or("Fehler: `projekt_pfad` fehlt.")?;
+                let name = s("name").ok_or("Fehler: `name` fehlt.")?;
+                let spec = e
+                    .get("spec")
+                    .ok_or("Fehler: `spec` fehlt (JSON-Objekt für `PlotSpec`).")?;
+                let ausfuehren = e["ausfuehren"].as_bool().unwrap_or(true);
+                // Like the rest of [`Klasse::Stunde`]: the switch of the bridge does not count here.
+                let mut w = self.w.clone();
+                w.klick = true;
+                w.plot_spec_schreiben(projekt_pfad, name, spec, ausfuehren)
+            }
+            "plot_ergebnis_lesen" => {
+                let projekt_pfad = s("projekt_pfad").ok_or("Fehler: `projekt_pfad` fehlt.")?;
+                let name = s("name").ok_or("Fehler: `name` fehlt.")?;
+                self.w.plot_ergebnis_lesen(projekt_pfad, name)
+            }
             "karte_zeigen" => self.karte_zeigen(e),
             "notiz_vorschlagen" => self.notiz_vorschlagen(e),
             "notiz_kommentieren" => self.notiz_kommentieren(e),

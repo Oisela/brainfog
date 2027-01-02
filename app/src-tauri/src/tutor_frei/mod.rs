@@ -461,6 +461,8 @@ pub(crate) struct Phasen {
     verbunden: std::sync::Arc<std::sync::OnceLock<Instant>>,
     /// Monotonic heartbeat counter shared with `TutorState` (#3090).
     aktivitaet: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    /// App data directory (`app_daten/`) for `Werkzeuge::mit_app_daten` (Karte 3565).
+    app_daten: Option<std::path::PathBuf>,
 }
 
 impl Phasen {
@@ -473,6 +475,7 @@ impl Phasen {
             index_extern_aktuell: false,
             verbunden: Default::default(),
             aktivitaet: None,
+            app_daten: None,
         }
     }
 
@@ -497,6 +500,11 @@ impl Phasen {
 
     fn mit_aktivitaet(mut self, aktivitaet: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
         self.aktivitaet = Some(aktivitaet);
+        self
+    }
+
+    fn mit_app_daten(mut self, app_daten: Option<std::path::PathBuf>) -> Self {
+        self.app_daten = app_daten;
         self
     }
 
@@ -715,6 +723,8 @@ pub(crate) fn werkzeug_aktion(
             .map(|p| format!("Schritt {} schreiben", p + 1))
             .or_else(|| Some("Drehbuch schreiben".into())),
         "datei_lesen" => Some("Quelle lesen".into()),
+        "plot_spec_schreiben" => Some(mit_detail("Plot-Spec schreiben", eingabe, &["name"])),
+        "plot_ergebnis_lesen" => Some(mit_detail("Plot-Ergebnis lesen", eingabe, &["name"])),
         "datei_finden" => Some(mit_detail("Quelle suchen", eingabe, &["text"])),
         "dateien_ordner" => Some("Ordner prüfen".into()),
         "lernstand" => Some("Assembler · Lernstand abfragen".into()),
@@ -1038,7 +1048,9 @@ pub(crate) async fn runde_bauen(
         abbruch,
         false,
         None,
-        &Phasen::neu(Instant::now(), 0).mit_index_extern_aktuell(index_extern_aktuell),
+        &Phasen::neu(Instant::now(), 0)
+            .mit_index_extern_aktuell(index_extern_aktuell)
+            .mit_app_daten(crate::sicherung::daten_ordner(app).ok()),
         #[cfg(feature = "abo-motor")]
         Some(abo),
     ))
@@ -1285,7 +1297,8 @@ pub(crate) async fn frage_runde_mit_bildern(
             &Phasen::neu(beginn, router_ms)
                 .mit_retrieval(retrieval_ms, pre_retrieval.clone())
                 .mit_index_extern_aktuell(index_extern_aktuell)
-                .mit_aktivitaet(std::sync::Arc::clone(&tutor.aktivitaet)),
+                .mit_aktivitaet(std::sync::Arc::clone(&tutor.aktivitaet))
+                .mit_app_daten(Some(daten.clone())),
             #[cfg(feature = "abo-motor")]
             None,
         ))
@@ -1965,6 +1978,29 @@ fn fachgrenze(vault: &Vault, k: &FreiKontext, auftrag: &str) -> Fachgrenze {
 /// an active whiteboard without an explicit PDF request blocks `zeige_pdf` and QP1 auto-open (#2453).
 /// Reuses the shared WAL search index warm-path when `index_extern_aktuell` is true while keeping
 /// `.mit_auftrag(auftrag)` active so `ErklaerArt` and `Genauigkeit` stay enforced (Karte 3357).
+fn tutor_kasten_fuer_runde(
+    vault: Vault,
+    wahl: &[skills::Skill],
+    jetzt: DateTime<FixedOffset>,
+    auftrag: &str,
+    zweck: Zweck,
+    kein_zeige_pdf: bool,
+    phasen: &Phasen,
+) -> Result<TutorKasten, String> {
+    let werkzeuge = lern_mcp::Werkzeuge::new(vault)
+        .mit_index_extern_aktuell(phasen.index_extern_aktuell)
+        .mit_app_daten(phasen.app_daten.clone());
+    let k = TutorKasten::mit_werkzeugen(werkzeuge, wahl, jetzt)?.mit_auftrag(auftrag);
+    Ok(if zweck != Zweck::Gespraech {
+        k.ohne_buehne()
+    } else if kein_zeige_pdf {
+        k.ohne_pdf_buehne()
+    } else {
+        k
+    })
+}
+
+#[cfg(test)]
 fn tutor_kasten_mit_index(
     vault: Vault,
     wahl: &[skills::Skill],
@@ -1974,15 +2010,8 @@ fn tutor_kasten_mit_index(
     kein_zeige_pdf: bool,
     index_extern_aktuell: bool,
 ) -> Result<TutorKasten, String> {
-    let werkzeuge = lern_mcp::Werkzeuge::new(vault).mit_index_extern_aktuell(index_extern_aktuell);
-    let k = TutorKasten::mit_werkzeugen(werkzeuge, wahl, jetzt)?.mit_auftrag(auftrag);
-    Ok(if zweck != Zweck::Gespraech {
-        k.ohne_buehne()
-    } else if kein_zeige_pdf {
-        k.ohne_pdf_buehne()
-    } else {
-        k
-    })
+    let phasen = Phasen::neu(Instant::now(), 0).mit_index_extern_aktuell(index_extern_aktuell);
+    tutor_kasten_fuer_runde(vault, wahl, jetzt, auftrag, zweck, kein_zeige_pdf, &phasen)
 }
 
 #[cfg(test)]
@@ -2051,14 +2080,14 @@ where
         .filter(|d| !d.ist_zwischenfrage_seitenast())
         .map(|d| d.formel_gate);
     let mut kasten = MeldenderKasten {
-        innen: tutor_kasten_mit_index(
+        innen: tutor_kasten_fuer_runde(
             vault.clone(),
             &wahl,
             jetzt,
             auftrag,
             zweck,
             kein_zeige_pdf,
-            phasen.index_extern_aktuell,
+            phasen,
         )?
         .mit_begleit(kontext.begleit.as_deref().cloned())
         .mit_offener_datei(kontext.datei.clone())

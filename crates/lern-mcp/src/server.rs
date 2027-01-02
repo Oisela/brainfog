@@ -1188,6 +1188,40 @@ pub struct SchreibAuftragParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct PlotSpecSchreibenParams {
+    #[schemars(
+        description = "Pfad des LaTeX-/Protokoll-Projekts relativ zum Vault (z. B. `protokolle/pendel`). Kein `..`, kein führender `/`."
+    )]
+    pub projekt_pfad: String,
+    #[schemars(
+        description = "Plot-Name (`[A-Za-z0-9._-]`, ohne `..`, z. B. `pendel_fit`). Schreibt nach `plots/<name>.plot.json`."
+    )]
+    pub name: String,
+    #[schemars(
+        description = "Deklarative Plot-Spec als JSON-Objekt (`PlotSpec`: `template`, `rohdatei` unter `daten/`, `spalten`, `x_einheit`, `y_einheit`, optional `fit`, `excluded_points` mit `grund`, `derived`, `type_b`, `vorlaeufer_fits`). Niemals Rohdaten oder Zahlen manuell in `.tex` abtippen."
+    )]
+    pub spec: serde_json::Value,
+    #[schemars(
+        description = "true (Standard): nach dem Speichern sofort den deterministischen Plot-Motor ausführen. false: nur prüfen und `plots/<name>.plot.json` speichern."
+    )]
+    pub ausfuehren: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct PlotErgebnisLesenParams {
+    #[schemars(
+        description = "Pfad des LaTeX-/Protokoll-Projekts relativ zum Vault (z. B. `protokolle/pendel`)."
+    )]
+    pub projekt_pfad: String,
+    #[schemars(
+        description = "Plot-Name (`[A-Za-z0-9._-]`, ohne `..`). Liest `plots/<name>.provenance.json` und die Makros aus `generiert/werte.tex`."
+    )]
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct IdeenParams {
     #[schemars(
         description = "Nur Ideen mit diesem Status: vorschlag, offen, geplant, in-arbeit, erledigt oder verworfen."
@@ -3156,6 +3190,51 @@ impl LernServer {
                 .and_then(|v| crate::werkzeuge::pretty(&v))
         })
         .await
+    }
+
+    #[tool(
+        name = "plot_spec_schreiben",
+        description = "Prüft eine deklarative Physik-Plot-Spec (`PlotSpec`: Template, `rohdatei` unter `daten/`, Einheiten, Fit-Modell, optional `derived`-DAG und `excluded_points` mit `grund`), schreibt `plots/<name>.plot.json` atomar im Projekt und führt bei `ausfuehren: true` (Standard) den deterministischen Plot-Motor aus. Liefert `spec_pfad`, `pruefsiegel`, `provenance` (`n_punkte`, `chi2_red`, `freiheitsgrade`, `fehler`) sowie die generierten LaTeX-Makros aus `generiert/werte.tex`. Die KI darf niemals Messwerte, Fit-Parameter oder Unsicherheiten manuell in `.tex` abtippen — immer dieses Werkzeug nutzen und nur die generierten Makros referenzieren. Braucht die Freigabe des Nutzers.",
+        annotations(
+            title = "Plot-Spec schreiben & ausführen",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn plot_spec_schreiben(
+        &self,
+        Parameters(p): Parameters<PlotSpecSchreibenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| {
+            w.plot_spec_schreiben(
+                &p.projekt_pfad,
+                &p.name,
+                &p.spec,
+                p.ausfuehren.unwrap_or(true),
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        name = "plot_ergebnis_lesen",
+        description = "Liest `plots/<name>.provenance.json` (`pruefsiegel`, `n_punkte`, `chi2_red`, `freiheitsgrade`, `fehler`) und die zugehörigen generierten LaTeX-Makros aus `generiert/werte.tex` (sicher innerhalb des Vaults). Nur lesend — damit der Tutor echte, deterministisch geprüfte Resultate diskutieren und Makros korrekt referenzieren kann, ohne jemals Zahlen manuell abzutippen.",
+        annotations(
+            title = "Plot-Ergebnis lesen",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn plot_ergebnis_lesen(
+        &self,
+        Parameters(p): Parameters<PlotErgebnisLesenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| w.plot_ergebnis_lesen(&p.projekt_pfad, &p.name))
+            .await
     }
 
     #[tool(
