@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useNachVerlauf } from "./nachVerlauf";
 import { istAltGr } from "../layout/tastatur";
 import {
@@ -7,6 +7,7 @@ import {
   fachJetzt,
   kiProbeStand,
   leseplan,
+  notizenListe,
   prioSetzen,
   pruefbereich,
   anschauen as anschauenListe,
@@ -31,6 +32,8 @@ import {
   type Wirkung,
   vorlesungenListe,
 } from "../api";
+import type { LektionKapitel } from "../../../typen/LektionKapitel";
+import type { VorlesungZeile } from "../../../typen/VorlesungZeile";
 import type { AnlegeArt } from "../anlegen/ablauf";
 import { Abdeckung } from "../anlegen/Abdeckung";
 import { Bestand } from "../anlegen/Bestand";
@@ -69,12 +72,24 @@ import { StufenBalken, StufenMarke } from "./Stufen";
 import { CortexThemen } from "../cortex/CortexThemen";
 import { QuellenPriorisierung } from "../cortex/CortexEinstellungen";
 import { blattKapitel } from "../cortex/aufgaben";
-import { CortexDetailAnsicht } from "../cortex/CortexDetailAnsicht";
+import { quellenRang, skriptCacheLesen } from "../cortex/befehle";
+import { CortexDetailAnsicht, CortexZentrale, type VorabLektionAktion } from "../cortex/CortexDetailAnsicht";
+import {
+  findePassendenOrdner,
+  passtCortexName,
+  type CortexAufgabeEintrag,
+  type CortexLektionRef,
+  type CortexPruefungEintrag,
+  type CortexThemaPunkt,
+  type CortexWhiteboardRef,
+  type MultiNotizEingabe,
+} from "../cortex/cortexZentrale";
 import { SteckbriefAssistent } from "../cortex/SteckbriefAssistent";
 import { CortexUebersicht, type OrdnerCortex } from "../cortex/CortexUebersicht";
 import { PlanWizardKnopf } from "../plan-wizard/PlanWizard";
 import { DATEIEN_GEAENDERT, explorerApi } from "../explorer/api";
-import { lektionFenster } from "../brett/lektion";
+import { whiteboardsListe } from "../brett/api";
+import { lektionFenster, vorbereitungApi } from "../brett/lektion";
 import { FachKopf, FachThemen } from "../cortex/FachThemen";
 import { LektionenArchiv } from "../cortex/LektionenArchiv";
 import { fachPauseSetzen, themenBloecke, type ThemenBlock } from "../cortex/fachApi";
@@ -161,6 +176,7 @@ interface AnsichtProps {
   cortexWahl?: (reiter: FachReiter) => ReactNode;
   dateiVault?: string;
   cortexOrdner?: string;
+  ordnerCortex?: OrdnerCortex;
 }
 
 const AUFGABEN_ROLLEN = new Set(["uebung", "altaufgabe"]);
@@ -185,6 +201,7 @@ export function FachAnsicht({
   cortexWahl,
   dateiVault,
   cortexOrdner,
+  ordnerCortex,
 }: AnsichtProps) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
@@ -216,8 +233,16 @@ export function FachAnsicht({
   const pruefeBlattReiter = useRef(Boolean(start.blatt && start.reiter === "aufgaben"));
   const [blattNeu, setBlattNeu] = useState(false);
   const [plan, setPlan] = useState<Leseplan | null>(null);
-  // VL6: how many lectures the subject has; the tab shows only with some.
-  const [vorlesungen, setVorlesungen] = useState(0);
+  // VL6: lectures of the subject; the tab shows only with some, and Cortex v2 lists them as audio sources.
+  const [vorlesungListe, setVorlesungListe] = useState<VorlesungZeile[]>([]);
+  const [fachNotizen, setFachNotizen] = useState<MultiNotizEingabe[]>([]);
+  const [geladeneWhiteboards, setGeladeneWhiteboards] = useState<CortexWhiteboardRef[]>([]);
+  const [vorbereiteteLektionen, setVorbereiteteLektionen] = useState<CortexLektionRef[]>([]);
+  const [hauptskriptPfad, setHauptskriptPfad] = useState<string | null>(null);
+  const [skriptToc, setSkriptToc] = useState<LektionKapitel[]>([]);
+  const [wbOeffnet, setWbOeffnet] = useState<string | null>(null);
+  const [wbFehler, setWbFehler] = useState<string | null>(null);
+  const wbSperreRef = useRef(false);
   const [planFehler, setPlanFehler] = useState<string | null>(null);
   const [leseStand, setLeseStand] = useState(0);
   const [bloecke, setBloecke] = useState<ThemenBlock[] | null>(null);
@@ -391,13 +416,89 @@ export function FachAnsicht({
       () => {},
     );
     vorlesungenListe(fach.id).then(
-      (l) => lebt && setVorlesungen(l.length),
+      (l) => lebt && setVorlesungListe(l),
       () => {},
     );
     return () => {
       lebt = false;
     };
   }, [fach.id, version, blattStand, fach.themen]);
+
+  // Cortex v2: load subject notes, whiteboards, prepared lessons & main-script TOC gracefully.
+  useEffect(() => {
+    let lebt = true;
+    const themenIds = new Set(fach.themen.map((th) => th.id));
+    const kandidaten = [fach.titel, fach.kurz, fach.id, cortexOrdner, ordnerCortex?.ordner];
+
+    notizenListe()
+      .then((nl) => {
+        if (!lebt) return;
+        const passend: MultiNotizEingabe[] = nl.notizen
+          .filter(
+            (n) =>
+              n.fach === fach.id ||
+              n.themen.some((tid) => themenIds.has(tid)) ||
+              (ordnerCortex ? n.pfad.toLowerCase().includes(ordnerCortex.ordner.toLowerCase()) : false),
+          )
+          .map((n) => ({ id: n.id, titel: n.titel, pfad: n.pfad, gedanke: n.gedanke }));
+        setFachNotizen(passend);
+      })
+      .catch(() => {});
+
+    whiteboardsListe()
+      .then((liste) => {
+        if (!lebt) return;
+        const passend: CortexWhiteboardRef[] = liste
+          .filter((w) => passtCortexName(w.cortex, kandidaten))
+          .map((w) => ({ id: w.id, titel: w.titel, cortex: w.cortex, zuletzt: w.zuletzt }));
+        setGeladeneWhiteboards(passend);
+      })
+      .catch(() => {});
+
+    if (typeof vorbereitungApi?.offene === "function") {
+      vorbereitungApi
+        .offene()
+        .then((liste) => {
+          if (!lebt) return;
+          const passend: CortexLektionRef[] = [];
+          for (const v of liste) {
+            const wunsch = (v.wunsch ?? {}) as { cortex?: string | null; was?: string; datei?: string | null };
+            if (!passtCortexName(wunsch.cortex, kandidaten)) continue;
+            passend.push({
+              id: v.id,
+              titel: (typeof wunsch.was === "string" && wunsch.was.trim()) || v.id,
+              status: v.fehler ? "fehler" : v.ergebnis ? "bereit" : "laeuft",
+              datei: typeof wunsch.datei === "string" ? wunsch.datei : null,
+            });
+          }
+          setVorbereiteteLektionen(passend);
+        })
+        .catch(() => {});
+    }
+
+    quellenRang(fach.id)
+      .catch(() => ({ hauptskriptum: null }))
+      .then(async (rang) => {
+        if (!lebt) return;
+        const fallbackPdf =
+          ordnerCortex?.dateien.find((d) => d.art === "skript")?.pfad ??
+          ordnerCortex?.dateien.find((d) => /\.pdf$/i.test(d.pfad))?.pfad ??
+          null;
+        const skript = rang.hauptskriptum ?? fallbackPdf;
+        setHauptskriptPfad(skript);
+        if (!skript) {
+          setSkriptToc([]);
+          return;
+        }
+        const cache = await skriptCacheLesen(skript).catch(() => null);
+        if (lebt) setSkriptToc(cache?.toc ?? []);
+      })
+      .catch(() => {});
+
+    return () => {
+      lebt = false;
+    };
+  }, [fach.id, fach.titel, fach.kurz, fach.themen, cortexOrdner, ordnerCortex, version, blattStand]);
 
   useEffect(() => {
     let lebt = true;
@@ -463,6 +564,182 @@ export function FachAnsicht({
     liste.sort((a, b) => platz(a) - platz(b));
   }
 
+  const cortexThemen = useMemo<CortexThemaPunkt[]>(() => {
+    const blockNachId = new Map((bloecke ?? []).map((b) => [b.id, b]));
+    const punkte: CortexThemaPunkt[] = fach.themen.map((th) => {
+      const b = blockNachId.get(th.id);
+      return {
+        id: th.id,
+        titel: th.titel,
+        kapitel: th.kapitel,
+        kapitelTitel: th.kapitel_titel,
+        erledigt: th.stufe === "A" || b?.kaestchen === "sitzt" || b?.stand === "allein",
+        stand: b?.stand,
+        kaestchen: b?.kaestchen,
+      };
+    });
+    const bekannt = new Set(punkte.map((p) => p.id));
+    for (const b of bloecke ?? []) {
+      if (bekannt.has(b.id)) continue;
+      punkte.push({
+        id: b.id,
+        titel: b.titel,
+        kapitel: b.kapitel,
+        kapitelTitel: b.kapitel_titel,
+        erledigt: b.kaestchen === "sitzt" || b.stand === "allein",
+        stand: b.stand,
+        kaestchen: b.kaestchen,
+      });
+    }
+    return punkte;
+  }, [fach.themen, bloecke]);
+
+  const cortexAufgaben = useMemo<CortexAufgabeEintrag[]>(() => {
+    const liste: CortexAufgabeEintrag[] = [];
+    const gesehen = new Set<string>();
+    for (const b of bloecke ?? []) {
+      for (const a of b.aufgaben) {
+        const key = `${b.id}:${a.lektion ?? a.pruefung ?? ""}:${a.nr ?? ""}:${a.titel}`;
+        if (gesehen.has(key)) continue;
+        gesehen.add(key);
+        liste.push({
+          id: a.lektion ?? (a.pruefung ? `${a.pruefung}-${a.nr ?? a.titel}` : `${b.id}-${a.titel}`),
+          titel: a.titel,
+          pruefung: a.pruefung,
+          themaId: b.id,
+          themaTitel: b.titel,
+          nr: a.nr,
+          lektion: a.lektion,
+          stand: a.stand,
+          uebung: a.uebung,
+        });
+      }
+    }
+    for (const bl of blaetter) {
+      for (const teil of bl.teile) {
+        const key = `blatt:${bl.id}:${teil.nr}`;
+        if (gesehen.has(key)) continue;
+        const schonDa = liste.some((a) => a.pruefung === bl.id && a.nr === teil.nr);
+        if (schonDa) continue;
+        gesehen.add(key);
+        liste.push({
+          id: `${bl.id}-${teil.nr}`,
+          titel: teil.titel ? `${bl.titel} · ${teil.nr} ${teil.titel}` : `${bl.titel}, ${teil.nr}`,
+          pruefung: bl.id,
+          themaId: teil.themen[0] ?? null,
+          nr: teil.nr,
+          stand: teil.stand === "hilfe" ? "mit_hilfe" : teil.stand,
+          uebung: teil.uebung ?? null,
+        });
+      }
+    }
+    return liste;
+  }, [bloecke, blaetter]);
+
+  const cortexPruefungen = useMemo<CortexPruefungEintrag[]>(() => {
+    const liste: CortexPruefungEintrag[] = [];
+    const ids = new Set<string>();
+    for (const p of alt?.pruefungen ?? []) {
+      ids.add(p.id);
+      const themenIds = [...new Set((p.teilaufgaben ?? []).flatMap((ta) => ta.themen ?? []))];
+      liste.push({
+        id: p.id,
+        titel: p.titel ?? p.id,
+        art: p.art === "ki_probe" ? "probepruefung" : p.art === "uebung" ? "uebung" : "altpruefung",
+        aufgespart: Boolean(p.unberuehrt),
+        themenIds,
+      });
+    }
+    for (const bl of blaetter) {
+      if (ids.has(bl.id)) continue;
+      ids.add(bl.id);
+      const themenIds = [...new Set(bl.teile.flatMap((teil) => teil.themen ?? []))];
+      liste.push({
+        id: bl.id,
+        titel: bl.titel,
+        art: "blatt",
+        aufgespart: false,
+        themenIds,
+      });
+    }
+    return liste;
+  }, [alt, blaetter]);
+
+  const cortexWhiteboards = useMemo<CortexWhiteboardRef[]>(() => {
+    const gesehen = new Set<string>();
+    const liste: CortexWhiteboardRef[] = [];
+    for (const b of bloecke ?? []) {
+      for (const w of b.whiteboards) {
+        if (gesehen.has(w.id)) continue;
+        gesehen.add(w.id);
+        liste.push({ id: w.id, titel: w.titel, themaId: b.id, themaTitel: b.titel, cortex: fach.titel });
+      }
+    }
+    for (const w of geladeneWhiteboards) {
+      if (gesehen.has(w.id)) continue;
+      gesehen.add(w.id);
+      liste.push(w);
+    }
+    return liste;
+  }, [bloecke, geladeneWhiteboards, fach.titel]);
+
+  const cortexLektionen = useMemo<CortexLektionRef[]>(() => {
+    const themenIds = new Set(fach.themen.map((th) => th.id));
+    const gesehen = new Set<string>();
+    const liste: CortexLektionRef[] = [];
+    for (const l of lektionen) {
+      if (l.rolle && AUFGABEN_ROLLEN.has(l.rolle)) continue;
+      if (l.fach !== fach.id && (!l.thema || !themenIds.has(l.thema))) continue;
+      if (gesehen.has(l.id)) continue;
+      gesehen.add(l.id);
+      liste.push({
+        id: l.id,
+        titel: l.titel,
+        themaId: l.thema,
+        status: l.abgeschlossen ? "erledigt" : "bereit",
+        erledigt: l.abgeschlossen,
+      });
+    }
+    for (const v of vorbereiteteLektionen) {
+      if (gesehen.has(v.id)) continue;
+      gesehen.add(v.id);
+      liste.push(v);
+    }
+    return liste;
+  }, [lektionen, fach.id, fach.themen, vorbereiteteLektionen]);
+
+  const cortexVorlesungen = useMemo(
+    () => vorlesungListe.map((v) => ({ id: v.id, titel: v.titel })),
+    [vorlesungListe],
+  );
+
+  function vorabStarten(aktion: VorabLektionAktion) {
+    lektionFenster.oeffne({
+      cortex: cortexOrdner ?? fach.titel,
+      datei: aktion.datei ?? hauptskriptPfad ?? undefined,
+      was: aktion.istUpdate
+        ? t(`Lektion aktualisieren: ${aktion.titel}`, `Update lesson: ${aktion.titel}`)
+        : aktion.titel,
+    });
+    geheZu("tutor");
+  }
+
+  async function oeffneWhiteboard(id: string) {
+    if (wbSperreRef.current) return;
+    wbSperreRef.current = true;
+    setWbOeffnet(id);
+    setWbFehler(null);
+    try {
+      await explorerApi.brettOeffnen(id);
+      geheZu("tutor");
+    } catch (e) {
+      setWbFehler(String(e));
+    } finally {
+      wbSperreRef.current = false;
+      setWbOeffnet(null);
+    }
+  }
+
   const echte = alt?.pruefungen.filter((p) => p.art !== "ki_probe" && p.art !== "uebung") ?? [];
   const altMitTeilen = echte.some((p) => p.teilaufgaben && p.teilaufgaben.length > 0);
   const uebungen = lage?.uebungen ?? [];
@@ -476,7 +753,7 @@ export function FachAnsicht({
     karten: karten.length > 0,
     applets: appletListe.length > 0,
     lesen: (plan?.abschnitte.length ?? 0) > 0 || planFehler !== null,
-    vorlesungen: vorlesungen > 0,
+    vorlesungen: vorlesungListe.length > 0,
     podcasts: true,
   };
   const sichtbar = FACH_REITER.filter((r) => belegt[r.id]);
@@ -688,6 +965,11 @@ export function FachAnsicht({
         {!bearbeiten && <DateiKnopf stand={datei} onWaehlen={() => void datei.waehle()} />}
       </div>
       <DateiMeldung stand={datei} />
+      {wbFehler && (
+        <p className="klein fehler" role="alert" data-testid="fach-wb-fehler">
+          {wbFehler}
+        </p>
+      )}
 
       {!bearbeiten && (
         <JetztZeile
@@ -728,47 +1010,114 @@ export function FachAnsicht({
           onGeaendert={onGeaendert}
           onThema={(id, titel) => onLernpfad({ thema: id, titel })}
           version={blattStand}
+          whiteboards={cortexWhiteboards}
+          lektionen={cortexLektionen}
+          onVorabGenerieren={(aktion) => vorabStarten(aktion)}
+          onWhiteboardOeffnen={(id) => void oeffneWhiteboard(id)}
         />
       )}
       {zeigeReiter === "stufen" && mitStufen && <StufenBalken themen={fach.themen} />}
 
       {zeigeReiter === "themen" ? (
-        bloecke ? (
-          <>
-            <FachThemen
-              bloecke={bloecke}
-              start={start.thema}
-              onLernpfad={onLernpfad}
-              onAufgabe={(pruefung, nr) => {
+        <>
+          {!bearbeiten && (
+            <CortexZentrale
+              cortexName={fach.titel}
+              hauptskriptPfad={hauptskriptPfad}
+              quellen={ordnerCortex?.dateien ?? []}
+              themen={cortexThemen}
+              aufgaben={cortexAufgaben}
+              pruefungen={cortexPruefungen}
+              whiteboards={cortexWhiteboards}
+              lektionen={cortexLektionen}
+              notizen={fachNotizen}
+              vorlesungen={cortexVorlesungen}
+              skriptToc={skriptToc}
+              wbOeffnet={wbOeffnet}
+              onVorabGenerieren={vorabStarten}
+              onWhiteboardOeffnen={(id) => void oeffneWhiteboard(id)}
+              onThemaOeffnen={(id, titel) => onLernpfad({ thema: id, titel })}
+              onAufgabeOeffnen={(a) => {
+                if (a.lektion) {
+                  onLernpfad({ thema: a.themaId ?? "", titel: a.titel, lektion: a.lektion });
+                  return;
+                }
+                if (a.pruefung) {
+                  void oeffneUebungEinstieg({
+                    titel: a.nr ? `${fach.titel} · Aufgabe ${a.nr}` : a.titel,
+                    fachId: fach.id,
+                    cortex: fach.titel,
+                    pruefung: a.pruefung,
+                    nr: a.nr ?? null,
+                    geheZu,
+                  });
+                  return;
+                }
+                lektionFenster.oeffne({ uebung: true, cortex: fach.titel, was: a.titel });
+                geheZu("tutor");
+              }}
+              onLektionOeffnen={(l, themaId) =>
+                onLernpfad({ thema: themaId ?? l.themaId ?? "", titel: l.titel, lektion: l.id })
+              }
+              onPruefungStarten={(eintrag, istProbe) => {
+                if (istProbe) {
+                  window.dispatchEvent(
+                    new CustomEvent("brainfog:probepruefung-starten", {
+                      detail: { cortex: cortexOrdner ?? fach.titel },
+                    }),
+                  );
+                  geheZu("tutor");
+                  return;
+                }
                 void oeffneUebungEinstieg({
-                  titel: nr ? `${fach.titel} · Aufgabe ${nr}` : fach.titel,
+                  titel: eintrag.titel,
                   fachId: fach.id,
                   cortex: fach.titel,
-                  pruefung,
-                  nr,
+                  pruefung: eintrag.id === "__weitere_aufgaben__" ? undefined : eintrag.id,
+                  nr: null,
                   geheZu,
                 });
               }}
-              onBlatt={(pruefung) => {
-                pruefeBlattReiter.current = false;
-                setBlattOffen(pruefung);
-                setTeilZiel(null);
-                setZielTick((n) => n + 1);
-                setFachReiter("aufgaben");
-              }}
-              onLesen={() => setFachReiter("lesen")}
-              onKarten={() => setFachReiter("karten")}
             />
-            {/* UI3: the archive is the rarest step, so it comes after the topics. */}
-            <LektionenArchiv fach={fach.id} themen={bloecke} onGeaendert={() => setBlattStand((n) => n + 1)} />
-          </>
-        ) : bloeckeFehler ? (
-          <p className="klein fehler" role="alert">
-            {t(`Die Themen konnten nicht gelesen werden: ${bloeckeFehler}`, `Could not load topics: ${bloeckeFehler}`)}
-          </p>
-        ) : (
-          <p className="gedaempft">{t("Themen werden gelesen …", "Loading topics …")}</p>
-        )
+          )}
+          {bloecke ? (
+            <>
+              <FachThemen
+                bloecke={bloecke}
+                start={start.thema}
+                onLernpfad={onLernpfad}
+                onAufgabe={(pruefung, nr) => {
+                  void oeffneUebungEinstieg({
+                    titel: nr ? `${fach.titel} · Aufgabe ${nr}` : fach.titel,
+                    fachId: fach.id,
+                    cortex: fach.titel,
+                    pruefung,
+                    nr,
+                    geheZu,
+                  });
+                }}
+                onBlatt={(pruefung) => {
+                  pruefeBlattReiter.current = false;
+                  setBlattOffen(pruefung);
+                  setTeilZiel(null);
+                  setZielTick((n) => n + 1);
+                  setFachReiter("aufgaben");
+                }}
+                onLesen={() => setFachReiter("lesen")}
+                onKarten={() => setFachReiter("karten")}
+                onWhiteboard={(id) => void oeffneWhiteboard(id)}
+              />
+              {/* UI3: the archive is the rarest step, so it comes after the topics. */}
+              <LektionenArchiv fach={fach.id} themen={bloecke} onGeaendert={() => setBlattStand((n) => n + 1)} />
+            </>
+          ) : bloeckeFehler ? (
+            <p className="klein fehler" role="alert">
+              {t(`Die Themen konnten nicht gelesen werden: ${bloeckeFehler}`, `Could not load topics: ${bloeckeFehler}`)}
+            </p>
+          ) : (
+            <p className="gedaempft">{t("Themen werden gelesen …", "Loading topics …")}</p>
+          )}
+        </>
       ) : zeigeReiter === "karten" ? (
         <FachKarten fachId={fach.id} alle={karten} onGeaendert={() => setKartenStand((n) => n + 1)} />
       ) : zeigeReiter === "lesen" ? (
@@ -1330,12 +1679,17 @@ export function Faecher() {
   }
 
   const bekannteNamen = new Set<string>();
+  const zugeordneteOrdner = new Set<string>();
   for (const f of daten.faecher) {
     bekannteNamen.add(f.titel.trim().toLowerCase());
     if (f.kurz) bekannteNamen.add(f.kurz.trim().toLowerCase());
     bekannteNamen.add(f.id.trim().toLowerCase());
+    const treffer = findePassendenOrdner(f, ordnerCortexe);
+    if (treffer) zugeordneteOrdner.add(treffer.id);
   }
-  const extraCortexe = ordnerCortexe.filter((c) => !bekannteNamen.has(c.ordner.trim().toLowerCase()));
+  const extraCortexe = ordnerCortexe.filter(
+    (c) => !bekannteNamen.has(c.ordner.trim().toLowerCase()) && !zugeordneteOrdner.has(c.id),
+  );
 
   const offenNorm = offen?.fach.trim().toLowerCase() ?? "";
   const index = offen
@@ -1371,11 +1725,21 @@ export function Faecher() {
     </select>
   );
   if (offenOrdner) {
+    const ordnerLektionen: CortexLektionRef[] = lektionen
+      .filter((l) => (!l.rolle || !AUFGABEN_ROLLEN.has(l.rolle)) && passtCortexName(l.fach, [offenOrdner.ordner]))
+      .map((l) => ({
+        id: l.id,
+        titel: l.titel,
+        themaId: l.thema,
+        status: l.abgeschlossen ? "erledigt" : "bereit",
+        erledigt: l.abgeschlossen,
+      }));
     return (
       <CortexDetailAnsicht
         key={offenOrdner.id}
         cortex={offenOrdner}
         startSchritt={offen?.steckbriefSchritt}
+        lektionen={ordnerLektionen.length > 0 ? ordnerLektionen : undefined}
         onZurueck={() => {
           setOffen(null);
           requestAnimationFrame(() => titelRef.current?.focus());
@@ -1387,11 +1751,7 @@ export function Faecher() {
   }
   if (offen && index >= 0) {
     const zielFach = daten.faecher[index];
-    const passenderOrdner = ordnerCortexe.find(
-      (c) =>
-        c.ordner.trim().toLowerCase() === zielFach.titel.trim().toLowerCase() ||
-        (zielFach.kurz ? c.ordner.trim().toLowerCase() === zielFach.kurz.trim().toLowerCase() : false),
-    );
+    const passenderOrdner = findePassendenOrdner(zielFach, ordnerCortexe);
     if (offen.steckbriefSchritt) {
       return (
         <section className="ansicht faecher cortex-seite">
@@ -1440,6 +1800,7 @@ export function Faecher() {
           cortexWahl={cortexWahl}
           dateiVault={passenderOrdner?.vaultId}
           cortexOrdner={passenderOrdner?.ordner}
+          ordnerCortex={passenderOrdner ?? undefined}
         />
         {probe}
       </>
