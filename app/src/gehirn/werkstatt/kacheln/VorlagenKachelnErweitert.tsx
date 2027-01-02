@@ -839,7 +839,12 @@ function PhasendiagrammThermoKachel({ variante, parameter }: KachelProps) {
 
   const eta = Math.max(0, 1 - tCold / tHot);
   const scale = clamp((tHot - tCold) / 500, 0.12, 1);
-  const topY = Math.round(78 - scale * 52);
+  const topLeftY = Math.round(66 - scale * 44);
+  const topRightY = topLeftY + 14;
+  const bottomLeftY = 86;
+  const bottomRightY = 100;
+  const labelThY = Math.max(15, topLeftY - 5);
+  const labelWorkY = Math.round((topRightY + bottomLeftY) / 2) + 3;
 
   return (
     <div className="cw-echte-kachel kompakt">
@@ -852,19 +857,23 @@ function PhasendiagrammThermoKachel({ variante, parameter }: KachelProps) {
 
       <svg className="cw-echte-svg" viewBox="0 0 340 132" role="img" aria-label="pV-Diagramm eines Carnot-Kreisprozesses">
         <rect x="4" y="4" width="332" height="124" rx="6" fill="var(--sheet)" />
-        <line x1="36" y1="110" x2="316" y2="110" stroke="var(--rule-stark)" strokeWidth="1.2" />
-        <line x1="36" y1="16" x2="36" y2="110" stroke="var(--rule-stark)" strokeWidth="1.2" />
+        <line x1="36" y1="112" x2="316" y2="112" stroke="var(--rule-stark)" strokeWidth="1.2" />
+        <line x1="36" y1="14" x2="36" y2="112" stroke="var(--rule-stark)" strokeWidth="1.2" />
         <text x="24" y="22" fontSize="9" fontWeight="600" fill="var(--ink)">p</text>
-        <text x="312" y="122" fontSize="9" fontWeight="600" fill="var(--ink)">V</text>
+        <text x="312" y="123" fontSize="9" fontWeight="600" fill="var(--ink)">V</text>
         <path
-          d={`M 88 ${topY} Q 150 ${topY + 14} 214 ${topY + 28} L 258 92 Q 186 84 128 74 Z`}
+          d={`M 84 ${topLeftY} Q 146 ${topLeftY + 10} 210 ${topRightY} Q 234 ${Math.round((topRightY + bottomRightY) / 2) + 3} 262 ${bottomRightY} Q 188 96 116 ${bottomLeftY} Q 98 ${Math.round((topLeftY + bottomLeftY) / 2) + 2} 84 ${topLeftY} Z`}
           fill="var(--accent-bg)"
           stroke="var(--accent)"
           strokeWidth="2"
         />
-        <text x="166" y={topY + 8} fontSize="8.2" fill="var(--due)">Isotherm T_h = {tHot} K</text>
-        <text x="172" y="102" fontSize="8.2" fill="var(--muted)">Isotherm T_k = {tCold} K</text>
-        <text x="176" y={(topY + 90) / 2} textAnchor="middle" fontSize="9" fontWeight="700" fill="var(--accent)">
+        <text x="150" y={labelThY} textAnchor="middle" fontSize="8.2" fill="var(--due)">
+          Isotherm T_h = {tHot} K
+        </text>
+        <text x="188" y="108" textAnchor="middle" fontSize="8.2" fill="var(--muted)">
+          Isotherm T_k = {tCold} K
+        </text>
+        <text x="172" y={labelWorkY} textAnchor="middle" fontSize="8.8" fontWeight="700" fill="var(--accent)">
           W = ∮ p dV
         </text>
       </svg>

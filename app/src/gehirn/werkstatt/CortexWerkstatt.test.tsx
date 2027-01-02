@@ -17,6 +17,7 @@ import {
   routeTop3Vorlagen,
   VORLAGEN_KATALOG,
 } from "./daten";
+import { KachelSkizze } from "./KachelSkizze";
 import { renderVorlagenKachelA } from "./kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "./kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "./kacheln/VorlagenKachelnErweitert";
@@ -576,6 +577,27 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
         expect(host.querySelector(".brett-rz-kaputt"), `Kaputte Rechenzeile in ${v.key} (${ab})`).toBeNull();
         expect(host.querySelector(".katex-error"), `KaTeX-Fehler in ${v.key} (${ab})`).toBeNull();
       }
+      // Mini-Skizze im Vorlagen-Katalog / Live-Assembler darf nicht im Text-Fallback landen
+      await act(async () => {
+        root.render(<KachelSkizze art={v.skizze} />);
+      });
+      const svg = host.querySelector("svg.cw-svg");
+      expect(svg, `Fehlende KachelSkizze für ${v.key} (${v.skizze})`).toBeTruthy();
+      expect(svg!.children.length, `KachelSkizze fiel auf Fallback zurück für ${v.key} (${v.skizze})`).toBeGreaterThan(1);
+    }
+
+    // Carnot-Schleife bleibt auch am unteren Regler-Rand (350 K) überschneidungsfrei und ohne Text-Überlappung
+    for (const param of [0, 100]) {
+      await act(async () => {
+        root.render(<>{renderVorlagenKachelErweitert("phasendiagramm-thermo", "B", param)}</>);
+      });
+      const texte = Array.from(host.querySelectorAll("svg.cw-echte-svg text"));
+      const yOf = (substr: string) => Number(texte.find((el) => el.textContent?.includes(substr))?.getAttribute("y"));
+      const yTh = yOf("Isotherm T_h");
+      const yWork = yOf("W = ∮ p dV");
+      const yTk = yOf("Isotherm T_k");
+      expect(yTh).toBeLessThan(yWork - 14);
+      expect(yWork).toBeLessThan(yTk - 14);
     }
   });
 
