@@ -844,6 +844,12 @@ pub struct GlasboxZug {
     pub cli_flags: Option<PayloadVorschau>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_usage: Option<CliUsage>,
+    /// Whitelisted reasoning/thinking effort sent on the wire (`minimal|low|medium|high`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aufwand: Option<String>,
+    /// Provider-reported token usage parsed from the captured HTTP JSON/SSE response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_usage: Option<CliUsage>,
     #[serde(default)]
     pub ausgabe_gekappt: bool,
     /// Productive G1–G6 accounting, prefix token bar, steering verdicts, and prompt-cache diff (0.8.90, GB-02).
@@ -1242,6 +1248,8 @@ impl GlasboxPuffer {
                 ausgabe: None,
                 cli_flags: None,
                 cli_usage: None,
+                aufwand: None,
+                http_usage: None,
                 ausgabe_gekappt: false,
                 assembler: Some(asm.bericht),
             };
@@ -1267,11 +1275,19 @@ impl GlasboxPuffer {
         let (zug, lauf_id) = match roh {
             GlasboxRohZug::Http(http) => {
                 let lauf_id = http.lauf_id;
+                let aufwand = glassbox::http_aufwand(&http.request_body);
                 let req_id = format!("zug-{seq}-req");
                 let eingabe = baue_payload_vorschau(&req_id, &http.request_body, vault_root);
                 blobs.push((req_id, http.request_body));
 
+                let mut http_usage = None;
                 let ausgabe = http.response_body.map(|res_bytes| {
+                    http_usage = glassbox::http_usage(&res_bytes).map(|u| CliUsage {
+                        tokens_ein: u.eingabe.unwrap_or(0),
+                        tokens_aus: u.ausgabe.unwrap_or(0),
+                        cache_treffer: u.cache_treffer,
+                        thinking_tokens: u.thinking,
+                    });
                     let res_id = format!("zug-{seq}-res");
                     let v = baue_payload_vorschau(&res_id, &res_bytes, vault_root);
                     blobs.push((res_id, res_bytes));
@@ -1305,6 +1321,8 @@ impl GlasboxPuffer {
                         ausgabe,
                         cli_flags: None,
                         cli_usage: None,
+                        aufwand,
+                        http_usage,
                         ausgabe_gekappt: http.response_gekappt,
                         assembler: None,
                     },
@@ -1313,6 +1331,7 @@ impl GlasboxPuffer {
             }
             GlasboxRohZug::Cli(cli) => {
                 let lauf_id = cli.lauf_id;
+                let aufwand = glassbox::cli_aufwand(&cli.flags);
                 let stdin_id = format!("zug-{seq}-stdin");
                 let eingabe = baue_payload_vorschau(&stdin_id, &cli.stdin, vault_root);
                 blobs.push((stdin_id, cli.stdin));
@@ -1363,6 +1382,8 @@ impl GlasboxPuffer {
                         ausgabe,
                         cli_flags: Some(cli_flags),
                         cli_usage: cli.usage,
+                        aufwand,
+                        http_usage: None,
                         ausgabe_gekappt: cli.stdout_gekappt,
                         assembler: None,
                     },
@@ -2308,6 +2329,70 @@ mod tests {
         assert!(cli_zug.cli_flags.is_some());
         assert_eq!(cli_zug.cli_usage.as_ref().unwrap().tokens_ein, 120);
         assert_eq!(cli_zug.cli_usage.as_ref().unwrap().cache_treffer, Some(80));
+        assert!(cli_zug.aufwand.is_none());
+        assert!(cli_zug.http_usage.is_none());
+    }
+
+    #[test]
+    fn glasbox_erfasst_aufwand_und_http_usage_ohne_freitext_leck() {
+        let mut p = GlasboxPuffer::default();
+        let gemini_req = Bytes::from_static(
+            br#"{"generationConfig":{"maxOutputTokens":32000,"thinkingConfig":{"thinkingLevel":"HIGH"}}}"#,
+        );
+        let gemini_res = Bytes::from_static(
+            b"data: {\"usageMetadata\":{\"promptTokenCount\":12000,\"candidatesTokenCount\":1800,\"cachedContentTokenCount\":9000,\"thoughtsTokenCount\":6400}}\n\n",
+        );
+        let gemini_zug = p.aufnehmen(
+            GlasboxRohZug::Http(lern_ki_http::HttpWireAufnahme {
+                wahrheits_grenze: WahrheitsGrenze::HttpWireBytes,
+                anbieter: "gemini",
+                modell: "gemini-4-neon".into(),
+                endpunkt: "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse".into(),
+                request_body: gemini_req,
+                response_status: Some(200),
+                response_body: Some(gemini_res),
+                response_gekappt: false,
+                dauer_ms: 63_489,
+                erstes_wort_ms: Some(41_200),
+                fehler: None,
+                lauf_id: None,
+            }),
+            None,
+        );
+        assert_eq!(gemini_zug.aufwand.as_deref(), Some("high"));
+        assert!(gemini_zug.cli_usage.is_none());
+        assert_eq!(
+            gemini_zug.http_usage,
+            Some(CliUsage {
+                tokens_ein: 12_000,
+                tokens_aus: 1_800,
+                cache_treffer: Some(9_000),
+                thinking_tokens: Some(6_400),
+            })
+        );
+
+        // OpenAI, Anthropic, and CLI effort extraction + strict whitelist rejection.
+        assert_eq!(
+            glassbox::http_aufwand(br#"{"reasoning":{"effort":"medium"}}"#).as_deref(),
+            Some("medium")
+        );
+        assert_eq!(
+            glassbox::http_aufwand(br#"{"output_config":{"effort":"low"}}"#).as_deref(),
+            Some("low")
+        );
+        assert_eq!(
+            glassbox::http_aufwand(br#"{"reasoning":{"effort":"geheimer-prompt-text"}}"#),
+            None
+        );
+        assert_eq!(
+            glassbox::cli_aufwand(&["-p".into(), "--effort".into(), "high".into()]).as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            glassbox::cli_aufwand(&["--effort=minimal".into()]).as_deref(),
+            Some("minimal")
+        );
+        assert_eq!(glassbox::cli_aufwand(&["--effort=unbekannt".into()]), None);
     }
 
     #[test]

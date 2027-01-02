@@ -69,6 +69,13 @@ export interface CacheDiff {
   }[];
 }
 
+export interface Usage {
+  tokens_ein: number;
+  tokens_aus: number;
+  cache_treffer?: number;
+  thinking_tokens?: number;
+}
+
 export interface Zug {
   seq: number;
   zeit: string;
@@ -85,7 +92,9 @@ export interface Zug {
   eingabe?: Payload;
   ausgabe?: Payload;
   cli_flags?: Payload;
-  cli_usage?: { tokens_ein: number; tokens_aus: number; cache_treffer?: number };
+  cli_usage?: Usage;
+  aufwand?: string;
+  http_usage?: Usage;
   ausgabe_gekappt: boolean;
   assembler?: { gedaechtnisse: Gedaechtnis[]; praefix_balken: Abschnitt[]; verdicts: Verdict[]; cache_diff?: CacheDiff };
   /** Only in the window's stream; null when the provider reported no cache usage. */

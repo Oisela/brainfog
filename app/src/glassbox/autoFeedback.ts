@@ -92,20 +92,41 @@ export interface GlasboxAnomalie {
   detail: string;
 }
 
-/** Real measured cache hit ratio from `zug.cache` or `zug.cli_usage`, or `null` if unknown. */
+/** Real measured cache hit ratio from `zug.cache`, `zug.cli_usage`, or `zug.http_usage`, or `null` if unknown. */
 export function cacheQuoteVon(zug: Zug): number | null {
   if (zug.cache && zug.cache.eingabe > 0 && zug.cache.treffer <= zug.cache.eingabe) {
     return zug.cache.treffer / zug.cache.eingabe;
   }
-  if (
-    zug.cli_usage &&
-    typeof zug.cli_usage.cache_treffer === "number" &&
-    zug.cli_usage.tokens_ein > 0 &&
-    zug.cli_usage.cache_treffer <= zug.cli_usage.tokens_ein
-  ) {
-    return zug.cli_usage.cache_treffer / zug.cli_usage.tokens_ein;
+  const usage = zug.cli_usage ?? zug.http_usage;
+  if (usage && typeof usage.cache_treffer === "number" && usage.tokens_ein > 0 && usage.cache_treffer <= usage.tokens_ein) {
+    return usage.cache_treffer / usage.tokens_ein;
   }
   return null;
+}
+
+/** Builds a strictly anonymized technical diagnostic summary for slow turns (> 30 s). */
+export function zugDauerDetail(zug: Zug): string {
+  const teile = [`dauer_ms=${zug.dauer_ms}`];
+  if (typeof zug.erstes_wort_ms === "number") teile.push(`ttft_ms=${zug.erstes_wort_ms}`);
+  if (zug.aufwand) teile.push(`aufwand=${zug.aufwand}`);
+  if (zug.eingabe) teile.push(`eingabe_bytes=${zug.eingabe.raw_bytes}`);
+  if (zug.ausgabe) teile.push(`ausgabe_bytes=${zug.ausgabe.raw_bytes}`);
+  const usage = zug.cli_usage ?? zug.http_usage;
+  if (usage) {
+    if (usage.tokens_ein > 0) teile.push(`tokens_ein=${usage.tokens_ein}`);
+    if (usage.tokens_aus > 0) teile.push(`tokens_aus=${usage.tokens_aus}`);
+    if (typeof usage.thinking_tokens === "number") teile.push(`thinking_tokens=${usage.thinking_tokens}`);
+  }
+  const cacheQuote = cacheQuoteVon(zug);
+  if (cacheQuote !== null) teile.push(`cache_hit=${Math.round(cacheQuote * 100)}%`);
+  teile.push(`grenze=${zug.wahrheits_grenze}`);
+  if (zug.assembler) {
+    const praefixTokens = zug.assembler.praefix_balken.reduce((sum, b) => sum + b.tokens, 0);
+    teile.push(praefixTokens > 0 ? `assembler=ja, praefix_tokens=${praefixTokens}` : "assembler=ja");
+  } else {
+    teile.push("assembler=nein");
+  }
+  return teile.join(", ");
 }
 
 /** Parses provider cache usage from a captured HTTP JSON or SSE answer (mirrors `glassbox.rs::cache_messung`). */
@@ -210,7 +231,7 @@ export function erkenneGlasboxAnomalien(
     funde.push({
       muster: "zug_dauer",
       betreff: `Glasbox Zug ${zug.seq}: Zug-Dauer ${sek} s (> 30 s)`,
-      detail: `dauer_ms=${zug.dauer_ms}`,
+      detail: zugDauerDetail(zug),
     });
   }
 

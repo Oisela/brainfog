@@ -178,11 +178,46 @@ fn ansicht_aus_kontext(kontext: &str) -> Option<String> {
 
 /// Provider-reported token counts extracted from an HTTP JSON or SSE response (never estimated).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct HttpUsage {
-    eingabe: Option<u64>,
-    ausgabe: Option<u64>,
-    cache_treffer: Option<u64>,
-    thinking: Option<u64>,
+pub(super) struct HttpUsage {
+    pub(super) eingabe: Option<u64>,
+    pub(super) ausgabe: Option<u64>,
+    pub(super) cache_treffer: Option<u64>,
+    pub(super) thinking: Option<u64>,
+}
+
+fn erlaube_aufwand(wert: &str) -> Option<String> {
+    let klein = wert.trim().to_ascii_lowercase();
+    match klein.as_str() {
+        "minimal" | "low" | "medium" | "high" => Some(klein),
+        _ => None,
+    }
+}
+
+/// Extracts the whitelisted reasoning/thinking effort sent in a captured HTTP JSON request body
+/// (Gemini `generationConfig.thinkingConfig.thinkingLevel`, OpenAI `reasoning.effort`, Anthropic `output_config.effort`).
+pub(super) fn http_aufwand(request_body: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(request_body).ok()?;
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let roh = v["generationConfig"]["thinkingConfig"]["thinkingLevel"]
+        .as_str()
+        .or_else(|| v["reasoning"]["effort"].as_str())
+        .or_else(|| v["reasoning_effort"].as_str())
+        .or_else(|| v["output_config"]["effort"].as_str())?;
+    erlaube_aufwand(roh)
+}
+
+/// Extracts the whitelisted `--effort` flag value from captured CLI subprocess arguments.
+pub(super) fn cli_aufwand(flags: &[String]) -> Option<String> {
+    let mut iter = flags.iter();
+    while let Some(flag) = iter.next() {
+        if flag == "--effort" {
+            return iter.next().and_then(|v| erlaube_aufwand(v));
+        }
+        if let Some(wert) = flag.strip_prefix("--effort=") {
+            return erlaube_aufwand(wert);
+        }
+    }
+    None
 }
 
 fn usage_aus_json(v: &serde_json::Value) -> Option<HttpUsage> {
@@ -234,7 +269,7 @@ fn usage_aus_json(v: &serde_json::Value) -> Option<HttpUsage> {
 }
 
 /// Extracts real provider-reported usage from a captured HTTP JSON body or SSE `data:` stream.
-fn http_usage(antwort: &[u8]) -> Option<HttpUsage> {
+pub(super) fn http_usage(antwort: &[u8]) -> Option<HttpUsage> {
     let text = std::str::from_utf8(antwort).ok()?;
     if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
         return usage_aus_json(&v);
