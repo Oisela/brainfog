@@ -368,5 +368,38 @@ describe("CortexDetailAnsicht (Cortex v2 Zentrale)", () => {
       expect.objectContaining({ id: "toc-3", titel: "3. Magnetostatik", istUpdate: false, datei: "Elektrostatik/skript.pdf" }),
     );
   });
+
+  it("merges vorbereitungApi.offene() with passed lektionen prop and matches folder name via passtCortexName (#3603)", async () => {
+    const lektionMod = await import("../brett/lektion");
+    vi.mocked(lektionMod.vorbereitungApi.offene).mockResolvedValueOnce([
+      {
+        id: "vorb-1",
+        wunsch: { cortex: "Quantenmechanik", was: "Wellenfunktion" },
+        ergebnis: null,
+        fehler: null,
+      } as unknown as import("../../../typen/Vorbereitung").Vorbereitung,
+    ]);
+    const api = {
+      cortexDurchsehen: vi.fn(async () => beispielDurchsicht()),
+      cortexEinrichten: vi.fn(async () => ({})),
+    };
+
+    await act(async () => {
+      root.render(
+        <CortexDetailAnsicht
+          cortex={{ id: "ordner-cortex:v1:10-Quantenmechanik", vaultId: "v1", ordner: "10-Quantenmechanik", dateien: [] }}
+          api={api}
+          onZurueck={vi.fn()}
+          themen={[{ id: "t-wf", titel: "Wellenfunktion", kapitel: 1 }]}
+          lektionen={[{ id: "vault-l1", titel: "Lektion Operatoren", status: "bereit" }]}
+          whiteboards={[]}
+        />,
+      );
+    });
+
+    expect(wurzel.querySelector('[data-testid="cortex-lektion-vault-l1"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="cortex-lektion-vorb-1"]')?.textContent).toContain("Wird vorbereitet");
+  });
 });
+
 

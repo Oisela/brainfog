@@ -259,6 +259,22 @@ describe("cortexZentrale", () => {
       expect(gruppen[0].fortschritt.prozent).toBe(100);
       expect(gruppen[1].punkte).toHaveLength(0);
     });
+
+    it("sorts subject and PDF-TOC chapters numerically even when chapter 1 is missing in subject topics", () => {
+      const gruppen = gruppiereNachKapiteln(
+        [{ id: "t2", titel: "Wellen", kapitel: 2, kapitelTitel: "Wellenoptik", stand: "offen" }],
+        [],
+        [],
+        [],
+        [
+          { titel: "1. Geometrische Optik", ebene: 1, von: 1, bis: 15 },
+          { titel: "2. Wellenoptik", ebene: 1, von: 16, bis: 35 },
+          { titel: "3. Quantenoptik", ebene: 1, von: 36, bis: 50 },
+        ],
+      );
+      expect(gruppen.map((g) => g.id)).toEqual(["toc-1", "kap-2", "toc-3"]);
+    });
   });
 });
+
 

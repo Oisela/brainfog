@@ -765,6 +765,8 @@ export function gruppiereNachKapiteln(
     );
   }
 
+  kapitelGruppen.sort((a, b) => (a.nr ?? Number.MAX_SAFE_INTEGER) - (b.nr ?? Number.MAX_SAFE_INTEGER));
+
   if (restOhneNr.length > 0) {
     kapitelGruppen.push(baueGruppe("ohne", null, ohneTitel, restOhneNr));
   }

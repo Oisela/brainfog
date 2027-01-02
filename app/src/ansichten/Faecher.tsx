@@ -241,6 +241,7 @@ export function FachAnsicht({
   const [hauptskriptPfad, setHauptskriptPfad] = useState<string | null>(null);
   const [skriptToc, setSkriptToc] = useState<LektionKapitel[]>([]);
   const [wbOeffnet, setWbOeffnet] = useState<string | null>(null);
+  const [wbFehler, setWbFehler] = useState<string | null>(null);
   const wbSperreRef = useRef(false);
   const [planFehler, setPlanFehler] = useState<string | null>(null);
   const [leseStand, setLeseStand] = useState(0);
@@ -476,6 +477,7 @@ export function FachAnsicht({
     }
 
     quellenRang(fach.id)
+      .catch(() => ({ hauptskriptum: null }))
       .then(async (rang) => {
         if (!lebt) return;
         const fallbackPdf =
@@ -726,9 +728,12 @@ export function FachAnsicht({
     if (wbSperreRef.current) return;
     wbSperreRef.current = true;
     setWbOeffnet(id);
+    setWbFehler(null);
     try {
       await explorerApi.brettOeffnen(id);
       geheZu("tutor");
+    } catch (e) {
+      setWbFehler(String(e));
     } finally {
       wbSperreRef.current = false;
       setWbOeffnet(null);
@@ -960,6 +965,11 @@ export function FachAnsicht({
         {!bearbeiten && <DateiKnopf stand={datei} onWaehlen={() => void datei.waehle()} />}
       </div>
       <DateiMeldung stand={datei} />
+      {wbFehler && (
+        <p className="klein fehler" role="alert" data-testid="fach-wb-fehler">
+          {wbFehler}
+        </p>
+      )}
 
       {!bearbeiten && (
         <JetztZeile
@@ -1669,12 +1679,17 @@ export function Faecher() {
   }
 
   const bekannteNamen = new Set<string>();
+  const zugeordneteOrdner = new Set<string>();
   for (const f of daten.faecher) {
     bekannteNamen.add(f.titel.trim().toLowerCase());
     if (f.kurz) bekannteNamen.add(f.kurz.trim().toLowerCase());
     bekannteNamen.add(f.id.trim().toLowerCase());
+    const treffer = findePassendenOrdner(f, ordnerCortexe);
+    if (treffer) zugeordneteOrdner.add(treffer.id);
   }
-  const extraCortexe = ordnerCortexe.filter((c) => !bekannteNamen.has(c.ordner.trim().toLowerCase()));
+  const extraCortexe = ordnerCortexe.filter(
+    (c) => !bekannteNamen.has(c.ordner.trim().toLowerCase()) && !zugeordneteOrdner.has(c.id),
+  );
 
   const offenNorm = offen?.fach.trim().toLowerCase() ?? "";
   const index = offen

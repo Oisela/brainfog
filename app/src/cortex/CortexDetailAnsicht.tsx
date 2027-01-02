@@ -30,7 +30,7 @@ import {
   gruppiereMultiQuellen,
   gruppiereNachKapiteln,
   multiQuellenTypLabel,
-  ordneMaterialZuThema,
+  passtCortexName,
   type AufgabenModusEintrag,
   type CortexArbeitsModus,
   type CortexAufgabeEintrag,
@@ -116,16 +116,6 @@ export function CortexZentrale({
     [quellen, notizen, vorlesungen, whiteboards],
   );
 
-  const materialGruppen = useMemo(
-    () => ordneMaterialZuThema(themen, whiteboards, lektionen, tr("Weitere", "More")),
-    [themen, whiteboards, lektionen, sprache],
-  );
-
-  const materialNachId = useMemo(
-    () => new Map(materialGruppen.filter((g) => !g.istFallback).map((g) => [g.id, g])),
-    [materialGruppen],
-  );
-
   const kapitelGruppen = useMemo(
     () =>
       gruppiereNachKapiteln(themen, aufgaben, whiteboards, lektionen, skriptToc, {
@@ -134,6 +124,18 @@ export function CortexZentrale({
         kapitelWort: tr("Kapitel", "Chapter"),
       }),
     [themen, aufgaben, whiteboards, lektionen, skriptToc, sprache],
+  );
+
+  const materialNachId = useMemo(
+    () =>
+      new Map(
+        kapitelGruppen
+          .filter((k) => !k.istFallback)
+          .flatMap((k) => k.punkte)
+          .filter((p) => !p.istFallback)
+          .map((p) => [p.id, p]),
+      ),
+    [kapitelGruppen],
   );
 
   const aufgabenGruppen = useMemo(
@@ -744,60 +746,55 @@ export function CortexDetailAnsicht({
   }, [api, cortex.vaultId, cortex.ordner, stand]);
 
   useEffect(() => {
-    if (propWhiteboards !== undefined && propLektionen !== undefined) return;
     let aktuell = true;
-    const ordnerNorm = cortex.ordner.trim().toLowerCase();
 
     if (propWhiteboards === undefined) {
       whiteboardsListe()
         .then((liste) => {
           if (!aktuell) return;
           const passend = liste
-            .filter((w) => w.cortex.trim().toLowerCase() === ordnerNorm)
+            .filter((w) => passtCortexName(w.cortex, [cortex.ordner]))
             .map((w): CortexWhiteboardRef => ({
               id: w.id,
               titel: w.titel,
               cortex: w.cortex,
               zuletzt: w.zuletzt,
             }));
-          setGeladeneWhiteboards(passend);
+          setGeladeneWhiteboards((alt) => (alt.length === 0 && passend.length === 0 ? alt : passend));
         })
         .catch(() => {});
     }
 
-    if (propLektionen === undefined) {
-      let offeneFn: (() => Promise<import("../../../typen/Vorbereitung").Vorbereitung[]>) | undefined;
-      try {
-        offeneFn = lektionModul.vorbereitungApi?.offene;
-      } catch {
-        offeneFn = undefined;
-      }
-      if (typeof offeneFn === "function") {
-        offeneFn()
-          .then((liste) => {
-            if (!aktuell) return;
-            const passend: CortexLektionRef[] = [];
-            for (const v of liste) {
-              const wunsch = (v.wunsch ?? {}) as { cortex?: string | null; was?: string; datei?: string | null };
-              const wCortex = typeof wunsch.cortex === "string" ? wunsch.cortex.trim().toLowerCase() : "";
-              if (!wCortex || wCortex !== ordnerNorm) continue;
-              passend.push({
-                id: v.id,
-                titel: (typeof wunsch.was === "string" && wunsch.was.trim()) || v.id,
-                status: v.fehler ? "fehler" : v.ergebnis ? "bereit" : "laeuft",
-                datei: typeof wunsch.datei === "string" ? wunsch.datei : null,
-              });
-            }
-            setGeladeneLektionen(passend);
-          })
-          .catch(() => {});
-      }
+    let offeneFn: (() => Promise<import("../../../typen/Vorbereitung").Vorbereitung[]>) | undefined;
+    try {
+      offeneFn = lektionModul.vorbereitungApi?.offene;
+    } catch {
+      offeneFn = undefined;
+    }
+    if (typeof offeneFn === "function") {
+      offeneFn()
+        .then((liste) => {
+          if (!aktuell) return;
+          const passend: CortexLektionRef[] = [];
+          for (const v of liste) {
+            const wunsch = (v.wunsch ?? {}) as { cortex?: string | null; was?: string; datei?: string | null };
+            if (!passtCortexName(wunsch.cortex, [cortex.ordner])) continue;
+            passend.push({
+              id: v.id,
+              titel: (typeof wunsch.was === "string" && wunsch.was.trim()) || v.id,
+              status: v.fehler ? "fehler" : v.ergebnis ? "bereit" : "laeuft",
+              datei: typeof wunsch.datei === "string" ? wunsch.datei : null,
+            });
+          }
+          setGeladeneLektionen((alt) => (alt.length === 0 && passend.length === 0 ? alt : passend));
+        })
+        .catch(() => {});
     }
 
     return () => {
       aktuell = false;
     };
-  }, [cortex.ordner, propWhiteboards, propLektionen, stand]);
+  }, [cortex.ordner, propWhiteboards, stand]);
 
   const angaben = durchsicht?.angaben ?? null;
   const dateien = durchsicht?.dateien ?? cortex.dateien;
@@ -829,7 +826,12 @@ export function CortexDetailAnsicht({
   const effektiveThemen = propThemen ?? [];
   const effektiveAufgaben = propAufgaben ?? [];
   const effektiveWhiteboards = propWhiteboards ?? geladeneWhiteboards;
-  const effektiveLektionen = propLektionen ?? geladeneLektionen;
+  const effektiveLektionen = useMemo<readonly CortexLektionRef[]>(() => {
+    const basis = propLektionen ?? [];
+    if (geladeneLektionen.length === 0) return basis;
+    const ids = new Set(basis.map((l) => l.id));
+    return [...basis, ...geladeneLektionen.filter((l) => !ids.has(l.id))];
+  }, [propLektionen, geladeneLektionen]);
   const effektivesToc = propSkriptToc ?? geladenesToc;
 
   const effektivePruefungen = useMemo<CortexPruefungEintrag[]>(() => {

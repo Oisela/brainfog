@@ -1109,7 +1109,8 @@ describe("Welle 9A: fachFarbe WCAG-AA, Themen-Überblick & Aufgabensprung (#1759
       const wahl = wurzel.querySelector<HTMLSelectElement>('select[aria-label="Cortex wählen"]')!;
       const optionen = [...wahl.options].map((o) => o.textContent);
       expect(optionen).toContain("10-Quantenmechanik");
-      expect(optionen.filter((t) => t === "Festkörperphysik")).toHaveLength(1);
+      expect(optionen.filter((t) => t?.includes("Festkörperphysik"))).toHaveLength(1);
+      expect(optionen).not.toContain("Festkörperphysik");
       expect(wurzel.textContent).toContain("10-Quantenmechanik");
 
       // Auswahl im Dropdown öffnet den Datei-Cortex mit Hauptskriptum und Dateien ohne Fehler.
@@ -1303,6 +1304,8 @@ it("wires Cortex v2 hub with real data, robust folder match, chapter progress an
       { titel: "2. Gitterschwingungen", ebene: 1, von: 21, bis: 45 },
     ],
   });
+  vi.mocked(befehleMod.quellenRang).mockRejectedValueOnce(new Error("Rang nicht lesbar"));
+  const brettSpy = vi.spyOn(explorerMod.explorerApi, "brettOeffnen").mockRejectedValueOnce(new Error("Tafel defekt"));
   vi.mocked(befehleMod.cortexThemen).mockResolvedValueOnce({
     themen: [
       { thema: "T-GITTER", titel: "Gitter", wichtigkeit: "muss", gewaehlt: null, pruefungen: 2, anfang: true, hakte: null },
@@ -1315,8 +1318,12 @@ it("wires Cortex v2 hub with real data, robust folder match, chapter progress an
     const { wurzel, ende } = await zeige(<Faecher />);
     await act(async () => {});
 
-    // Open regular subject F-E4 ("E4 Festkörperphysik") via Cortex selector
+    // Muss 1: matched folder 04-E4-Festkoerper is NOT duplicated in dropdown or overview
     const wahl = wurzel.querySelector<HTMLSelectElement>('select[aria-label="Cortex wählen"]')!;
+    expect([...wahl.options].map((o) => o.textContent)).not.toContain("04-E4-Festkoerper");
+    expect(wurzel.textContent).not.toContain("04-E4-Festkoerper");
+
+    // Open regular subject F-E4 ("E4 Festkörperphysik") via Cortex selector
     await act(async () => {
       wahl.value = "F-E4";
       wahl.dispatchEvent(new Event("change", { bubbles: true }));
@@ -1331,7 +1338,7 @@ it("wires Cortex v2 hub with real data, robust folder match, chapter progress an
     expect(wurzel.querySelector('[data-testid="cortex-quelle-typ-sprache"]')?.textContent).toContain("1");
     expect(wurzel.querySelector('[data-testid="cortex-quelle-typ-whiteboard"]')?.textContent).toContain("1");
 
-    // RemNote chapter grouping with progress bar & TOC page range
+    // Soll 3: even though quellenRang rejected, fallback PDF + SkriptCache.toc still loaded
     const kap1 = wurzel.querySelector('[data-testid="cortex-kapitel-gruppe-kap-1"]')!;
     expect(kap1.textContent).toContain("Kristallstruktur");
     expect(kap1.textContent).toContain("S. 1–20");
@@ -1339,6 +1346,10 @@ it("wires Cortex v2 hub with real data, robust folder match, chapter progress an
     expect(kap1.querySelector('[data-testid="cortex-wb-WB-E4"]')?.textContent).toContain("Tafel Gitter");
     expect(kap1.querySelector('[data-testid="cortex-punkt-update-T-GITTER"]')?.textContent).toBe("Lektion updaten");
     expect(kap1.querySelector('[data-testid="cortex-punkt-vorab-T-MILLER"]')?.textContent).toBe("Vorab generieren");
+
+    // Muss 2: whiteboard opening error is caught and shown as alert
+    await act(async () => kap1.querySelector<HTMLButtonElement>('[data-testid="cortex-wb-WB-E4"]')!.click());
+    expect(wurzel.querySelector('[data-testid="fach-wb-fehler"]')?.textContent).toContain("Tafel defekt");
 
     // Working mode toggle switches to "Nach Aufgaben & Probeprüfungen"
     await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-modus-aufgaben"]')!.click());
@@ -1359,6 +1370,8 @@ it("wires Cortex v2 hub with real data, robust folder match, chapter progress an
     wbSpy.mockRestore();
     lektSpy.mockRestore();
     tocSpy.mockRestore();
+    brettSpy.mockRestore();
   }
 });
+
 
