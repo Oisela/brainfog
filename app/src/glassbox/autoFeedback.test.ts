@@ -191,6 +191,60 @@ describe("erkenneGlasboxAnomalien", () => {
     });
     expect(erkenneGlasboxAnomalien(fehlerOhneAssembler, 0, true, "tutor")).toEqual([]);
   });
+
+  it("reichert zug_dauer mit anonymisierten Latenz-Diagnosefeldern an (TTFT, Aufwand, Bytes, Tokens, Cache, Assembler)", () => {
+    const geminiLangsam = zug(3, {
+      anbieter: "gemini",
+      modell: "gemini-4-neon",
+      dauer_ms: 63_489,
+      erstes_wort_ms: 41_200,
+      aufwand: "high",
+      eingabe: {
+        blob_id: "req-3",
+        raw_bytes: 48_120,
+        sha256_hex: "b".repeat(64),
+        gekuerzt: true,
+        vorschau_utf8: "GEHEIMER_PROMPT_INHALT",
+      },
+      ausgabe: {
+        blob_id: "res-3",
+        raw_bytes: 12_340,
+        sha256_hex: "c".repeat(64),
+        gekuerzt: true,
+        vorschau_utf8: "GEHEIME_ANTWORT",
+      },
+      http_usage: {
+        tokens_ein: 12_000,
+        tokens_aus: 1_800,
+        cache_treffer: 9_000,
+        thinking_tokens: 6_400,
+      },
+      assembler: {
+        gedaechtnisse: [],
+        praefix_balken: [
+          { id: "tools", bytes: 4000, tokens: 1000, sha256_hex: "d".repeat(64) },
+          { id: "system", bytes: 8000, tokens: 2000, sha256_hex: "e".repeat(64) },
+        ],
+        verdicts: [],
+      },
+    });
+    const [fund] = erkenneGlasboxAnomalien(geminiLangsam, 0, true, "faecher");
+    expect(fund.muster).toBe("zug_dauer");
+    expect(fund.detail).toBe(
+      "dauer_ms=63489, ttft_ms=41200, aufwand=high, eingabe_bytes=48120, ausgabe_bytes=12340, tokens_ein=12000, tokens_aus=1800, thinking_tokens=6400, cache_hit=75%, grenze=http_wire_bytes, assembler=ja, praefix_tokens=3000",
+    );
+    expect(fund.detail).not.toContain("GEHEIMER_PROMPT_INHALT");
+    expect(fund.detail).not.toContain("GEHEIME_ANTWORT");
+
+    const minimalLangsam = zug(4, {
+      dauer_ms: 35_000,
+      eingabe: undefined,
+      ausgabe: undefined,
+      assembler: undefined,
+    });
+    const [minimalFund] = erkenneGlasboxAnomalien(minimalLangsam, 0, true, "faecher");
+    expect(minimalFund.detail).toBe("dauer_ms=35000, grenze=http_wire_bytes, assembler=nein");
+  });
 });
 
 describe("meldeGlasboxAnomalien", () => {
