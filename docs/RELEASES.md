@@ -31,6 +31,15 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.100 (2027-01-02)
+
+Sammel-Release zum Abschluss des 4-teiligen deterministischen Physik-Plot-Workflows: Oszi-/CASSY-CSV/XLSX-Importer mit 8-Zeilen-Vorschau und deklarativem Formel-DAG samt Kovarianz- und Typ-A/B-Fehlerfortpflanzung, LaTeX-Seitenfach `Gliederung | Daten` samt Plot-Dialog mit 3 Korrektur-Reglern, 3-Farben-Prüfsiegel und Makro-Autovervollständigung aus `generiert/werte.tex` sowie geprüfte Tutor-/MCP-Werkzeuge `plot_spec_schreiben` und `plot_ergebnis_lesen` samt harter Protokoll-/Makro-Regel im Schreib-Skill (Linux und Windows). Enthält alle 3 PRs seit `v0.8.99` (`#1430`–`#1432`).
+
+### Neu & Verbessert
+- **Oszi-/CASSY-Importer & Formel-DAG mit Fehlerfortpflanzung (Teil 2/4, `#1430`):** Import von Oszilloskop- und CASSY-Messdateien (CSV/XLSX) mit 8-Zeilen-Vorschau sowie deklarativem Formel-DAG für abgeleitete Größen inklusive Kovarianz- und Typ-A/B-Fehlerfortpflanzung.
+- **LaTeX-Seitenfach `Gliederung | Daten`, Plot-Dialog, Prüfsiegel & Makro-Autocomplete (Teil 3/4, `#1432`):** Umschaltbares Seitenfach im LaTeX-Editor, Plot-Dialog mit 3 Korrektur-Reglern und 3-Farben-Prüfsiegel sowie Makro-Autovervollständigung direkt aus `generiert/werte.tex`.
+- **Geprüfte Tutor-/MCP-Werkzeuge & Protokoll-Makro-Regel (Teil 4/4, `#1431`):** Neue geprüfte Werkzeuge `plot_spec_schreiben` und `plot_ergebnis_lesen` für Tutor und MCP sowie verbindliche Protokoll-/Makro-Regel im Schreib-Skill gegen handgetippte Messzahlen.
+
 ## v0.8.99 (2027-01-01)
 
 Sammel-Release mit eigenem Modell-Server über OpenAI-kompatible API (Ollama / Home-Server), Live-Sync 3-Wege-Merge und Konflikt-Banner im Notizen-Editor, Browser-/Tailscale-RPC-Bridge samt Browser-Modus-Banner, schlankem RSS/Atom-Reader mit Übernahme ins Fach, interaktivem lokalem Uni-Physik-Tutorial für Lektion & Übung ohne KI, der Cortex-v2-Zentrale (Gesamtfortschritt, Multi-Quellen, Kapitel-/Aufgaben-Modus, Vorab-Lektionen), dem Umstieg auf wartbares `yaml_serde` im Kern sowie Teil 1/4 des deterministischen Physik-Plot-Kerns (KI-Schreibschutz, 5 Templates, ODR/Pint/DIN-1333, Figure-Hook) (Linux und Windows). Enthält alle 8 PRs seit `v0.8.98` (`#1415`, `#1422`–`#1428`).
