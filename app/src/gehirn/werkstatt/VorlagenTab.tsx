@@ -427,7 +427,7 @@ export function VorlagenTab({
               </div>
               <div>
                 <button type="button" className="cw-knopf cw-knopf-primaer" onClick={() => onStarteAdminAb(detail.key)}>
-                  {uebersetze(sprache, "Im Admin-A/B-Training kalibrieren →", "Calibrate in Admin A/B Training →")}
+                  {uebersetze(sprache, "Im Admin-Verständnistest prüfen →", "Test in Admin comprehension test →")}
                 </button>
               </div>
             </div>

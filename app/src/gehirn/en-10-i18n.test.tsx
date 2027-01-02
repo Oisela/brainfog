@@ -174,6 +174,7 @@ describe("EN-10 i18n: Gehirn, Tutor-Werkstatt, Bau, Inspektor & Bühne", () => {
         onIndividuellAbgeschlossen={noop}
       />,
     );
+    expect(el.textContent).toContain("Comprehension test");
     expect(el.textContent).toContain("Single Tiles (G2)");
     expect(el.textContent).toContain("Update default & Next →");
 
@@ -213,6 +214,10 @@ describe("EN-10 i18n: Gehirn, Tutor-Werkstatt, Bau, Inspektor & Bühne", () => {
 
     expect(geruestFuer("strahlengang", "en").nieUeberspringen).toContain("third ray");
     expect(geruestAlsText("strahlengang", "en")).toContain("EXPLANATION SCAFFOLD FOR strahlengang");
+    for (const neuKey of ["experiment-aufbau", "operator-kommutator", "phasendiagramm-thermo", "schaltkreis-bode"]) {
+      expect(geruestAlsText(neuKey, "en")).toContain(`EXPLANATION SCAFFOLD FOR ${neuKey}`);
+      expect(geruestFuer(neuKey, "en").schritte.length).toBeGreaterThanOrEqual(5);
+    }
 
     expect(gedaechtnisseFuer("en")[0].name).toContain("Gold Core");
     expect(zugriffsMatrixFuer("en")[0].akteur).toBe("Live Tutor");
