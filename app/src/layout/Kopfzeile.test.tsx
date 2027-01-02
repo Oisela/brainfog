@@ -578,4 +578,28 @@ describe("Kopfzeile", () => {
       stil.remove();
     }
   });
+
+  it("keeps header.kopfzeile sticky at top and locks outer shell/document overflow (#3615)", async () => {
+    const css = readFileSync("src/layout/layout.css", "utf8");
+    const stil = document.createElement("style");
+    stil.textContent =
+      readFileSync("src/design/tokens.css", "utf8") +
+      "\n" +
+      readFileSync("src/design/notizbuch.css", "utf8") +
+      "\n" +
+      css;
+    document.head.appendChild(stil);
+    try {
+      await zeige("dateien");
+      const kopf = ziel.querySelector<HTMLElement>("header.kopfzeile")!;
+      const csKopf = getComputedStyle(kopf);
+      expect(csKopf.position).toBe("sticky");
+      expect(csKopf.top).toMatch(/^0(px)?$/);
+      expect(css).toMatch(/html:has\(\.shell\),\s*body:has\(\.shell\)\s*\{[^}]*overflow:\s*hidden;/);
+      expect(css).toMatch(/\.shell\s*\{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/);
+      expect(css).toMatch(/\.hauptbereich\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*auto;/);
+    } finally {
+      stil.remove();
+    }
+  });
 });

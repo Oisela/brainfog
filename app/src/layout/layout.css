@@ -1,8 +1,14 @@
+/* Keep document scrolling locked while the app shell is mounted so header.kopfzeile can never scroll out of view (#3615). */
+html:has(.shell),
+body:has(.shell) {
+  overflow: hidden;
+}
 .shell {
   container: shell / inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
+  overflow: hidden;
 }
 /* One rule for whatever floats at the right edge (feedback, its dialog, notices, the tutor tab): it keeps
    clear of an open tutor bar (--ecke-frei, tutor/tutor.css). */
@@ -22,8 +28,10 @@
   padding: 0 var(--s3) var(--s1);
   font-family: var(--sans);
   background: var(--sheet);
-  /* Above the main area, below full-surface modes like the mock exam (--z-vollbild). */
-  position: relative;
+  /* Above the main area, below full-surface modes like the mock exam (--z-vollbild).
+     Sticky at top so the header never scrolls out of view (#3615). */
+  position: sticky;
+  top: 0;
   z-index: var(--z-leiste);
 }
 .kopfzeile > .logo {
