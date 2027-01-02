@@ -5,7 +5,6 @@ import { uebersetze, useAppSprache } from "./appSprache";
 import { GespeichertMarke } from "./gespeichert";
 import { Zeile } from "./Zeile";
 
-export type GeminiKeyStatus = "da" | "ungeprueft" | "fehlt";
 export type DecisionRouterKeyStatus = "gemini" | "openrouter" | "ungeprueft" | "fehlt";
 
 /**
@@ -28,27 +27,6 @@ export function decisionRouterKeyStatus(
     return "ungeprueft";
   }
   return "fehlt";
-}
-
-/**
- * Classifies Gemini API key availability across all `google-api` connections.
- */
-export function geminiKeyStatus(
-  daten: Verbindungen,
-  schluesselDa: Partial<Record<string, boolean>>,
-): GeminiKeyStatus {
-  const gemini = daten.verbindungen.filter((v) => v.art === "google-api");
-  if (gemini.some((v) => schluesselDa[v.id] === true)) return "da";
-  if (gemini.some((v) => schluesselDa[v.id] === undefined)) return "ungeprueft";
-  return "fehlt";
-}
-
-/** Whether at least one configured Gemini API connection currently has a stored key. */
-export function hatAktivenGeminiKey(
-  daten: Verbindungen,
-  schluesselDa: Partial<Record<string, boolean>>,
-): boolean {
-  return geminiKeyStatus(daten, schluesselDa) === "da";
 }
 
 /**

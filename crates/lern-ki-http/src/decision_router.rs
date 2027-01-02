@@ -4,8 +4,8 @@
 //! Google's Decisions API (`POST /v1beta/decisions`, `gemini-decision-2`), cleanly falling back
 //! to a lightweight structured JSON classifier on Gemini Flash-Lite (`thinkingLevel: "minimal"`).
 //! Secondary path (when no direct Gemini API key is configured, but an OpenRouter key is):
-//! OpenRouter (`POST /api/v1/chat/completions`, `google/gemini-decision-2`). Both paths enforce
-//! the same strict 800 ms total timeout and >= 0.70 confidence threshold.
+//! OpenRouter Decisions API (`POST /api/v1/decisions`, `google/gemini-decision-2`). Both paths
+//! enforce the same strict 800 ms total timeout and >= 0.70 confidence threshold.
 //!
 //! Fail-safe fallback (always): without an API key, when disabled, when KI-Budget blocks the
 //! call, or on timeout / network / HTTP / parse errors, the router falls back silently to
@@ -52,7 +52,7 @@ pub enum DecisionEndpunkt {
     DecisionsApi,
     /// Fallback fast structured classifier on Gemini Flash-Lite (`:generateContent`).
     FlashLite,
-    /// OpenRouter structured classifier (`POST /api/v1/chat/completions`, `google/gemini-decision-2`).
+    /// OpenRouter Decisions API (`POST /api/v1/decisions`, `google/gemini-decision-2`).
     OpenRouter,
 }
 
@@ -220,21 +220,7 @@ impl GeminiDecisionTransport {
 
     /// Google Decisions API (`POST /v1beta/decisions`) request body with sorted criteria keys.
     fn decisions_body(&self, anfrage: &str) -> Value {
-        let kriterien: BTreeMap<&str, String> = KATALOG
-            .iter()
-            .map(|e| (e.id, format!("{}: {}", e.titel, e.wann)))
-            .collect();
-        json!({
-            "model": self.konfig.decision_modell,
-            "input": anfrage,
-            "questions": {
-                "vorlage": {
-                    "type": "choice",
-                    "instructions": DECISIONS_ANWEISUNG,
-                    "criteria": kriterien,
-                }
-            }
-        })
+        decisions_body_mit_feld(&self.konfig.decision_modell, "input", anfrage)
     }
 
     /// Gemini 3.5 Flash-Lite structured JSON classifier (`thinkingLevel: "minimal"`, no `thinkingBudget`).
@@ -298,6 +284,26 @@ impl GeminiDecisionTransport {
     }
 }
 
+/// Shared Decisions API request body with sorted criteria keys.
+/// Google's `/v1beta/decisions` uses `"input"`, OpenRouter's `/api/v1/decisions` uses `"state"`.
+fn decisions_body_mit_feld(modell: &str, eingabe_feld: &str, anfrage: &str) -> Value {
+    let kriterien: BTreeMap<&str, String> = KATALOG
+        .iter()
+        .map(|e| (e.id, format!("{}: {}", e.titel, e.wann)))
+        .collect();
+    json!({
+        "model": modell,
+        eingabe_feld: anfrage,
+        "questions": {
+            "vorlage": {
+                "type": "choice",
+                "instructions": DECISIONS_ANWEISUNG,
+                "criteria": kriterien,
+            }
+        }
+    })
+}
+
 impl DecisionTransport for GeminiDecisionTransport {
     fn entscheide<'a>(
         &'a self,
@@ -323,7 +329,7 @@ impl DecisionTransport for GeminiDecisionTransport {
     }
 }
 
-/// HTTP transport talking to OpenRouter (`POST /api/v1/chat/completions`) with
+/// HTTP transport talking to OpenRouter Decisions API (`POST /api/v1/decisions`) with
 /// `google/gemini-decision-2` within the same 800 ms deadline and confidence threshold.
 #[derive(Clone)]
 pub struct OpenRouterDecisionTransport {
@@ -359,49 +365,13 @@ impl OpenRouterDecisionTransport {
             .map_err(|e| DecisionTransportFehler::Netz(e.to_string()))
     }
 
-    fn chat_completions_url(&self) -> String {
+    fn decisions_url(&self) -> String {
         let basis = self.konfig.basis_url.trim_end_matches('/');
         if basis.ends_with("/v1") {
-            format!("{basis}/chat/completions")
+            format!("{basis}/decisions")
         } else {
-            format!("{basis}/v1/chat/completions")
+            format!("{basis}/v1/decisions")
         }
-    }
-
-    fn chat_body(&self, anfrage: &str) -> Value {
-        let erlaubte_ids: Vec<&str> = KATALOG.iter().map(|e| e.id).collect();
-        json!({
-            "model": self.konfig.decision_modell,
-            "temperature": 0.0,
-            "max_tokens": DECISION_MAX_OUTPUT_TOKENS,
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "decision_router",
-                    "strict": true,
-                    "schema": {
-                        "type": "object",
-                        "properties": {
-                            "vorlage": {
-                                "type": "string",
-                                "enum": erlaubte_ids,
-                            },
-                            "konfidenz": {
-                                "type": "number",
-                            }
-                        },
-                        "required": ["vorlage", "konfidenz"],
-                        "additionalProperties": false
-                    }
-                }
-            },
-            "messages": [
-                {
-                    "role": "user",
-                    "content": classifier_prompt(anfrage)
-                }
-            ]
-        })
     }
 
     async fn sende_json(
@@ -444,8 +414,8 @@ impl DecisionTransport for OpenRouterDecisionTransport {
         anfrage: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<TransportAntwort, DecisionTransportFehler>> + Send + 'a>>
     {
-        let url = self.chat_completions_url();
-        let body = self.chat_body(anfrage);
+        let url = self.decisions_url();
+        let body = decisions_body_mit_feld(&self.konfig.decision_modell, "state", anfrage);
         Box::pin(self.sende_json(url, body))
     }
 }
@@ -468,14 +438,14 @@ fn verbrauch_aus_json(wert: &Value) -> Option<Verbrauch> {
     let ein = u
         .get("totalInputTokens")
         .or_else(|| u.get("total_input_tokens"))
-        .or_else(|| u.get("prompt_tokens"))
         .or_else(|| u.get("input_tokens"))
+        .or_else(|| u.get("prompt_tokens"))
         .and_then(Value::as_u64);
     let aus = u
         .get("totalOutputTokens")
         .or_else(|| u.get("total_output_tokens"))
-        .or_else(|| u.get("completion_tokens"))
         .or_else(|| u.get("output_tokens"))
+        .or_else(|| u.get("completion_tokens"))
         .and_then(Value::as_u64);
     if ein.is_none() && aus.is_none() {
         return None;
@@ -489,24 +459,22 @@ fn verbrauch_aus_json(wert: &Value) -> Option<Verbrauch> {
 
 fn max_output_tokens(endpunkt: DecisionEndpunkt) -> u64 {
     match endpunkt {
-        // Google's Decisions API produces 0 output tokens.
-        DecisionEndpunkt::DecisionsApi => 0,
-        DecisionEndpunkt::FlashLite | DecisionEndpunkt::OpenRouter => {
-            u64::from(DECISION_MAX_OUTPUT_TOKENS)
-        }
+        // Decisions API (Google direct & OpenRouter) produces 0 output tokens.
+        DecisionEndpunkt::DecisionsApi | DecisionEndpunkt::OpenRouter => 0,
+        DecisionEndpunkt::FlashLite => u64::from(DECISION_MAX_OUTPUT_TOKENS),
     }
 }
 
 fn fallback_output_tokens(endpunkt: DecisionEndpunkt) -> u64 {
     match endpunkt {
-        DecisionEndpunkt::DecisionsApi => 0,
-        DecisionEndpunkt::FlashLite | DecisionEndpunkt::OpenRouter => 64,
+        DecisionEndpunkt::DecisionsApi | DecisionEndpunkt::OpenRouter => 0,
+        DecisionEndpunkt::FlashLite => 64,
     }
 }
 
-/// Parses a direct Decisions API JSON body (`answers.vorlage.{choice,confidence}`), a Gemini
-/// `generateContent` candidate payload (skipping `thought: true` parts), or an OpenAI/OpenRouter
-/// `chat/completions` message payload, extracting optional usage metadata.
+/// Parses either a direct Decisions API JSON body (`answers.vorlage.{choice,confidence}`, used by
+/// both Google `/v1beta/decisions` and OpenRouter `/api/v1/decisions`) or a Gemini
+/// `generateContent` candidate payload, skipping `thought: true` parts and extracting usage.
 fn extrahiere_transport_antwort(body: &str) -> Option<TransportAntwort> {
     let wert: Value = serde_json::from_str(body).ok()?;
     let verbrauch = verbrauch_aus_json(&wert);
@@ -524,36 +492,16 @@ fn extrahiere_transport_antwort(body: &str) -> Option<TransportAntwort> {
         });
     }
     let text = wert
-        .get("candidates")
-        .and_then(|c| c.get(0))
-        .and_then(|c| c.get("content"))
-        .and_then(|c| c.get("parts"))
-        .and_then(Value::as_array)
-        .map(|parts| {
-            parts
-                .iter()
-                .filter(|p| p["thought"].as_bool() != Some(true))
-                .filter_map(|p| p.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .or_else(|| {
-            let content = wert
-                .get("choices")?
-                .get(0)?
-                .get("message")?
-                .get("content")?;
-            if let Some(s) = content.as_str() {
-                return Some(s.to_string());
-            }
-            content.as_array().map(|parts| {
-                parts
-                    .iter()
-                    .filter_map(|p| p.get("text").and_then(Value::as_str))
-                    .collect::<Vec<_>>()
-                    .join("")
-            })
-        })?;
+        .get("candidates")?
+        .get(0)?
+        .get("content")?
+        .get("parts")?
+        .as_array()?
+        .iter()
+        .filter(|p| p["thought"].as_bool() != Some(true))
+        .filter_map(|p| p.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("");
     let roh = parse_roh_antwort(&text)?;
     Some(TransportAntwort {
         roh,
@@ -1259,11 +1207,11 @@ mod tests {
         assert_eq!(snake.tokens_aus, 0);
 
         let openrouter = verbrauch_aus_json(&json!({
-            "usage": { "prompt_tokens": 480, "completion_tokens": 18 }
+            "usage": { "input_tokens": 480, "output_tokens": 0 }
         }))
         .unwrap();
         assert_eq!(openrouter.tokens_ein, 480);
-        assert_eq!(openrouter.tokens_aus, 18);
+        assert_eq!(openrouter.tokens_aus, 0);
 
         assert!(verbrauch_aus_json(&json!({ "usage": {} })).is_none());
     }
@@ -1285,15 +1233,19 @@ mod tests {
 
             let body = json!({
                 "model": "google/gemini-decision-2",
-                "choices": [{
-                    "message": {
-                        "role": "assistant",
-                        "content": r#"{"vorlage":"matrix-abbildung","konfidenz":0.93}"#
+                "answers": {
+                    "vorlage": {
+                        "choice": "matrix-abbildung",
+                        "confidence": 0.93,
+                        "probabilities": {
+                            "matrix-abbildung": 0.93,
+                            "neutral": 0.07
+                        }
                     }
-                }],
+                },
                 "usage": {
-                    "prompt_tokens": 460,
-                    "completion_tokens": 16
+                    "input_tokens": 460,
+                    "output_tokens": 0
                 }
             })
             .to_string();
@@ -1333,9 +1285,7 @@ mod tests {
         let anfragen = gesehen.lock().unwrap();
         assert_eq!(anfragen.len(), 1);
         assert!(
-            anfragen[0]
-                .0
-                .starts_with("POST /api/v1/chat/completions HTTP/"),
+            anfragen[0].0.starts_with("POST /api/v1/decisions HTTP/"),
             "{}",
             anfragen[0].0
         );
@@ -1353,25 +1303,44 @@ mod tests {
         let (_, body_text) = anfragen[0].1.split_once("\r\n\r\n").unwrap();
         let req_json: Value = serde_json::from_str(body_text).unwrap();
         assert_eq!(req_json["model"], STANDARD_OPENROUTER_DECISION_MODELL);
-        assert_eq!(req_json["response_format"]["type"], "json_schema");
-        assert_eq!(req_json["messages"][0]["role"], "user");
+        assert_eq!(
+            req_json["state"],
+            "Spiegelabbildung als orthogonale Matrix in der Mechanik"
+        );
+        assert!(req_json.get("input").is_none());
+        assert_eq!(req_json["questions"]["vorlage"]["type"], "choice");
+        assert!(req_json["questions"]["vorlage"]["instructions"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()));
+        let kriterien = req_json["questions"]["vorlage"]["criteria"]
+            .as_object()
+            .unwrap();
+        assert_eq!(kriterien.len(), KATALOG.len());
+        assert!(kriterien.contains_key("neutral"));
+        assert!(kriterien.contains_key("matrix-abbildung"));
 
-        // Exact OpenRouter cost booked into `ausgaben/` under `decision_router` and `or1`.
+        // Exact OpenRouter Decisions API cost booked into `ausgaben/` under `or1` (0 output tokens).
         let erwartet = Verbrauch {
             tokens_ein: 460,
-            tokens_aus: 16,
+            tokens_aus: 0,
             ..Verbrauch::default()
         }
         .kosten_usd(STANDARD_OPENROUTER_DECISION_MODELL);
         assert!((ki::ausgegeben_usd(&v).unwrap() - erwartet).abs() < 1e-12);
         let ausgaben = lern_core::log::read_all(&v.path(ki::ORDNER_AUSGABEN)).unwrap();
         assert!(ausgaben.events.iter().any(|e| {
+            e["zustand"] == "offen"
+                && e["zweck"] == AUSGABEN_ZWECK
+                && e["modell"] == STANDARD_OPENROUTER_DECISION_MODELL
+                && e["tokens_aus"] == 0
+        }));
+        assert!(ausgaben.events.iter().any(|e| {
             e["zustand"] == "fertig"
                 && e["zweck"] == AUSGABEN_ZWECK
                 && e["verbindung"] == "or1"
                 && e["modell"] == STANDARD_OPENROUTER_DECISION_MODELL
                 && e["tokens_ein"] == 460
-                && e["tokens_aus"] == 16
+                && e["tokens_aus"] == 0
         }));
 
         // Debug output must redact the OpenRouter API key.

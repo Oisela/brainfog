@@ -7,8 +7,6 @@ import { GespeichertRahmen } from "./gespeichert";
 import {
   DecisionRouterEinstellung,
   decisionRouterKeyStatus,
-  geminiKeyStatus,
-  hatAktivenGeminiKey,
 } from "./DecisionRouterEinstellung";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -85,10 +83,9 @@ describe("DecisionRouterEinstellung", () => {
   it("ist standardmäßig aktiv, sobald ein Gemini-API-Schlüssel vorhanden ist, und speichert Umschalten", () => {
     const onSpeichere = vi.fn();
     const daten = datenMitGemini();
-    expect(hatAktivenGeminiKey(daten, { g1: true })).toBe(true);
-    expect(hatAktivenGeminiKey(daten, { g1: false })).toBe(false);
-    expect(geminiKeyStatus(daten, {})).toBe("ungeprueft");
     expect(decisionRouterKeyStatus(daten, { g1: true })).toBe("gemini");
+    expect(decisionRouterKeyStatus(daten, { g1: false })).toBe("fehlt");
+    expect(decisionRouterKeyStatus(daten, {})).toBe("ungeprueft");
 
     const { container, unmount } = render(daten, { g1: true }, onSpeichere);
     const schalter = container.querySelector("button[role='switch']") as HTMLButtonElement;
